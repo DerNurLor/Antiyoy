@@ -8,6 +8,7 @@ import yio.tro.antiyoy.gameplay.DebugFlags;
 import yio.tro.antiyoy.gameplay.LevelSize;
 import yio.tro.antiyoy.gameplay.TerrainSettings;
 import yio.tro.antiyoy.gameplay.WorldNavigationProbe;
+import yio.tro.antiyoy.gameplay.game_view.GraphicsProbe;
 import yio.tro.antiyoy.gameplay.loading.LoadingManager;
 import yio.tro.antiyoy.gameplay.loading.LoadingParameters;
 import yio.tro.antiyoy.gameplay.loading.LoadingType;
@@ -16,8 +17,8 @@ import yio.tro.antiyoy.gameplay.rules.GameRules;
 public final class DesktopSmokeLauncher {
     public static void main(String[] args) {
         String mode = args.length == 0 ? "league" : args[0];
-        if (!mode.equals("league") && !mode.equals("world") && !mode.equals("normal"))
-            throw new IllegalArgumentException("Expected league, world or normal");
+        if (!mode.equals("league") && !mode.equals("world") && !mode.equals("normal") && !mode.equals("graphics"))
+            throw new IllegalArgumentException("Expected league, world, graphics or normal");
         YioGdxGame.platformType = PlatformType.pc;
         Lwjgl3ApplicationConfiguration config = new Lwjgl3ApplicationConfiguration();
         config.setTitle("Antiyoy Extended - engine verification");
@@ -40,7 +41,7 @@ public final class DesktopSmokeLauncher {
             if (!started) {
                 super.render();
                 if (!loadedResources || gameController == null || gameView == null) return;
-                DebugFlags.testMode = true;
+                DebugFlags.testMode = !mode.equals("graphics");
                 SettingsManager.autosave = false;
                 SettingsManager.soundEnabled = false;
                 SettingsManager.musicEnabled = false;
@@ -48,21 +49,23 @@ public final class DesktopSmokeLauncher {
                 MusicManager.getInstance().stop();
                 LoadingParameters p = LoadingParameters.getInstance();
                 p.loadingType = LoadingType.skirmish;
-                p.levelSize = mode.equals("world") ? LevelSize.WORLD : LevelSize.SMALL;
-                p.playersNumber = 0;
-                p.fractionsQuantity = mode.equals("world") ? 17 : 6;
+                p.levelSize = mode.equals("league") ? LevelSize.SMALL : LevelSize.WORLD;
+                p.playersNumber = mode.equals("graphics") ? 1 : 0;
+                p.fractionsQuantity = mode.equals("league") ? 6 : 17;
                 p.terrainSettings = new TerrainSettings(60,70,30,2,70);
-                p.difficulty = mode.equals("world") ? Difficulty.STRATEGIST : Difficulty.LEAGUE;
+                p.difficulty = mode.equals("league") ? Difficulty.LEAGUE : Difficulty.STRATEGIST;
                 p.colorOffset = 0;
                 p.slayRules = false;
                 p.extendedEconomy = true;
                 p.economyRevision = 3;
                 p.campaignLevelIndex = 20261226;
                 p.diplomacy = true;
+                if(mode.equals("graphics")){p.treesPercentageIndex=3;p.genProvinces=1;}
                 LoadingManager.getInstance().startGame(p);
                 if (!GameRules.usesNationalEconomy()) throw new AssertionError("Wrong economy revision");
                 tiles = gameController.fieldManager.activeHexes.size();
                 if (tiles <= 0) throw new AssertionError("Empty generated map");
+                if(mode.equals("graphics")) { GraphicsProbe.run(gameView); Gdx.app.exit(); return; }
                 if(mode.equals("world"))WorldNavigationProbe.run(gameController);
                 beforeTurn = gameController.turn;
                 started = true;

@@ -4,6 +4,7 @@ import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.graphics.g2d.TextureRegion;
 import yio.tro.antiyoy.YioGdxGame;
 import yio.tro.antiyoy.gameplay.Hex;
+import yio.tro.antiyoy.gameplay.LevelSize;
 import yio.tro.antiyoy.gameplay.Obj;
 import yio.tro.antiyoy.gameplay.rules.GameRules;
 import yio.tro.antiyoy.stuff.PointYio;
@@ -11,7 +12,9 @@ import yio.tro.antiyoy.stuff.PointYio;
 public class RenderSolidObjects extends GameRender{
 
 
-    private TextureRegion currentObjectTexture;
+    boolean drawsLive() {
+        return YioGdxGame.isScreenVerySmall() || LevelSize.isExtended(gameController.levelSizeManager.levelSize);
+    }
 
 
     public RenderSolidObjects(GameRendersList gameRendersList) {
@@ -27,10 +30,10 @@ public class RenderSolidObjects extends GameRender{
 
     @Override
     public void render() {
-        if (!YioGdxGame.isScreenVerySmall()) return;
+        if (!drawsLive()) return;
 
-        for (Hex activeHex : gameController.fieldManager.activeHexes) {
-            if (!activeHex.containsObject()) continue;
+        for (Hex activeHex : gameController.fieldManager.solidObjects) {
+            if (!activeHex.active || !activeHex.containsObject() || !isPosInViewFrame(activeHex.getPos(), 2 * hexViewSize)) continue;
 
             renderSolidObject(batchMovable, activeHex.getPos(), activeHex);
         }

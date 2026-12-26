@@ -45,7 +45,7 @@ public class RenderAnimHexes extends GameRender {
 
 
     private void renderObject(Hex hex) {
-        if (!hex.containsObject()) return;
+        if (gameView.rList.renderSolidObjects.drawsLive() || !hex.containsObject()) return;
 
         batchMovable.setColor(c.r, c.g, c.b, 1);
         renderSolidObject(batchMovable, pos, hex);

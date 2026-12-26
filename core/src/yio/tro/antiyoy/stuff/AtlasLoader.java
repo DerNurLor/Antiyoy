@@ -3,10 +3,8 @@ package yio.tro.antiyoy.stuff;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.g2d.TextureRegion;
-import yio.tro.antiyoy.gameplay.game_view.GameView;
 
 import java.util.ArrayList;
-import java.util.StringTokenizer;
 
 
 public class AtlasLoader {
@@ -16,7 +14,6 @@ public class AtlasLoader {
     private boolean antialias;
     private ArrayList<String> fileNames;
     private ArrayList<RectangleYio> imageSpecs;
-    private int rows;
 
 
     public AtlasLoader(String srcName, String txtFileName, boolean antialias) {
@@ -35,46 +32,32 @@ public class AtlasLoader {
         atlasRegion = GraphicsYio.loadTextureRegion(srcName, antialias);
         FileHandle fileHandle = Gdx.files.internal(txtFileName);
         String atlasStructure = fileHandle.readString();
-        ArrayList<String> lines = new ArrayList<String>();
-        StringTokenizer stringTokenizer = new StringTokenizer(atlasStructure, "\n");
-        while (stringTokenizer.hasMoreTokens()) {
-            String token = stringTokenizer.nextToken();
-            if (token.contains("rows=")) {
-                String s = token.substring(5, token.length() - 1);
-                rows = Integer.valueOf(s);
-            }
-            if (token.length() > 5 && !token.contains("compression=") && !token.contains("rows="))
-                lines.add(token);
-        }
-        fileNames = new ArrayList<String>();
+        fileNames = new ArrayList<>();
         imageSpecs = new ArrayList<>();
-        for (String line : lines) {
-            int charPos = line.indexOf("#");
-            String fileName = line.substring(0, charPos);
-            fileNames.add(fileName);
-            String sizeString = line.substring(charPos + 1, line.length() - 1);
-            int array[] = getArrayFromString(sizeString, 4);
-            RectangleYio rect = new RectangleYio(array[0], array[1], array[2], array[3]);
-            imageSpecs.add(rect);
+        // Asset files may be LF (Git) or CRLF (Windows). Never strip the last
+        // character of a coordinate: 160 becomes 16, 32 becomes 3.
+        for (String line : atlasStructure.split("\\r?\\n")) {
+            int separator = line.indexOf('#');
+            if (separator < 0) continue;
+            String name = line.substring(0, separator).trim();
+            String[] parts = line.substring(separator + 1).trim().split("\\s+");
+            if (parts.length != 4) throw new IllegalArgumentException("Invalid atlas entry: " + line);
+            int x = Integer.parseInt(parts[0]), y = Integer.parseInt(parts[1]);
+            int w = Integer.parseInt(parts[2]), h = Integer.parseInt(parts[3]);
+            if (x < 0 || y < 0 || w <= 0 || h <= 0 ||
+                    (long)x + w > atlasRegion.getRegionWidth() ||
+                    (long)y + h > atlasRegion.getRegionHeight()) {
+                throw new IllegalArgumentException("Atlas coordinates outside texture: " + line);
+            }
+            fileNames.add(name);
+            imageSpecs.add(new RectangleYio(x, y, w, h));
         }
-    }
-
-
-    private int[] getArrayFromString(String str, int size) {
-        StringTokenizer stringTokenizer = new StringTokenizer(str, " ");
-        int array[] = new int[size];
-        int i = 0;
-        while (stringTokenizer.hasMoreTokens()) {
-            String token = stringTokenizer.nextToken();
-            array[i] = Integer.valueOf(token);
-            i++;
-        }
-        return array;
     }
 
 
     public TextureRegion getTexture(String fileName) {
         int index = fileNames.indexOf(fileName);
+        if (index < 0) throw new IllegalArgumentException("Missing atlas sprite: " + fileName + " in " + txtFileName);
         return new TextureRegion(
                 atlasRegion,
                 (int) imageSpecs.get(index).x,

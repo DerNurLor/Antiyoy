@@ -685,10 +685,9 @@ public class YioGdxGame extends ApplicationAdapter implements InputProcessor {
         mapTouches[pointer]=false;
         pressX=screenX; pressY=y;
         try {
-            if(!gameView.isInMotion() && transitionFactor.get()>0.99 &&
+            if((gamePaused || gameController.currentTouchCount == 0) && !gameView.isInMotion() && transitionFactor.get()>0.99 &&
                     menuControllerYio.touchDown(screenX,y,pointer,button))return false;
             if(!gamePaused && gameView.coversAllScreen()){
-                if(gameView.navigation.touch(screenX,y))return false;
                 mapTouches[pointer]=true;
                 gameController.touchDown(screenX,y,pointer,button);
             }

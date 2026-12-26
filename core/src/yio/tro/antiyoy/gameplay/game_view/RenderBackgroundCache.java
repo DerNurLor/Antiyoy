@@ -252,7 +252,7 @@ public class RenderBackgroundCache extends GameRender {
         renderShadows();
         renderHexes();
         renderLinesBetweenHexes();
-        renderSolidObjects();
+        if (!gameView.rList.renderSolidObjects.drawsLive()) renderSolidObjects();
     }
 
 

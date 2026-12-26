@@ -38,6 +38,8 @@ jobs:
           set -o pipefail
           mkdir -p extended-build/dist
           bash extended-build/build-android.sh "$GITHUB_WORKSPACE" 2>&1 | tee extended-build/dist/android-build.log
+      - name: Export official Android signing tool for local final signing
+        run: cp "$ANDROID_HOME/build-tools/34.0.0/lib/apksigner.jar" extended-build/dist/
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -78,6 +80,12 @@ jobs:
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
           ALSOFT_DRIVERS: 'null'
+      - name: Actual world graphics and atlas regression
+        if: always()
+        run: xvfb-run -a bash extended-build/run-engine.sh "$GITHUB_WORKSPACE" graphics
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          ALSOFT_DRIVERS: 'null'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -108,8 +116,8 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
-            adb install -r apk/Antiyoy-Extended-v0.4.0-debug.apk
-            adb shell am start -W -n yio.tro.antiyoy.extended.world/yio.tro.antiyoy.extended.AndroidLauncher
+            adb install -r apk/Antiyoy-Extended-v0.4.1-debug.apk
+            adb shell am start -W -n yio.tro.antiyoy.extended.living/yio.tro.antiyoy.extended.AndroidLauncher
             sleep 12
-            adb shell pidof yio.tro.antiyoy.extended.world
+            adb shell pidof yio.tro.antiyoy.extended.living
             adb logcat -d -t 250 | grep -E 'AndroidRuntime|FATAL EXCEPTION|Antiyoy' || true

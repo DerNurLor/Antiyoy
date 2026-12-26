@@ -131,6 +131,7 @@ public class GameView {
 
     public void onAppResume() {
         texturesManager.loadTextures();
+        if (rList.renderBackgroundCache.isCacheAvailable()) updateCacheLevelTextures();
     }
 
 
@@ -144,8 +145,8 @@ public class GameView {
         batchMovable.begin();
         rList.renderFogOfWar.continueFog();
         rList.renderBackgroundCache.render();
-        rList.renderSolidObjects.render();
         rList.renderAnimHexes.render();
+        rList.renderSolidObjects.render();
         rList.renderSelectedHexes.render();
         rList.renderExclamationMarks.render();
         rList.renderResponseAnimHex.render();
