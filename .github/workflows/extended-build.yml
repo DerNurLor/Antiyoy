@@ -1,0 +1,81 @@
+name: Antiyoy Extended APK
+on:
+  push:
+    branches: [antiyoy-extended]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/assets/sound/music.ogg
+            !/assets/sound/music.mp3
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Prepare Android SDK
+        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+      - name: Logic regression
+        run: bash extended-build/test.sh "$GITHUB_WORKSPACE"
+      - name: Build and verify signed APK
+        run: |
+          mkdir -p extended-build/dist
+          bash extended-build/build-android.sh "$GITHUB_WORKSPACE" 2>&1 | tee extended-build/dist/android-build.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-build
+          path: extended-build/dist/
+          if-no-files-found: warn
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/assets/sound/music.ogg
+            !/assets/sound/music.mp3
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Prepare headless graphics
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libgl1-mesa-dri
+      - name: Real engine AI league
+        run: xvfb-run -a bash extended-build/run-engine.sh "$GITHUB_WORKSPACE" league
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          ALSOFT_DRIVERS: 'null'
+      - name: Real engine world-sized map
+        if: always()
+        run: xvfb-run -a bash extended-build/run-engine.sh "$GITHUB_WORKSPACE" world
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          ALSOFT_DRIVERS: 'null'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: league-engine
+          path: extended-build/dist/
+          if-no-files-found: warn
