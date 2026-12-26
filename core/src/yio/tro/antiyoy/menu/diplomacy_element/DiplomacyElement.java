@@ -185,6 +185,7 @@ public class DiplomacyElement extends InterfaceElement {
 
         String relationStringKey = getRelationStringKey(mainEntity, relationEntity);
         String relationString = LanguagesManager.getInstance().getString(relationStringKey);
+        if(GameRules.aiStyle>=0&&!relationEntity.isHuman())relationString+=" · "+yio.tro.antiyoy.ai.AiPersonality.forFaction(GameRules.aiSeed,relationEntity.fraction,GameRules.aiStyle).label();
         if (tempContracts.size() == 0 && !mainEntity.hasAnyDebts()) {
             return relationString;
         }

@@ -55,6 +55,7 @@ public class GameRules {
     public static boolean campaignMode;
     public static boolean inEditorMode;
     public static int difficulty;
+    public static int aiStyle = -1, aiSeed;
     public static boolean aiOnlyMode;
     public static boolean leagueMode;
     public static int leagueMatchIndex;
@@ -81,6 +82,7 @@ public class GameRules {
         inEditorMode = false;
         aiOnlyMode = false;
         leagueMode = false;
+        aiStyle = -1; aiSeed = 0;
         leagueMatchIndex = 0;
         replayMode = false;
         fogOfWarEnabled = false;

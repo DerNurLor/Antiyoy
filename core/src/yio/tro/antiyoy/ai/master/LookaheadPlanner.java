@@ -23,7 +23,7 @@ public final class LookaheadPlanner {
             this.farmGain=Math.max(0,farmGain); this.territory=Math.max(1,territory);
             this.neutral=Math.max(0,neutral); this.danger=Math.max(0,danger);
             this.army=Math.max(0,army); this.towers=Math.max(0,towers);
-            this.horizon=Math.max(2,Math.min(5,horizon));
+            this.horizon=Math.max(2,Math.min(7,horizon));
             this.unitUpkeep=unitUpkeep.clone(); this.legal=legal.clone(); this.legal[HOLD]=true;
             this.futureLegal=futureLegal.clone(); this.futureLegal[HOLD]=true;
         }

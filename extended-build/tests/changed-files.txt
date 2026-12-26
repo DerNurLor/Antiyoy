@@ -1,6 +1,8 @@
 core/src/yio/tro/antiyoy/MusicManager.java
 core/src/yio/tro/antiyoy/YioGdxGame.java
+core/src/yio/tro/antiyoy/ai/AiDoctrine.java
 core/src/yio/tro/antiyoy/ai/AiFactory.java
+core/src/yio/tro/antiyoy/ai/AiPersonality.java
 core/src/yio/tro/antiyoy/ai/Difficulty.java
 core/src/yio/tro/antiyoy/ai/LeaguePolicy.java
 core/src/yio/tro/antiyoy/ai/master/AiData.java
@@ -9,6 +11,7 @@ core/src/yio/tro/antiyoy/ai/master/AiStrategic.java
 core/src/yio/tro/antiyoy/ai/master/AttackManager.java
 core/src/yio/tro/antiyoy/ai/master/CutAnalyzer.java
 core/src/yio/tro/antiyoy/ai/master/LookaheadPlanner.java
+core/src/yio/tro/antiyoy/ai/master/OpponentForecast.java
 core/src/yio/tro/antiyoy/ai/master/PropagationCaster.java
 core/src/yio/tro/antiyoy/ai/master/StrategicPolicy.java
 core/src/yio/tro/antiyoy/gameplay/CameraController.java
@@ -34,6 +37,7 @@ core/src/yio/tro/antiyoy/gameplay/data_storage/GameSaver.java
 core/src/yio/tro/antiyoy/gameplay/data_storage/LegacyExportManager.java
 core/src/yio/tro/antiyoy/gameplay/data_storage/LegacyImportManager.java
 core/src/yio/tro/antiyoy/gameplay/diplomacy/DiplomacyManager.java
+core/src/yio/tro/antiyoy/gameplay/diplomacy/DiplomaticEntity.java
 core/src/yio/tro/antiyoy/gameplay/game_view/ExtraPalette.java
 core/src/yio/tro/antiyoy/gameplay/game_view/GameTexturesManager.java
 core/src/yio/tro/antiyoy/gameplay/game_view/GameView.java
@@ -60,6 +64,7 @@ core/src/yio/tro/antiyoy/menu/behaviors/RbStartSkirmishGame.java
 core/src/yio/tro/antiyoy/menu/color_picking/ColorHolderElement.java
 core/src/yio/tro/antiyoy/menu/customizable_list/IncomeType.java
 core/src/yio/tro/antiyoy/menu/customizable_list/ProfitDetailItem.java
+core/src/yio/tro/antiyoy/menu/diplomacy_element/DiplomacyElement.java
 core/src/yio/tro/antiyoy/menu/editor_elements/color_picker/ColorPickerElement.java
 core/src/yio/tro/antiyoy/menu/render/RenderDiplomacyElement.java
 core/src/yio/tro/antiyoy/menu/render/RenderIncomeGraphElement.java

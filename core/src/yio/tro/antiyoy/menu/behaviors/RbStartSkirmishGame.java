@@ -35,6 +35,7 @@ public class RbStartSkirmishGame extends Reaction {
         instance.playersNumber = getPlayersNumber();
         instance.fractionsQuantity = getFractionsQuantity();
         instance.difficulty = Scenes.sceneSkirmishMenu.difficultySlider.getValueIndex();
+        instance.aiStyle=Gdx.app.getPreferences("skirmish").getInteger("ai_style",0);
         instance.colorOffset = getColorOffset(buttonYio, instance);
         instance.slayRules = Scenes.sceneMoreSkirmishOptions.chkSlayRules.isChecked();
         instance.extendedEconomy = !instance.slayRules && Scenes.sceneMoreSkirmishOptions.chkEconomy.isChecked();

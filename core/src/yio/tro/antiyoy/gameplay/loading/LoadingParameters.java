@@ -15,6 +15,7 @@ public class LoadingParameters {
     public int playersNumber;
     public int fractionsQuantity;
     public int difficulty;
+    public int aiStyle = -1, aiSeed;
     public int colorOffset;
     public boolean slayRules;
     public boolean extendedEconomy;
@@ -51,6 +52,7 @@ public class LoadingParameters {
         playersNumber = -1;
         fractionsQuantity = -1;
         difficulty = -1;
+        aiStyle = -1; aiSeed = 0;
         colorOffset = -1;
         slayRules = false;
         extendedEconomy = false;
@@ -87,6 +89,7 @@ public class LoadingParameters {
         playersNumber = src.playersNumber;
         fractionsQuantity = src.fractionsQuantity;
         difficulty = src.difficulty;
+        aiStyle = src.aiStyle; aiSeed = src.aiSeed;
         colorOffset = src.colorOffset;
         slayRules = src.slayRules;
         extendedEconomy = src.extendedEconomy;
@@ -175,6 +178,7 @@ public class LoadingParameters {
         }
         levelSize = prefs.getInteger("save_level_size");
         difficulty = prefs.getInteger("save_difficulty");
+        aiStyle=prefs.getInteger("ai_style",-1); aiSeed=prefs.getInteger("ai_seed",0);
         GameRules.campaignMode = prefs.getBoolean("save_campaign_mode");
         campaignLevelIndex = prefs.getInteger("save_current_level");
         colorOffset = prefs.getInteger("save_color_offset", 0);

@@ -1,6 +1,6 @@
 package yio.tro.antiyoy.ai.master;
 
-import yio.tro.antiyoy.ai.Difficulty;
+import yio.tro.antiyoy.ai.*;
 import yio.tro.antiyoy.gameplay.GameController;
 import yio.tro.antiyoy.gameplay.Hex;
 import yio.tro.antiyoy.gameplay.Province;
@@ -13,17 +13,29 @@ import yio.tro.antiyoy.gameplay.rules.GameRules;
 /** Strategic profiles use the original MasterAI legal movement and combat machinery. */
 public final class AiStrategic extends AiMaster {
     private final int mode;
+    private final AiDoctrine doctrine;
+    private final AiPersonality personality;
+    private final OpponentForecast forecast;
+    private double danger, exposed, towerScore, fortScore;
+    private int army, towers, farms, maxThreat;
+    private Hex towerSite, fortSite, farmSite, unitSite;
+    public int farmsBuilt, towersBuilt, fortsBuilt, recruitsBuilt, forecasts, plans;
+    public AiPersonality getPersonality(){return personality;}
 
     public AiStrategic(GameController controller, int fraction, int mode) {
         super(controller, fraction);
         this.mode = mode;
+        personality=AiPersonality.forFaction(GameRules.aiSeed,fraction,GameRules.aiStyle);
+        doctrine=new AiDoctrine(mode,personality);
+        forecast=new OpponentForecast(controller,fraction,doctrine);
     }
 
     @Override
     public void perform() {
+        forecast.update(); forecasts++;
         if (GameRules.usesResourceEconomy()) chooseFiscalPolicy();
         if (GameRules.usesNationalEconomy()) manageBankLoan();
-        super.perform();
+        try { super.perform(); } finally { forecast.release(); }
     }
 
     /** One deliberate credit decision per national turn. Never borrow to refinance overdue interest. */
@@ -68,7 +80,7 @@ public final class AiStrategic extends AiMaster {
         }
         for (int policy = 0; policy <= 2; policy++) {
             long score = projected[policy];
-            if (mode == Difficulty.ECONOMIST && policy == FiscalPolicy.LOW) score += 1;
+            if (policy == FiscalPolicy.LOW && doctrine.economy > 1.4 && treasury > 30) score += 2;
             if (treasury < 20 && policy == FiscalPolicy.HIGH) score += 1;
             if (policy == FiscalPolicy.get(GameRules.fiscalPolicyCode, fraction)) score += 1;
             if (score > bestScore) { bestScore = score; best = policy; }
@@ -82,12 +94,12 @@ public final class AiStrategic extends AiMaster {
     }
 
     private boolean emergency() {
-        return currentProvince.hexList.size() < 5 || defenseManager.getThirst() >= 5;
+        return currentProvince.hexList.size() < 5 || defenseManager.getThirst() >= 5 || exposed >= 3;
     }
 
     @Override
     int getActionBudget() {
-        return Math.min(20, 9 + currentProvince.hexList.size() / 24);
+        return Math.min(doctrine.actions+6, doctrine.actions + currentProvince.hexList.size()/28);
     }
 
     @Override
@@ -101,56 +113,78 @@ public final class AiStrategic extends AiMaster {
 
     @Override
     void performForSingleProvince(Province province) {
-        planningCalls=0;
+        planningCalls=0; danger=exposed=0;
         super.performForSingleProvince(province);
+    }
+
+    private void surveyProvince() {
+        forecast.invalidateRisk();
+        danger=exposed=towerScore=fortScore=0;army=towers=farms=maxThreat=0;
+        towerSite=fortSite=farmSite=unitSite=null;
+        double bestFarm=-Double.MAX_VALUE,bestUnit=-Double.MAX_VALUE;
+        for(Hex h:currentProvince.hexList){
+            if(h.containsUnit())army+=h.unit.strength;
+            if(h.objectInside==Obj.FARM)farms++;
+            if(h.objectInside==Obj.TOWER)towers+=2;
+            if(h.objectInside==Obj.STRONG_TOWER)towers+=3;
+            double risk=forecast.risk(h), gap=forecast.exposure(h);
+            danger+=Math.min(3,risk);exposed+=Math.min(4,gap);maxThreat=Math.max(maxThreat,(int)Math.ceil(risk));
+            if(h.isEmpty()){
+                double score=(h.aiData.firstLine||h.aiData.secondLine)?forecast.towerGain(h,2):0;
+                if(score>towerScore){towerScore=score;towerSite=h;}
+                score=(h.aiData.firstLine||h.aiData.secondLine)?forecast.towerGain(h,3):0;
+                if(score>fortScore){fortScore=score;fortSite=h;}
+                if(isHexSuitableForNewFarm(h)){
+                    score=h.aiData.attractiveness-risk*1.6-(h.aiData.firstLine?1.5:0);
+                    if(score>bestFarm){bestFarm=score;farmSite=h;}
+                }
+                score=risk*1.6+gap+(h.aiData.firstLine?1:0)+h.aiData.attractiveness;
+                if(score>bestUnit){bestUnit=score;unitSite=h;}
+            } else if(h.objectInside==Obj.TOWER && !h.containsUnit()){
+                double score=forecast.towerGain(h,3)*1.12;
+                if(score>fortScore){fortScore=score;fortSite=h;}
+            }
+        }
+        // Normalize so very large countries are not forced to spend solely on defense.
+        double scale=Math.max(1,Math.sqrt(Math.max(1,firstLine.size()))*.65);
+        danger/=scale;exposed/=scale;
     }
 
     @Override
     void updatePossibleSpendings() {
-        if (!GameRules.usesNationalEconomy()) {
-            super.updatePossibleSpendings();
-            return;
-        }
-        planningBudget = currentProvince.getRawResourceBudget(currentProvince.getFiscalPolicy(), true);
+        surveyProvince();
+        planningBudget=GameRules.usesResourceEconomy()?currentProvince.getRawResourceBudget(currentProvince.getFiscalPolicy(),true):null;
         try {
-            super.updatePossibleSpendings();
-            if (emergency() || planningCalls++ >= 5) return; // bound search work per province
-            boolean[] legal = new boolean[LookaheadPlanner.ACTIONS];
-            legal[LookaheadPlanner.HOLD] = true;
-            for (PossibleSpending spending : possibleSpendings) {
-                if (spending.valid && spending.thirst >= 1) legal[planningAction(spending.psType)] = true;
+            for(PossibleSpending spending:possibleSpendings){
+                spending.valid=isSpendingValid(spending.psType);
+                spending.thirst=0;
+                if(spending.valid)updateSpendingThirst(spending);
             }
-            int[] upkeep = new int[4];
-            for (int i=1;i<=4;i++) upkeep[i-1]=gameController.ruleset.getUnitTax(i)
-                    + currentProvince.estimateRecruitmentResourceCost(i, planningBudget);
-            int army=0, towers=0;
-            for (Hex hex : currentProvince.hexList) {
-                if (hex.containsUnit()) army+=hex.unit.strength;
-                if (hex.objectInside==Obj.TOWER) towers+=2;
-                if (hex.objectInside==Obj.STRONG_TOWER) towers+=4;
-            }
-            int danger=(int)Math.ceil(defenseManager.getThirst()*2);
+            if(planningCalls++>=doctrine.searches)return;
+            boolean[] legal=new boolean[LookaheadPlanner.ACTIONS];legal[LookaheadPlanner.HOLD]=true;
+            for(PossibleSpending spending:possibleSpendings) if(spending.valid && spending.thirst>=1)legal[planningAction(spending.psType)]=true;
+            int[] upkeep=new int[4];
+            for(int i=1;i<=4;i++)upkeep[i-1]=gameController.ruleset.getUnitTax(i)
+                +(planningBudget==null?0:currentProvince.estimateRecruitmentResourceCost(i,planningBudget));
             boolean[] future=legal.clone();
-            for (Hex hex : currentProvince.hexList) {
-                if (isHexSuitableForNewFarm(hex)) future[LookaheadPlanner.FARM]=true;
-                if (hex.isFree()) {
-                    future[LookaheadPlanner.UNIT1]=true;
-                    future[LookaheadPlanner.TOWER]=true;
-                }
-            }
-            LookaheadPlanner.Input input = new LookaheadPlanner.Input(money,profit,currentProvince.getCurrentFarmPrice(),
-                    GameRules.FARM_INCOME + (planningBudget.foodBalance<0 ? 2 : 0), currentProvince.hexList.size(),
-                    adjacentNeutralLandsQuantity,danger,army,towers,StrategicPolicy.horizon(profile()),upkeep,legal,future);
-            double[] scores=LookaheadPlanner.evaluate(input);
+            future[LookaheadPlanner.FARM]=farmSite!=null;
+            future[LookaheadPlanner.TOWER]=towerSite!=null;
+            future[LookaheadPlanner.STRONG_TOWER]=fortSite!=null;
+            for(int i=0;i<4;i++)future[LookaheadPlanner.UNIT1+i]=unitSite!=null;
+            // Exposure accounts for actual local coverage, not just the number of buildings.
+            int projectedDanger=army+towers+(int)Math.ceil(exposed*2+Math.min(5,danger*.18));
+            LookaheadPlanner.Input input=new LookaheadPlanner.Input(money,profit,currentProvince.getCurrentFarmPrice(),
+                GameRules.FARM_INCOME+(planningBudget!=null&&planningBudget.foodBalance<0?2:0),currentProvince.hexList.size(),
+                adjacentNeutralLandsQuantity,projectedDanger,army,towers,doctrine.horizon,upkeep,legal,future);
+            double[] scores=LookaheadPlanner.evaluate(input);plans++;
             int best=LookaheadPlanner.best(scores);
-            for (PossibleSpending spending : possibleSpendings) {
-                if (!spending.valid || spending.thirst < 1) continue;
+            for(PossibleSpending spending:possibleSpendings){
+                if(!spending.valid||spending.thirst<1)continue;
                 int action=planningAction(spending.psType);
-                if (best==action) spending.thirst*=1.6;
-                else if (scores[action]<scores[LookaheadPlanner.HOLD]-2) spending.thirst*=0.45;
-                else spending.thirst*=0.9;
+                if(best==action)spending.thirst*=1.30;
+                else if(scores[action]<scores[LookaheadPlanner.HOLD]-3 && !emergency())spending.thirst*=.68;
             }
-        } finally { planningBudget=null; }
+        }finally{planningBudget=null;}
     }
 
     private int planningAction(PsType type) {
@@ -175,13 +209,16 @@ public final class AiStrategic extends AiMaster {
                     currentProvince.estimateRecruitmentResourceCost(strength, planningBudget) :
                     currentProvince.estimateRecruitmentResourceCost(strength);
         }
-        return StrategicPolicy.canSpend(profile(), currentProvince.hexList.size(),
-                currentProvince.money, profit, price, upkeep, emergency());
+        return doctrine.finances(currentProvince.hexList.size(),currentProvince.money,profit,price,upkeep,emergency());
     }
 
     @Override
     boolean isSpendingValid(PsType type) {
         if (!super.isSpendingValid(type)) return false;
+        if(type==PsType.farm&&farmSite==null)return false;
+        if(type==PsType.tower1&&(towerSite==null||towerScore<.7))return false;
+        if(type==PsType.tower2&&(doctrine.tier<2||fortSite==null||fortScore<2.1||maxThreat<2))return false;
+        if(type.ordinal()<4 && (type!=PsType.unit1&&unitSite==null))return false;
         int price, upkeep;
         switch (type) {
             case unit1: case unit2: case unit3: case unit4:
@@ -207,36 +244,88 @@ public final class AiStrategic extends AiMaster {
     }
 
     @Override
+    boolean isActionValid(MaType action) {
+        if(action==MaType.defend&&doctrine.tier>=2)return true;
+        return super.isActionValid(action);
+    }
+
+    @Override
     void updateActionThirst(MasterAction action) {
         super.updateActionThirst(action);
-        int profile = profile();
-        if (action.maType == MaType.defend) {
-            action.thirst *= profile == Difficulty.GUARDIAN ? 1.8 : 1.15;
-        } else if (action.maType == MaType.attack) {
-            action.thirst *= profile == Difficulty.CONQUEROR ? 1.8 :
-                    profile == Difficulty.GUARDIAN || profile == Difficulty.ECONOMIST ? 0.65 : 1.2;
-        } else if (action.maType == MaType.peacefully_expand) {
-            action.thirst *= profile == Difficulty.ECONOMIST ? 1.4 : 1.15;
+        switch(action.maType){
+            case defend: action.thirst*=doctrine.defense;break;
+            case attack: action.thirst*=doctrine.tactical*(exposed>4?.85:1);break;
+            case peacefully_expand: action.thirst*=personality.expansion*(.85+.08*doctrine.tier);break;
+            case cut_tree:action.thirst*=doctrine.economy;break;
         }
-        if (emergency() && action.maType == MaType.defend) action.thirst += 2;
     }
 
     @Override
     void updateSpendingThirst(PossibleSpending spending) {
-        super.updateSpendingThirst(spending);
-        int profile = profile();
-        if (spending.psType == PsType.farm) {
-            double recoveryTurns = currentProvince.getCurrentFarmPrice() / (double) GameRules.FARM_INCOME;
-            double targetProfit = Math.max(12, currentProvince.hexList.size() * 0.75);
-            double need = Math.max(0, targetProfit - profit);
-            spending.thirst = Math.max(0, 2 + need / 5 - recoveryTurns / 4);
-            if (profile == Difficulty.ECONOMIST) spending.thirst *= 1.5;
-            if (emergency()) spending.thirst = 0;
-        } else if (spending.psType == PsType.tower1 || spending.psType == PsType.tower2) {
-            if (profile == Difficulty.GUARDIAN) spending.thirst *= 1.6;
-        } else if (spending.psType == PsType.unit1) {
-            if (profile == Difficulty.CONQUEROR) spending.thirst *= 1.35;
+        if(spending.psType==PsType.unit1)super.updateSpendingThirst(spending);
+        int size=currentProvince.hexList.size();
+        double growth=Math.max(0,Math.max(4,size*.60)-profit);
+        switch(spending.psType){
+            case farm:
+                double recovery=currentProvince.getCurrentFarmPrice()/(double)GameRules.FARM_INCOME;
+                spending.thirst=doctrine.economy*Math.max(0,2.4+Math.min(7,growth*.38)-recovery*.27
+                    +(planningBudget!=null&&planningBudget.foodBalance<0?2:0));
+                if(farms==0)spending.thirst+=1.2*doctrine.economy;
+                if(forecast.exposure(farmSite)>1)spending.thirst*=.45;
+                break;
+            case tower1:
+                spending.thirst=doctrine.defense*Math.min(12,towerScore*.85+exposed*.6);
+                break;
+            case tower2:
+                spending.thirst=doctrine.defense*Math.max(0,Math.min(12,fortScore*.8-towerScore*.40+exposed*.45-1.6));
+                break;
+            default:
+                int strength=spending.psType.ordinal()+1;
+                double borderNeed=Math.max(0,exposed+danger*.30-army*.55);
+                double forceTarget=Math.max(1,Math.min(9,adjacentNeutralLandsQuantity*.5+borderNeed));
+                double need=Math.max(0,forceTarget-army*.25);
+                if(strength==1)spending.thirst=Math.max(spending.thirst*personality.expansion,
+                    (need*.65+Math.min(3,adjacentNeutralLandsQuantity*.3))*personality.expansion);
+                else {
+                    if(doctrine.tier<1||maxThreat==0||army>Math.max(4,size*.7)) {spending.thirst=0;break;}
+                    // Match approaching enemy strength, but don't buy expensive elites to fight peasants.
+                    double match=Math.max(0,3-Math.abs(strength-Math.min(4,maxThreat+1))*1.6);
+                    spending.thirst= Math.max(0,need*.75+match-strength*.48)*(.55+doctrine.tier*.20)
+                        *Math.max(doctrine.defense,doctrine.tactical*.8);
+                    if(strength>=3 && doctrine.tier<3)spending.thirst*=.25;
+                    if(strength==4 && maxThreat<3)spending.thirst=0;
+                }
+                if(adjacentNeutralLandsQuantity==0&&danger<.4)spending.thirst*=.1;
+                break;
         }
+    }
+    @Override
+    void applyTowerSpending(int targetDefense){
+        Hex h=targetDefense==2?towerSite:fortSite;
+        if(h!=null&&h.fraction==fraction&&!h.containsUnit()&&(h.isEmpty()||targetDefense==3&&h.objectInside==Obj.TOWER))buildTower(h,targetDefense);
+    }
+    @Override
+    void buildTower(Hex h,int defense){
+        if(h==null)return;
+        int old=currentProvince.money;
+        super.buildTower(h,defense);
+        if(currentProvince.money<old){if(defense==2)towersBuilt++;else fortsBuilt++;}
+    }
+    @Override
+    void applyFarmSpending(){
+        int old=currentProvince.money;
+        super.applyFarmSpending();
+        if(currentProvince.money<old)farmsBuilt++;
+    }
+    @Override
+    void buildUnit(Hex h,int strength){
+        if(h==null)return;
+        super.buildUnit(h,strength);recruitsBuilt++;
+    }
+    @Override
+    Hex getBestPlaceForNewUnit(int strength) {
+        if(unitSite!=null&&unitSite.fraction==fraction&&unitSite.isEmpty()&&(strength>1||exposed>2))return unitSite;
+        return super.getBestPlaceForNewUnit(strength);
     }
 
     @Override
@@ -246,7 +335,7 @@ public final class AiStrategic extends AiMaster {
         boolean commerce = currentProvince.usesExtendedEconomy();
         for (Hex hex : currentProvince.hexList) {
             if (!isHexSuitableForNewFarm(hex)) continue;
-            double score = hex.aiData.attractiveness;
+            double score = hex.aiData.attractiveness-forecast.risk(hex)*1.6;
             if (hex.aiData.firstLine) score -= 2;
             if (hex.aiData.secondLine) score -= 0.5;
             if (commerce) {
@@ -268,7 +357,7 @@ public final class AiStrategic extends AiMaster {
 
     @Override
     void prepareStrategicTargets(Province province) {
-        if (!GameRules.usesNationalEconomy() || province.hexList.isEmpty()) return;
+        if (doctrine.tier < 3 || province.hexList.isEmpty()) return;
         Hex capital=province.getCapital();
         int n=province.hexList.size();
         boolean same=province==cutProvince && capital==cutCapital && cutCells!=null && cutCells.length==n;
@@ -302,7 +391,7 @@ public final class AiStrategic extends AiMaster {
         }
         // Favor access to hostile land from reinforced friendly borders.
         score += 0.025 * hostileNeighbors + 0.04 * ownedNeighbors;
-        if (GameRules.usesNationalEconomy()) {
+        if (doctrine.tier >= 3) {
             // Prefer a supported attack over stretching a narrow single-cell salient.
             if (ownedNeighbors >= 2) score += 0.12;
             if (ownedNeighbors == 1 && hostileNeighbors >= 3) score -= 0.10;

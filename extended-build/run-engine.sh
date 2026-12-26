@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [ "$#" -lt 1 ]; then echo "Usage: ./run-engine.sh /path/to/Antiyoy [league|world|graphics|normal]" >&2; exit 2; fi
+if [ "$#" -lt 1 ]; then echo "Usage: ./run-engine.sh /path/to/Antiyoy [league|world|graphics|normal|doctrine|easy]" >&2; exit 2; fi
 repo="$(cd "$1" && pwd)"
 mode="${2:-league}"
-case "$mode" in league|world|graphics|normal) ;; *) exit 2;; esac
+case "$mode" in league|world|graphics|normal|doctrine|easy) ;; *) exit 2;; esac
 mkdir -p "$here/dist"
 # Don't overwrite a previous tournament or modify its saved data.
 if [ "$mode" = league ] && [ -e "$repo/assets/antiyoy-league-v031.csv" ]; then

@@ -319,6 +319,10 @@ public class LoadingManager {
             gameController.random.setSeed(parameters.campaignLevelIndex ^ 0x5EEDL);
             YioGdxGame.random.setSeed(parameters.campaignLevelIndex);
         }
+        parameters.aiStyle=GameRules.leagueMode||parameters.slayRules?-1:Math.max(0,Math.min(5,parameters.aiStyle));
+        parameters.aiSeed=parameters.campaignLevelIndex;
+        GameRules.aiStyle=parameters.aiStyle;
+        GameRules.aiSeed=parameters.aiSeed;
         GameRules.terrainSettings = parameters.slayRules ? null : parameters.terrainSettings;
         GameRules.genProvinces = parameters.genProvinces;
         GameRules.treesSpawnChance = MapGenerator.treesPercentages[parameters.treesPercentageIndex] / 100d;
@@ -396,6 +400,7 @@ public class LoadingManager {
         gameController.setPlayersNumber(parameters.playersNumber);
         GameRules.setFractionsQuantity(parameters.fractionsQuantity);
         GameRules.setDifficulty(parameters.difficulty);
+        GameRules.aiStyle=parameters.slayRules?-1:parameters.aiStyle; GameRules.aiSeed=parameters.aiSeed;
         gameController.colorsManager.setColorOffset(parameters.colorOffset);
         GameRules.setSlayRules(parameters.slayRules);
         int revision = parameters.extendedEconomy ? Math.max(1, parameters.economyRevision) : 0;

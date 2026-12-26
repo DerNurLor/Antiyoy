@@ -16,7 +16,8 @@ public class Difficulty {
     public static final int GUARDIAN = 9;
     public static final int ADAPTIVE = 10;
     public static final int LEAGUE = 11;
-    public static final int COUNT = 12;
+    public static final int GRANDMASTER = 12;
+    public static final int COUNT = 13;
 
 
     public static String convertToString(int sliderIndex) {
@@ -46,6 +47,7 @@ public class Difficulty {
             case CONQUEROR: return yio.tro.antiyoy.stuff.ModLabels.get("Conqueror", "Завоеватель");
             case GUARDIAN: return yio.tro.antiyoy.stuff.ModLabels.get("Guardian", "Защитник");
             case ADAPTIVE: return yio.tro.antiyoy.stuff.ModLabels.get("Adaptive", "Адаптивный");
+            case GRANDMASTER: return yio.tro.antiyoy.stuff.ModLabels.get("Grandmaster", "Гроссмейстер");
             case LEAGUE: return yio.tro.antiyoy.stuff.ModLabels.get("AI League (0 players)", "Лига ИИ (0 игроков)");
         }
     }

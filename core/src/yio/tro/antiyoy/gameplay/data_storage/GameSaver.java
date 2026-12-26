@@ -43,6 +43,7 @@ public class GameSaver {
         prefs.putBoolean("save_campaign_mode", GameRules.campaignMode);
         prefs.putInteger("save_current_level", getCurrentLevelIndexForSave());
         prefs.putInteger("save_difficulty", GameRules.difficulty);
+        prefs.putInteger("ai_style",GameRules.aiStyle); prefs.putInteger("ai_seed",GameRules.aiSeed);
         prefs.putInteger("save_color_offset", gameController.colorsManager.colorOffset);
         prefs.putBoolean("slay_rules", GameRules.slayRules);
         prefs.putBoolean("extended_economy", GameRules.getEconomyRevision() > 0);

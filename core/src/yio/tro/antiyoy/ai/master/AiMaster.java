@@ -301,7 +301,7 @@ public class AiMaster extends AbstractAi {
     private void checkToSupplyArmyWithTowers() {
         if (getMaxStrengthInProvince() < 2) return;
         Hex capital = currentProvince.getCapital();
-        while (currentProvince.money >= GameRules.PRICE_TOWER) {
+        for (int supply=0; supply<4 && canAffordPurchase(GameRules.PRICE_TOWER, GameRules.TAX_TOWER); supply++) {
             prepareForSupplyArmyAlgorithm();
             casterPathIndex.perform(capital, 9999);
             castDependence();
@@ -314,7 +314,10 @@ public class AiMaster extends AbstractAi {
                 System.out.println("AiMaster.checkToSupplyArmyWithTowers: problem");
             }
             Hex hexWithMostDefenseGain = getHexWithMostDefenseGain(tempHexList, 2);
+            if (hexWithMostDefenseGain == null) break;
+            int before = currentProvince.money;
             buildTower(hexWithMostDefenseGain, 2);
+            if (currentProvince.money >= before) break;
         }
     }
 

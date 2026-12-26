@@ -31,6 +31,12 @@ public class DecodeManager {
         this.source = levelCode;
 
         applyGeneralInfo();
+        String aiProfile=getSection("ai_profile");
+        if(aiProfile!=null)try{
+            String[] parts=aiProfile.split(" ");
+            int style=Integer.parseInt(parts[0]),seed=Integer.parseInt(parts[1]);
+            if(style>=0&&style<=5&&!GameRules.slayRules){GameRules.aiStyle=style;GameRules.aiSeed=seed;}
+        }catch(RuntimeException ignored){}
         applyLand();
         applyUnits();
         applyEditorInfo();

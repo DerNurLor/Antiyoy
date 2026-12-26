@@ -69,7 +69,19 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb libgl1-mesa-dri
+      - name: Advanced AI gameplay
+        run: xvfb-run -a bash extended-build/run-engine.sh "$GITHUB_WORKSPACE" doctrine
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          ALSOFT_DRIVERS: 'null'
+      - name: Easy AI gameplay
+        if: always()
+        run: xvfb-run -a bash extended-build/run-engine.sh "$GITHUB_WORKSPACE" easy
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          ALSOFT_DRIVERS: 'null'
       - name: Real engine AI league
+        if: always()
         run: xvfb-run -a bash extended-build/run-engine.sh "$GITHUB_WORKSPACE" league
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
@@ -116,7 +128,7 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
-            adb install -r apk/Antiyoy-Extended-v0.4.1-debug.apk
+            adb install -r apk/Antiyoy-Extended-v0.5.0-debug.apk
             adb shell am start -W -n yio.tro.antiyoy.extended.living/yio.tro.antiyoy.extended.AndroidLauncher
             sleep 12
             adb shell pidof yio.tro.antiyoy.extended.living

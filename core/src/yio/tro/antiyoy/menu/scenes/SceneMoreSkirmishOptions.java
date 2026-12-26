@@ -25,6 +25,7 @@ public class SceneMoreSkirmishOptions extends AbstractScene{
     SliderYio provincesSlider;
     SliderYio treesSlider;
     private ButtonYio terrainLabel;
+    private SliderYio aiStyleSlider;
     private SliderYio[] terrainSliders;
     private static final String[] TERRAIN_KEYS={"terrain_land","terrain_roughness","terrain_lakes","terrain_rivers","terrain_forest"};
     private static final int[] TERRAIN_MIN={35,0,0,0,0};
@@ -59,12 +60,42 @@ public class SceneMoreSkirmishOptions extends AbstractScene{
             @Override public void perform(ButtonYio b) { saveValues(); createTerrainPage(); }
         });
 
+        ButtonYio aiButton=buttonFactory.getButton(generateRectangle(.25,.90,.25,.07),73305,ModLabels.get("AI","ИИ"));
+        aiButton.setAnimation(Animation.up);
+        aiButton.setReaction(new Reaction(){@Override public void perform(ButtonYio b){saveValues();createAiPage();}});
         loadValues();
 
         menuControllerYio.endMenuCreation();
 
     }
 
+
+    private void createAiPage(){
+        menuControllerYio.beginMenuCreation();
+        menuControllerYio.spawnBackButton(73306,new Reaction(){
+            @Override public void perform(ButtonYio b){
+                Gdx.app.getPreferences("skirmish").putInteger("ai_style",aiStyleSlider.getValueIndex()).flush();
+                create();
+            }
+        });
+        ButtonYio panel=buttonFactory.getButton(generateRectangle(.05,.35,.9,.42),73307," ");
+        panel.setTouchable(false);panel.setAnimation(Animation.fixed_up);
+        if(aiStyleSlider==null){
+            aiStyleSlider=new SliderYio(menuControllerYio,-1);
+            aiStyleSlider.setValues(0,0,5,Animation.none);
+            aiStyleSlider.setPosition(generateRectangle(.15,0,.70,0));
+            aiStyleSlider.setVerticalTouchOffset(.045f*GraphicsYio.height);
+            aiStyleSlider.setBehavior(new SliderBehavior(){
+                @Override public String getValueString(SliderYio sy){return yio.tro.antiyoy.ai.AiPersonality.styleLabel(sy.getValueIndex());}
+            });
+            menuControllerYio.addElementToScene(aiStyleSlider);
+        }
+        aiStyleSlider.setParentElement(panel,.18);
+        aiStyleSlider.setLiteralTitle(ModLabels.get("AI personalities","Характеры ИИ"));
+        aiStyleSlider.setValueIndex(Math.max(0,Math.min(5,Gdx.app.getPreferences("skirmish").getInteger("ai_style",0))));
+        aiStyleSlider.appear();
+        menuControllerYio.endMenuCreation();
+    }
 
     public TerrainSettings readTerrainSettings() {
         Preferences p=Gdx.app.getPreferences("skirmish");

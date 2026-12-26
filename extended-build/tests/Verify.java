@@ -39,7 +39,7 @@ public class Verify {
             Path tests = testDir.resolve("PolicyTest.java");
             Files.writeString(tests, """
                 package yio.tro.antiyoy.ai.master;
-                import yio.tro.antiyoy.ai.Difficulty;
+                import yio.tro.antiyoy.ai.*;
                 import yio.tro.antiyoy.ai.LeaguePolicy;
                 import yio.tro.antiyoy.gameplay.*;
                 import yio.tro.antiyoy.gameplay.rules.*;
@@ -92,6 +92,22 @@ public class Verify {
                             check(!LevelSize.convertToString(i).isEmpty());
                         }
                         for (int i = 0; i < Difficulty.COUNT; i++) check(!Difficulty.convertToString(i).isEmpty());
+                        java.util.HashSet<AiPersonality> types=new java.util.HashSet<>();
+                        for(int i=0;i<13;i++)if(i!=7)types.add(AiPersonality.forFaction(456,i,0));
+                        check(types.size()==12);
+                        check(AiPersonality.forFaction(456,3,0)==AiPersonality.forFaction(456,3,0));
+                        AiDoctrine easy=new AiDoctrine(Difficulty.EASY,AiPersonality.BALANCED);
+                        AiDoctrine elite=new AiDoctrine(Difficulty.GRANDMASTER,AiPersonality.BALANCED);
+                        check(elite.actions>easy.actions&&elite.radius>easy.radius&&elite.horizon>easy.horizon);
+                        check(elite.defense>easy.defense&&elite.economy>easy.economy);
+                        check(elite.threat(1,4,3,1,3)>easy.threat(1,4,3,1,3));
+                        check(elite.threat(2,3,4,.1,3)<elite.threat(2,3,4,1,3));
+                        check(!elite.finances(30,40,5,40,36,false));
+                        check(elite.finances(30,80,10,15,1,false));
+                        check(new AiDoctrine(Difficulty.GRANDMASTER,AiPersonality.FORTRESS).defense>new AiDoctrine(Difficulty.GRANDMASTER,AiPersonality.CONQUEROR).defense);
+                        check(new AiDoctrine(Difficulty.GRANDMASTER,AiPersonality.TRADER).economy>new AiDoctrine(Difficulty.GRANDMASTER,AiPersonality.MILITARIST).economy);
+                        check(AiPersonality.CONQUEROR.aggression>AiPersonality.DIPLOMAT.aggression);
+                        System.out.println("AI doctrine: personality diversity, difficulty, forecast, solvency PASS");
                         System.out.println("v0.1 regression: " + checks + " checks PASS");
                         int prior = checks;
                         int code = 0;
@@ -315,7 +331,7 @@ public class Verify {
                 }
                 """);
             var compileFiles = List.of(stub, tests, root.resolve("stuff/ModLabels.java"),
-                    root.resolve("ai/Difficulty.java"), root.resolve("gameplay/LevelSize.java"),
+                    root.resolve("ai/Difficulty.java"), root.resolve("ai/AiPersonality.java"), root.resolve("ai/AiDoctrine.java"), root.resolve("gameplay/LevelSize.java"),
                     root.resolve("gameplay/rules/ExtendedEconomy.java"), root.resolve("ai/master/StrategicPolicy.java"),
                     root.resolve("gameplay/rules/GameRules.java"),
                     root.resolve("gameplay/rules/FiscalPolicy.java"),

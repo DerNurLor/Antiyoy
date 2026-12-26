@@ -17,7 +17,7 @@ import yio.tro.antiyoy.gameplay.rules.GameRules;
 public final class DesktopSmokeLauncher {
     public static void main(String[] args) {
         String mode = args.length == 0 ? "league" : args[0];
-        if (!mode.equals("league") && !mode.equals("world") && !mode.equals("normal") && !mode.equals("graphics"))
+        if (!mode.equals("league") && !mode.equals("world") && !mode.equals("normal") && !mode.equals("graphics") && !mode.equals("doctrine") && !mode.equals("easy"))
             throw new IllegalArgumentException("Expected league, world, graphics or normal");
         YioGdxGame.platformType = PlatformType.pc;
         Lwjgl3ApplicationConfiguration config = new Lwjgl3ApplicationConfiguration();
@@ -49,17 +49,19 @@ public final class DesktopSmokeLauncher {
                 MusicManager.getInstance().stop();
                 LoadingParameters p = LoadingParameters.getInstance();
                 p.loadingType = LoadingType.skirmish;
-                p.levelSize = mode.equals("league") ? LevelSize.SMALL : LevelSize.WORLD;
+                p.levelSize = (mode.equals("league")||mode.equals("doctrine")||mode.equals("easy")) ? LevelSize.SMALL : LevelSize.WORLD;
                 p.playersNumber = mode.equals("graphics") ? 1 : 0;
-                p.fractionsQuantity = mode.equals("league") ? 6 : 17;
+                p.fractionsQuantity = (mode.equals("league")||mode.equals("doctrine")||mode.equals("easy")) ? 6 : 17;
                 p.terrainSettings = new TerrainSettings(60,70,30,2,70);
-                p.difficulty = mode.equals("league") ? Difficulty.LEAGUE : Difficulty.STRATEGIST;
+                p.difficulty = mode.equals("league") ? Difficulty.LEAGUE : mode.equals("easy") ? Difficulty.EASY : mode.equals("doctrine") ? Difficulty.GRANDMASTER : Difficulty.STRATEGIST;
                 p.colorOffset = 0;
                 p.slayRules = false;
                 p.extendedEconomy = true;
                 p.economyRevision = 3;
                 p.campaignLevelIndex = 20261226;
-                p.diplomacy = true;
+                p.diplomacy = !mode.equals("doctrine")&&!mode.equals("easy");
+                p.aiStyle=0;
+                if(mode.equals("doctrine")||mode.equals("easy")){YioGdxGame.random.setSeed(p.campaignLevelIndex);gameController.random.setSeed(p.campaignLevelIndex);}
                 if(mode.equals("graphics")){p.treesPercentageIndex=3;p.genProvinces=1;}
                 LoadingManager.getInstance().startGame(p);
                 if (!GameRules.usesNationalEconomy()) throw new AssertionError("Wrong economy revision");
@@ -88,6 +90,20 @@ public final class DesktopSmokeLauncher {
                     System.out.println("ENGINE PASS: league, turns=" + turns);
                     Gdx.app.exit();
                     return;
+                }
+                if ((mode.equals("doctrine")||mode.equals("easy")) && turns>=72) {
+                    int farms=0,towers=0,forts=0,recruits=0,forecast=0,plans=0;
+                    for(yio.tro.antiyoy.ai.AbstractAi a:gameController.getAiList()){
+                        if(!(a instanceof yio.tro.antiyoy.ai.master.AiStrategic))throw new AssertionError("Wrong AI factory");
+                        yio.tro.antiyoy.ai.master.AiStrategic ai=(yio.tro.antiyoy.ai.master.AiStrategic)a;
+                        farms+=ai.farmsBuilt;towers+=ai.towersBuilt;forts+=ai.fortsBuilt;
+                        recruits+=ai.recruitsBuilt;forecast+=ai.forecasts;plans+=ai.plans;
+                    }
+                    if(forecast<1||farms<1||recruits<1)throw new AssertionError("AI did not develop");
+                    if(mode.equals("doctrine")&&plans<1)throw new AssertionError("No strategic planning");
+                    if(mode.equals("easy")&&plans!=0)throw new AssertionError("Easy should not run beam planning");
+                    System.out.println("ENGINE PASS: "+mode+" farms="+farms+" towers="+towers+" forts="+forts+" recruits="+recruits+" forecasts="+forecast+" plans="+plans);
+                    Gdx.app.exit();return;
                 }
                 if (mode.equals("world") && turns >= 32) {
                     System.out.println("ENGINE PASS: world, tiles=" + tiles + ", turns=" + turns);

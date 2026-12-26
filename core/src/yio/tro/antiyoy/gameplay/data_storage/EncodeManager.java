@@ -38,6 +38,7 @@ public class EncodeManager {
         addWatermark();
         encodeLevelSize();
         encodeGeneralInfo();
+        if(GameRules.aiStyle>=0){startSection("ai_profile");builder.append(GameRules.aiStyle).append(" ").append(GameRules.aiSeed);}
         encodeMapName();
         encodeEditorInfo();
         encodeLand();

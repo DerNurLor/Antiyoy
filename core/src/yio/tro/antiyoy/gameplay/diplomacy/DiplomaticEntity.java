@@ -290,6 +290,8 @@ public class DiplomaticEntity implements ReusableYio {
         if (isAnyFriendBlackMarkedWithHim(initiator)) return false;
         if (initiator.isAnyFriendBlackMarkedWithHim(this)) return false;
         if (isBlackMarkedWith(initiator)) return false;
+        if(advancedDiplomacy()&&personality().aggression>1.5&&personality().diplomacy<.8
+            &&getNumberOfLands()>initiator.getNumberOfLands()*2)return false;
 
         return true;
     }
@@ -337,7 +339,62 @@ public class DiplomaticEntity implements ReusableYio {
     }
 
 
+    private yio.tro.antiyoy.ai.AiPersonality personality(){
+        return yio.tro.antiyoy.ai.AiPersonality.forFaction(GameRules.aiSeed,fraction,GameRules.aiStyle);
+    }
+
+    private boolean advancedDiplomacy(){
+        return GameRules.aiStyle>=0&&!GameRules.slayRules&&!human;
+    }
+
+    private double estimatedPower(){
+        double land=getNumberOfLands(), strength=0;
+        for(yio.tro.antiyoy.gameplay.Hex h:diplomacyManager.fieldManager.activeHexes)
+            if(h.fraction==fraction&&h.containsUnit())strength+=h.unit.strength*h.unit.strength;
+        return Math.max(1,land+strength*2+Math.max(0,getStateProfit())*.6+Math.max(0,getStateFullMoney())*.1);
+    }
+
+    /** Choose allies and opponents according to power, borders, ongoing wars and personality. */
+    private void strategicDiplomacy(){
+        if(!alive||GameRules.diplomaticRelationsLocked)return;
+        yio.tro.antiyoy.ai.AiPersonality p=personality();
+        int tier=yio.tro.antiyoy.ai.AiDoctrine.tier(GameRules.difficulty), wars=0;
+        for(Map.Entry<DiplomaticEntity,Integer> e:relations.entrySet())
+            if(e.getKey().alive&&e.getValue()==DiplomaticRelation.ENEMY)wars++;
+        double own=estimatedPower();
+        java.util.HashSet<Integer> border=new java.util.HashSet<>();
+        for(yio.tro.antiyoy.gameplay.Hex h:diplomacyManager.fieldManager.activeHexes){
+            if(h.fraction!=fraction)continue;
+            for(int d=0;d<6;d++){
+                yio.tro.antiyoy.gameplay.Hex n=h.getAdjacentHex(d);
+                if(n!=null&&n.active&&n.fraction!=fraction)border.add(n.fraction);
+            }
+        }
+        DiplomaticEntity war=null, ally=null;double bestWar=0,bestAlly=0;
+        for(DiplomaticEntity e:diplomacyManager.entities){
+            if(e==this||!e.alive||!border.contains(e.fraction)||getRelation(e)!=DiplomaticRelation.NEUTRAL)continue;
+            double power=e.estimatedPower();
+            double ratio=own/power;
+            double warScore=(Math.log(Math.max(.15,ratio))*.68+.45*p.aggression+.12*p.opportunism
+                -.32*p.caution-.50*wars-.18*e.getNumberOfFriends())*(.70+tier*.10);
+            if(tier>=3&&ratio<.85)warScore-=.7;
+            if(diplomacyManager.findContract(DiplomaticContract.TYPE_PIECE,this,e)==null&&warScore>bestWar){
+                bestWar=warScore;war=e;
+            }
+            double allyScore=p.diplomacy*.6+p.caution*.25+Math.min(1,power/own)*.35+wars*.20-p.aggression*.35;
+            if(!e.isHuman()&&allyScore>bestAlly&&diplomacyManager.isFriendshipPossible(this,e)){
+                bestAlly=allyScore;ally=e;
+            }
+        }
+        if(war!=null&&YioGdxGame.random.nextDouble()<Math.min(.62,bestWar*.28*p.aggression)){
+            diplomacyManager.onEntityRequestedToMakeRelationsWorse(this,war);
+        }else if(ally!=null&&YioGdxGame.random.nextDouble()<Math.min(.65,bestAlly*.25)){
+            diplomacyManager.makeFriends(this,ally);
+        }
+    }
+
     void thinkAboutChangingRelations() {
+        if(advancedDiplomacy()){strategicDiplomacy();return;}
         if (YioGdxGame.random.nextInt(3) == 0) {
             tryToFindFriend();
             return;
@@ -426,6 +483,11 @@ public class DiplomaticEntity implements ReusableYio {
     boolean acceptsToStopWar(DiplomaticEntity entity) {
         if (human) return true;
 
+        if(advancedDiplomacy()){
+            yio.tro.antiyoy.ai.AiPersonality p=personality();
+            if(p.caution>1.3&&estimatedPower()<entity.estimatedPower()*.85)return true;
+            if(p.diplomacy>1.5&&getStateProfit()<6)return true;
+        }
         int stateFullMoney = getStateFullMoney();
         if (stateFullMoney < 15) return true;
 
