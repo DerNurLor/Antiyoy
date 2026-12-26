@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-repo="$(cd "${1:?Usage: ./run-engine.sh /path/to/patched/Antiyoy {league|world|normal}}" && pwd)"
+if [ "$#" -lt 1 ]; then echo "Usage: ./run-engine.sh /path/to/Antiyoy [league|world|normal]" >&2; exit 2; fi
+repo="$(cd "$1" && pwd)"
 mode="${2:-league}"
 case "$mode" in league|world|normal) ;; *) exit 2;; esac
 mkdir -p "$here/dist"
