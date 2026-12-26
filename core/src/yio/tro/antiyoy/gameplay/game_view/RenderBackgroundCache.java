@@ -74,21 +74,16 @@ public class RenderBackgroundCache extends GameRender {
     public void prepareCacheItems() {
         clearItems();
 
-        addCacheItem(0, 0);
-        if (gameController.levelSizeManager.levelSize < LevelSize.MEDIUM) return;
-
-        addCacheItem(1, 0);
-        if (gameController.levelSizeManager.levelSize < LevelSize.BIG) return;
-
-        addCacheItem(0, 1);
-        addCacheItem(1, 1);
-        if (gameController.levelSizeManager.levelSize < LevelSize.HUGE) return;
-
-        addCacheItem(0, 2);
-        addCacheItem(1, 2);
-        addCacheItem(2, 2);
-        addCacheItem(2, 1);
-        addCacheItem(2, 0);
+        int size = gameController.levelSizeManager.levelSize;
+        int cols = Math.min(3, LevelSize.columns(size));
+        int rows = Math.min(3, LevelSize.rows(size));
+        float tileWidth = gameController.levelSizeManager.boundWidth / cols;
+        float tileHeight = gameController.levelSizeManager.boundHeight / rows;
+        for (int x = 0; x < cols; x++) {
+            for (int y = 0; y < rows; y++) {
+                addCacheItem(x, y, tileWidth, tileHeight);
+            }
+        }
     }
 
 
@@ -102,13 +97,18 @@ public class RenderBackgroundCache extends GameRender {
 
 
     private void addCacheItem(int xIndex, int yIndex) {
+        addCacheItem(xIndex, yIndex, GraphicsYio.width, GraphicsYio.height);
+    }
+
+
+    private void addCacheItem(int xIndex, int yIndex, float tileWidth, float tileHeight) {
         CacheItem next = poolItems.getNext();
 
         next.position.set(
-                xIndex * GraphicsYio.width,
-                yIndex * GraphicsYio.height,
-                GraphicsYio.width,
-                GraphicsYio.height
+                xIndex * tileWidth,
+                yIndex * tileHeight,
+                tileWidth,
+                tileHeight
         );
 
         items.add(next);
@@ -146,6 +146,8 @@ public class RenderBackgroundCache extends GameRender {
             frameBuffer.begin();
             Gdx.gl.glClearColor(0, 0, 0, 1);
             Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT);
+            cacheCam.viewportWidth = (float) item.position.width;
+            cacheCam.viewportHeight = (float) item.position.height;
             cacheCam.update();
             batchCache.setProjectionMatrix(cacheCam.combined);
             renderCache();
@@ -160,7 +162,7 @@ public class RenderBackgroundCache extends GameRender {
         Texture texture = frameBuffer.getColorBufferTexture();
         texture.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
 
-        item.textureRegion = new TextureRegion(texture, (int) GraphicsYio.width, (int) GraphicsYio.height);
+        item.textureRegion = new TextureRegion(texture);
         item.textureRegion.flip(false, true);
     }
 
@@ -214,6 +216,8 @@ public class RenderBackgroundCache extends GameRender {
             cacheCam.translate(tempPoint.x - cacheCam.position.x, tempPoint.y - cacheCam.position.y);
             cacheFrame.setBy(item.position);
 
+            cacheCam.viewportWidth = (float) item.position.width;
+            cacheCam.viewportHeight = (float) item.position.height;
             cacheCam.update();
             batchCache.setProjectionMatrix(cacheCam.combined);
             renderCache();
@@ -237,7 +241,9 @@ public class RenderBackgroundCache extends GameRender {
 
 
     private void renderBackground() {
-        batchCache.draw(gameView.texturesManager.backgroundRegion, 0, 0, 3 * GraphicsYio.width, 3 * GraphicsYio.height);
+        batchCache.draw(gameView.texturesManager.backgroundRegion, 0, 0,
+                Math.max(3 * GraphicsYio.width, gameController.levelSizeManager.boundWidth),
+                Math.max(3 * GraphicsYio.height, gameController.levelSizeManager.boundHeight));
     }
 
 
@@ -306,6 +312,7 @@ public class RenderBackgroundCache extends GameRender {
 
     private void renderSolidObjects() {
         for (Hex hex : gameController.fieldManager.solidObjects) {
+            if (!isPosInCacheFrame(hex.getPos(), 2 * hexViewSize)) continue;
             renderSolidObject(batchCache, hex.getPos(), hex);
         }
     }

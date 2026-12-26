@@ -42,6 +42,8 @@ public class AiFactory {
 
 
     private void addAiToList(int difficulty, int fraction) {
+        if (difficulty == Difficulty.LEAGUE) difficulty = GameRules.leagueMode ?
+                LeaguePolicy.profile(fraction, GameRules.NEUTRAL_FRACTION, GameRules.leagueMatchIndex) : Difficulty.ADAPTIVE;
         switch (difficulty) {
             default:
             case Difficulty.EASY:
@@ -61,6 +63,14 @@ public class AiFactory {
                 break;
             case Difficulty.MASTER:
                 aiList.add(getMasterAi(fraction));
+                break;
+            case Difficulty.STRATEGIST:
+            case Difficulty.ECONOMIST:
+            case Difficulty.CONQUEROR:
+            case Difficulty.GUARDIAN:
+            case Difficulty.ADAPTIVE:
+                aiList.add(GameRules.slayRules ? getExpertAi(fraction) :
+                        new yio.tro.antiyoy.ai.master.AiStrategic(gameController, fraction, difficulty));
                 break;
         }
     }

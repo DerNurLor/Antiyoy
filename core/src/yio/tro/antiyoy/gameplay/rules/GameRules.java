@@ -24,11 +24,40 @@ public class GameRules {
 
     public static int fractionsQuantity = 5;
     public static boolean slayRules = false;
+    public static boolean extendedEconomy;
+    public static int economyRevision;
+    public static int fiscalPolicyCode;
+    public static final CountryLedger countryLedger = new CountryLedger();
+
+    public static boolean usesNationalEconomy() {
+        return usesResourceEconomy() && economyRevision >= 3;
+    }
+
+    public static boolean usesResourceEconomy() {
+        return extendedEconomy && !slayRules && economyRevision >= 2;
+    }
+
+    public static int getEconomyRevision() {
+        return extendedEconomy && !slayRules ? economyRevision : 0;
+    }
+
+    public static void applyEconomy(int revision, int code) {
+        applyEconomy(revision, code, "");
+    }
+
+    public static void applyEconomy(int revision, int code, String ledger) {
+        economyRevision = revision >= 1 && revision <= 3 ? revision : 0;
+        extendedEconomy = economyRevision > 0;
+        fiscalPolicyCode = economyRevision >= 2 ? FiscalPolicy.normalize(code) : 0;
+        countryLedger.decode(economyRevision == 3 ? ledger : "");
+    }
     public static boolean tutorialMode;
     public static boolean campaignMode;
     public static boolean inEditorMode;
     public static int difficulty;
     public static boolean aiOnlyMode;
+    public static boolean leagueMode;
+    public static int leagueMatchIndex;
     public static boolean replayMode;
     public static int editorChosenColor;
     public static boolean fogOfWarEnabled;
@@ -45,10 +74,13 @@ public class GameRules {
 
 
     public static void defaultValues() {
+        applyEconomy(0, 0);
         tutorialMode = false;
         campaignMode = false;
         inEditorMode = false;
         aiOnlyMode = false;
+        leagueMode = false;
+        leagueMatchIndex = 0;
         replayMode = false;
         fogOfWarEnabled = false;
         diplomacyEnabled = false;

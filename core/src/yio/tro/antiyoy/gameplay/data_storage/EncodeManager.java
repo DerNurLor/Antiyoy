@@ -145,6 +145,10 @@ public class EncodeManager {
         builder.append(GameRules.difficulty).append(" ");
         builder.append(gameController.playersNumber).append(" ");
         builder.append(GameRules.fractionsQuantity);
+        if (GameRules.getEconomyRevision() > 0) {
+            builder.append(" ").append(GameRules.getEconomyRevision()).append(" ").append(GameRules.fiscalPolicyCode);
+            if (GameRules.usesNationalEconomy()) builder.append(" ").append(GameRules.countryLedger.encode());
+        }
     }
 
 
@@ -160,7 +164,7 @@ public class EncodeManager {
 
 
     public boolean isCurrentLevelTooBig() {
-        if (gameController.levelSizeManager.levelSize == LevelSize.HUGE) return true;
+        if (gameController.levelSizeManager.levelSize >= LevelSize.HUGE) return true;
 
         float min = -1;
         float max = -1;

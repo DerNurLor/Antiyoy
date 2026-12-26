@@ -1,0 +1,20 @@
+plugins { id 'application' }
+repositories { mavenCentral() }
+def original = file(providers.gradleProperty('antiyoyRoot').get())
+def gdxVersion = '1.12.1'
+sourceSets.main.java.srcDir new File(original, 'core/src')
+dependencies {
+    implementation "com.badlogicgames.gdx:gdx:${gdxVersion}"
+    implementation "com.badlogicgames.gdx:gdx-freetype:${gdxVersion}"
+    implementation "com.badlogicgames.gdx:gdx-backend-lwjgl3:${gdxVersion}"
+    runtimeOnly "com.badlogicgames.gdx:gdx-platform:${gdxVersion}:natives-desktop"
+    runtimeOnly "com.badlogicgames.gdx:gdx-freetype-platform:${gdxVersion}:natives-desktop"
+}
+java { toolchain { languageVersion = JavaLanguageVersion.of(17) } }
+application {
+    mainClass = 'yio.tro.antiyoy.DesktopSmokeLauncher'
+    applicationDefaultJvmArgs = ['-Xmx2g']
+}
+tasks.named('run', JavaExec) {
+    workingDir = new File(original, 'assets')
+}

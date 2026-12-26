@@ -26,6 +26,9 @@ public class LevelSnapshot {
     private ArrayList<RepAction> replayBuffer;
     private String diplomacyInfo;
     private String namings;
+    private int fiscalPolicyCode;
+    private String countryLedger;
+    private boolean sparse;
     boolean used;
 
 
@@ -47,11 +50,12 @@ public class LevelSnapshot {
 
 
     void defaultValues() {
-        for (int i = 0; i < fWidth; i++) {
-            for (int j = 0; j < fHeight; j++) {
-                fieldCopy[i][j] = null;
-            }
+        if (fieldCopy != null) {
+            for (int i = 0; i < fieldCopy.length; i++) java.util.Arrays.fill(fieldCopy[i], null);
         }
+        fiscalPolicyCode = 0;
+        countryLedger = null;
+        sparse = false;
 
         provincesCopy.clear();
         activeHexesCopy.clear();
@@ -70,10 +74,13 @@ public class LevelSnapshot {
 
     public void take() {
         used = true;
+        fiscalPolicyCode = GameRules.fiscalPolicyCode;
+        countryLedger = GameRules.usesNationalEconomy() ? GameRules.countryLedger.encode() : null;
+        sparse = LevelSize.isExtended(gameController.fieldManager.getLevelSize());
         updateSelectionHex();
 
         updateMetrics();
-        updateFieldCopy();
+        if (!sparse) updateFieldCopy();
         updateProvincesCopy();
         updateActiveHexesCopy();
         updateMatchStatistics();
@@ -135,7 +142,7 @@ public class LevelSnapshot {
 
 
     private void checkToCreateFieldCopyMatrix() {
-        if (fieldCopy != null) return;
+        if (fieldCopy != null && fieldCopy.length == fWidth && fieldCopy[0].length == fHeight) return;
 
         fieldCopy = new Hex[fWidth][fHeight];
     }
@@ -170,6 +177,8 @@ public class LevelSnapshot {
 
 
     public void recreate() {
+        GameRules.fiscalPolicyCode = fiscalPolicyCode;
+        if (GameRules.usesNationalEconomy()) GameRules.countryLedger.decode(countryLedger);
         gameController.fieldManager.clearField();
         cleanOutEveryHexInField();
         gameController.fieldManager.clearAnims();
@@ -251,6 +260,18 @@ public class LevelSnapshot {
 
 
     private void recreateField() {
+        if (sparse) {
+            // Only active cells need copies. Reset the live geometry before restoring.
+            for (Hex[] column : gameController.fieldManager.field) {
+                for (Hex hex : column) hex.active = false;
+            }
+            for (Hex copy : activeHexesCopy) {
+                Hex currHex = getHexByCopy(copy);
+                currHex.active = true;
+                restoreHex(currHex, copy);
+            }
+            return;
+        }
         for (int i = 0; i < fWidth; i++) {
             for (int j = 0; j < fHeight; j++) {
                 recreateSingleHex(i, j);
@@ -263,24 +284,28 @@ public class LevelSnapshot {
         Hex currHex = gameController.fieldManager.field[i][j];
         if (!currHex.active) return;
 
-        if (!currHex.sameFraction(fieldCopy[i][j])) {
-            currHex.fraction = fieldCopy[i][j].fraction;
+        restoreHex(currHex, fieldCopy[i][j]);
+    }
+
+    private void restoreHex(Hex currHex, Hex copyHex) {
+        if (!currHex.sameFraction(copyHex)) {
+            currHex.fraction = copyHex.fraction;
             gameController.addAnimHex(currHex);
         }
 
-        if (currHex.selected != fieldCopy[i][j].selected) {
-            currHex.selected = fieldCopy[i][j].selected;
+        if (currHex.selected != copyHex.selected) {
+            currHex.selected = copyHex.selected;
             if (!currHex.selected) {
                 currHex.selectionFactor.setValues(0, 0);
             }
         }
 
-        if (fieldCopy[i][j].containsObject()) {
-            gameController.addSolidObject(currHex, fieldCopy[i][j].objectInside);
+        if (copyHex.containsObject()) {
+            gameController.addSolidObject(currHex, copyHex.objectInside);
         }
 
-        if (fieldCopy[i][j].containsUnit()) {
-            Unit copyUnit = fieldCopy[i][j].unit;
+        if (copyHex.containsUnit()) {
+            Unit copyUnit = copyHex.unit;
             Unit newUnit = gameController.addUnit(currHex, copyUnit.strength);
             if (copyUnit.isReadyToMove() && gameController.isUnitValidForMovement(newUnit)) {
                 currHex.unit.setReadyToMove(true);

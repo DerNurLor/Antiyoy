@@ -17,27 +17,8 @@ public class LevelSizeManager {
 
 
     public void updateBounds() {
-        switch (levelSize) {
-            default:
-                System.out.println("LevelSizeManager.updateBounds(): problem");
-                return;
-            case LevelSize.SMALL:
-                boundWidth = GraphicsYio.width;
-                boundHeight = GraphicsYio.height;
-                break;
-            case LevelSize.MEDIUM:
-                boundWidth = 2 * GraphicsYio.width;
-                boundHeight = GraphicsYio.height;
-                break;
-            case LevelSize.BIG:
-                boundWidth = 2 * GraphicsYio.width;
-                boundHeight = 2 * GraphicsYio.height;
-                break;
-            case LevelSize.HUGE:
-                boundWidth = 3 * GraphicsYio.width;
-                boundHeight = 3 * GraphicsYio.height;
-                break;
-        }
+        boundWidth = LevelSize.columns(levelSize) * GraphicsYio.width;
+        boundHeight = LevelSize.rows(levelSize) * GraphicsYio.height;
 
         getCameraController().setBounds(boundWidth, boundHeight);
     }

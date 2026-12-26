@@ -45,6 +45,10 @@ public class GameSaver {
         prefs.putInteger("save_difficulty", GameRules.difficulty);
         prefs.putInteger("save_color_offset", gameController.colorsManager.colorOffset);
         prefs.putBoolean("slay_rules", GameRules.slayRules);
+        prefs.putBoolean("extended_economy", GameRules.getEconomyRevision() > 0);
+        prefs.putInteger("economy_revision", GameRules.getEconomyRevision());
+        prefs.putInteger("fiscal_policy_code", GameRules.fiscalPolicyCode);
+        prefs.putString("country_ledger", GameRules.usesNationalEconomy() ? GameRules.countryLedger.encode() : "");
         prefs.putString("date", Yio.getDate());
         prefs.putBoolean("fog_of_war", GameRules.fogOfWarEnabled);
         prefs.putBoolean("diplomacy", GameRules.diplomacyEnabled);
@@ -271,6 +275,10 @@ public class GameSaver {
 
 
     public void detectRules() {
+        if (GameRules.extendedEconomy) {
+            GameRules.setSlayRules(false);
+            return;
+        }
         GameRules.setSlayRules(true);
         for (Hex activeHex : gameController.fieldManager.activeHexes) {
             if (!doesHexRequireGenericRules(activeHex)) continue;

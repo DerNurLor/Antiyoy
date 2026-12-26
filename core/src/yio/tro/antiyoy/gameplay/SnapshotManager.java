@@ -42,9 +42,15 @@ public class SnapshotManager {
     }
 
 
+    private int snapshotLimit() {
+        if (!LevelSize.isExtended(gameController.fieldManager.getLevelSize())) return MAX_SNAPSHOTS;
+        int active = Math.max(1, gameController.fieldManager.activeHexes.size());
+        return Math.max(2, Math.min(MAX_SNAPSHOTS, 50000 / active));
+    }
+
     private void addFreeSnapshot(LevelSnapshot levelSnapshot) {
         if (freeSnapshots.contains(levelSnapshot)) return;
-        if (freeSnapshots.size() >= FREE_SNAPSHOTS_LIMIT) return;
+        if (freeSnapshots.size() >= Math.min(FREE_SNAPSHOTS_LIMIT, snapshotLimit())) return;
 
         levelSnapshot.reset();
         freeSnapshots.add(levelSnapshot);
@@ -62,7 +68,7 @@ public class SnapshotManager {
 
 
     private LevelSnapshot getNextSnapshot() {
-        if (levelSnapshots.size() >= MAX_SNAPSHOTS) {
+        if (levelSnapshots.size() >= snapshotLimit()) {
             LevelSnapshot levelSnapshot = levelSnapshots.get(0);
             levelSnapshots.remove(0);
 
@@ -75,9 +81,9 @@ public class SnapshotManager {
 
 
     private LevelSnapshot getFreeSnapshot() {
-        for (LevelSnapshot levelSnapshot : freeSnapshots) {
+        while (!freeSnapshots.isEmpty()) {
+            LevelSnapshot levelSnapshot = freeSnapshots.remove(freeSnapshots.size() - 1);
             if (levelSnapshot.used) continue;
-
             levelSnapshot.reset();
             return levelSnapshot;
         }

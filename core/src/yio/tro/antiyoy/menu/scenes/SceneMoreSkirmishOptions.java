@@ -19,6 +19,7 @@ public class SceneMoreSkirmishOptions extends AbstractScene{
     public CheckButtonYio chkSlayRules;
     public CheckButtonYio chkFogOfWar;
     public CheckButtonYio chkDiplomacy;
+    public CheckButtonYio chkEconomy;
     SliderYio provincesSlider;
     SliderYio treesSlider;
 
@@ -92,7 +93,7 @@ public class SceneMoreSkirmishOptions extends AbstractScene{
         provincesSlider = new SliderYio(menuControllerYio, -1);
         provincesSlider.setValues(0, 0, 3, Animation.none);
         provincesSlider.setPosition(generateRectangle(0.15, 0, 0.7, 0));
-        provincesSlider.setParentElement(label, 0.2);
+        provincesSlider.setParentElement(label, 0.16);
         provincesSlider.setTitle("provinces");
         provincesSlider.setVerticalTouchOffset(0.04f * GraphicsYio.height);
         provincesSlider.setBehavior(getProvincesSliderBehavior());
@@ -138,6 +139,8 @@ public class SceneMoreSkirmishOptions extends AbstractScene{
         chkSlayRules.setChecked(prefs.getBoolean("slay_rules", false));
         chkFogOfWar.setChecked(prefs.getBoolean("fog_of_war", false));
         chkDiplomacy.setChecked(prefs.getBoolean("diplomacy", false));
+        chkEconomy.setTitle(yio.tro.antiyoy.stuff.ModLabels.get("Extended economy", "Расширенная экономика"));
+        chkEconomy.setChecked(prefs.getBoolean("extended_economy", false));
 
         provincesSlider.setValueIndex(prefs.getInteger("provinces", 0));
         treesSlider.setValueIndex(prefs.getInteger("trees", 2));
@@ -151,6 +154,7 @@ public class SceneMoreSkirmishOptions extends AbstractScene{
         prefs.putBoolean("slay_rules", chkSlayRules.isChecked());
         prefs.putBoolean("fog_of_war", chkFogOfWar.isChecked());
         prefs.putBoolean("diplomacy", chkDiplomacy.isChecked());
+        prefs.putBoolean("extended_economy", chkEconomy.isChecked());
         prefs.putInteger("provinces", provincesSlider.getValueIndex());
         prefs.putInteger("trees", treesSlider.getValueIndex());
 
@@ -163,6 +167,7 @@ public class SceneMoreSkirmishOptions extends AbstractScene{
         chkSlayRules.appear();
         chkFogOfWar.appear();
         chkDiplomacy.appear();
+        chkEconomy.appear();
     }
 
 
@@ -186,11 +191,16 @@ public class SceneMoreSkirmishOptions extends AbstractScene{
         chkDiplomacy.alignUnderPreviousElement();
         chkDiplomacy.setTitle(getString("diplomacy"));
         chkDiplomacy.centerHorizontal(0.05);
+
+        chkEconomy = CheckButtonYio.getFreshCheckButton(menuControllerYio);
+        chkEconomy.setParent(label);
+        chkEconomy.alignUnder(chkDiplomacy);
+        chkEconomy.centerHorizontal(0.05);
     }
 
 
     private void createLabel() {
-        label = buttonFactory.getButton(generateRectangle(0.05, 0.15, 0.9, 0.7), 232, " ");
+        label = buttonFactory.getButton(generateRectangle(0.05, 0.08, 0.9, 0.77), 232, " ");
         label.setTouchable(false);
         label.setAnimation(Animation.fixed_up);
     }

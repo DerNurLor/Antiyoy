@@ -3,6 +3,14 @@ package yio.tro.antiyoy.gameplay;
 import yio.tro.antiyoy.stuff.Fonts;
 import yio.tro.antiyoy.YioGdxGame;
 import yio.tro.antiyoy.gameplay.rules.GameRules;
+import yio.tro.antiyoy.gameplay.rules.ResourceEconomy;
+import yio.tro.antiyoy.gameplay.rules.CountryLedger;
+import yio.tro.antiyoy.gameplay.rules.StockEconomy;
+import yio.tro.antiyoy.gameplay.rules.RouteSupply;
+import yio.tro.antiyoy.gameplay.rules.FiscalPolicy;
+import yio.tro.antiyoy.gameplay.diplomacy.DiplomacyManager;
+import yio.tro.antiyoy.gameplay.diplomacy.DiplomaticEntity;
+import yio.tro.antiyoy.gameplay.diplomacy.DiplomaticRelation;
 import yio.tro.antiyoy.stuff.PointYio;
 
 import java.util.*;
@@ -123,7 +131,212 @@ public class Province {
 
 
     public int getProfit() {
-        return getIncome() - getTaxes() + getDotations();
+        return getOperatingProfit(true) + getDotations() - getInterestShare();
+    }
+
+
+    public int getOperatingProfit(boolean includeForeignTrade) {
+        int result = getIncome() - getTaxes() + getCommerceIncome() - getAdministrationCost();
+        if (GameRules.usesResourceEconomy()) {
+            result += getResourceBudget(getFiscalPolicy(), includeForeignTrade).net();
+        }
+        return result;
+    }
+
+    public int getFiscalPolicy() {
+        return FiscalPolicy.get(GameRules.fiscalPolicyCode, getFraction());
+    }
+
+    public ResourceEconomy.Budget getResourceBudget() {
+        return getResourceBudget(getFiscalPolicy(), true);
+    }
+
+    public int getCountryLands() {
+        int lands = 0, faction = getFraction();
+        for (Province province : gameController.fieldManager.provinces) {
+            if (province.getFraction() == faction) lands += province.hexList.size();
+        }
+        return lands;
+    }
+
+    public int countryShare(int total) {
+        int before = 0, all = 0, faction = getFraction();
+        boolean found = false;
+        for (Province province : gameController.fieldManager.provinces) {
+            if (province.getFraction() != faction) continue;
+            if (province == this) found = true;
+            if (!found) before += province.hexList.size();
+            all += province.hexList.size();
+        }
+        return found ? CountryLedger.share(total, before, hexList.size(), all) : 0;
+    }
+
+    public int getInterestShare() {
+        return GameRules.usesNationalEconomy() ? countryShare(GameRules.countryLedger.interest(getFraction())) : 0;
+    }
+
+    public StockEconomy.Settlement getStockSettlement(ResourceEconomy.Budget budget, int policy) {
+        int faction = getFraction();
+        return StockEconomy.settle(hexList.size(),
+                countryShare(GameRules.countryLedger.food(faction)),
+                countryShare(GameRules.countryLedger.materials(faction)),
+                budget.foodBalance, budget.materialBalance, policy);
+    }
+
+    public ResourceEconomy.Budget getResourceBudget(int policy, boolean includeForeignTrade) {
+        ResourceEconomy.Budget raw = getRawResourceBudget(policy, includeForeignTrade);
+        if (!GameRules.usesNationalEconomy() || hexList.isEmpty()) return raw;
+        return raw.withMarket(getStockSettlement(raw, policy).market);
+    }
+
+    public ResourceEconomy.Budget getRawResourceBudget(int policy, boolean includeForeignTrade) {
+        if (!GameRules.usesResourceEconomy() || hexList.isEmpty()) return ResourceEconomy.EMPTY;
+        int farms = 0, forests = 0, towers = 0, strongTowers = 0, army = 0, supply = 0, borders = 0;
+        int fraction = getFraction();
+        Hex capital = getCapital();
+        int[] relationWeights = new int[GameRules.MAX_FRACTIONS_QUANTITY];
+        boolean hasTrade = false;
+        if (includeForeignTrade && GameRules.diplomacyEnabled) {
+            DiplomacyManager manager = gameController.fieldManager.diplomacyManager;
+            DiplomaticEntity me = manager.getEntity(fraction);
+            if (me != null && me.alive) {
+                for (int i = 0; i < relationWeights.length; i++) {
+                    if (i == fraction || i == GameRules.NEUTRAL_FRACTION) continue;
+                    DiplomaticEntity partner = manager.getEntity(i);
+                    if (partner == null || !partner.alive) continue;
+                    int relation = me.getRelation(partner);
+                    relationWeights[i] = relation == DiplomaticRelation.FRIEND ? 2 :
+                            relation == DiplomaticRelation.NEUTRAL ? 1 : 0;
+                    hasTrade |= relationWeights[i] > 0;
+                }
+            }
+        }
+        final boolean routed = GameRules.usesNationalEconomy();
+        int[] routeDistance = null;
+        if (routed && (hasTrade || countUnits(-1) > 0)) routeDistance = getSupplyDistance(capital);
+        for (int index = 0; index < hexList.size(); index++) {
+            Hex hex = hexList.get(index);
+            int distanceToDepot = routeDistance == null ? -1 : routeDistance[index];
+            if (hex.objectInside == Obj.FARM) farms++;
+            if (hex.containsTree()) forests++;
+            if (hex.objectInside == Obj.TOWER) towers++;
+            if (hex.objectInside == Obj.STRONG_TOWER) strongTowers++;
+            boolean unit = hex.containsUnit();
+            boolean localFarm = hex.objectInside == Obj.FARM;
+            boolean threatened = false;
+            if (hasTrade || unit) {
+                for (int dir = 0; dir < 6; dir++) {
+                    Hex next = hex.getAdjacentHex(dir);
+                    if (next == null || !next.active) continue;
+                    if (unit && next.fraction == fraction && next.objectInside == Obj.FARM) localFarm = true;
+                    if (next.fraction >= 0 && next.fraction < relationWeights.length &&
+                            next.fraction != fraction && next.fraction != GameRules.NEUTRAL_FRACTION &&
+                            next.containsUnit() && relationWeights[next.fraction] == 0) threatened = true;
+                    if (hasTrade && next.fraction >= 0 && next.fraction < relationWeights.length) {
+                        int weight = relationWeights[next.fraction];
+                        borders += routed ? RouteSupply.borderWeight(weight, distanceToDepot) : weight;
+                    }
+                }
+            }
+            if (unit) {
+                int strength = hex.unit.strength;
+                army += strength;
+                int distance = ResourceEconomy.hexDistance(hex.index1, hex.index2, capital.index1, capital.index2);
+                supply += routed ? RouteSupply.unitCost(strength, distanceToDepot, threatened) :
+                        ResourceEconomy.supplyCost(strength, distance, localFarm);
+            }
+        }
+        return ResourceEconomy.calculate(hexList.size(), farms, forests, towers, strongTowers,
+                army, routed ? borders / 2 : borders, supply, policy);
+    }
+
+    // Geometry-only cache: unit movement, cash, relations and taxes do not affect BFS.
+    // Validate membership identities, order and depot flags exactly before reusing a result.
+    private Hex[] routeCells;
+    private boolean[] routeDepots;
+    private int[] routeDistances;
+
+    private int[] getSupplyDistance(Hex capital) {
+        int n=hexList.size();
+        boolean same=routeCells!=null && routeCells.length==n;
+        if (same) for (int i=0;i<n;i++) {
+            Hex h=hexList.get(i);
+            if (routeCells[i]!=h || routeDepots[i]!=(h==capital || h.objectInside==Obj.FARM)) {
+                same=false; break;
+            }
+        }
+        if (same) return routeDistances;
+        final IdentityHashMap<Hex,Integer> membership=new IdentityHashMap<>();
+        routeCells=new Hex[n];
+        routeDepots=new boolean[n];
+        int[] depots=new int[n];
+        int count=0;
+        for (int i=0;i<n;i++) {
+            Hex h=hexList.get(i);
+            membership.put(h,i);
+            routeCells[i]=h;
+            routeDepots[i]=h==capital || h.objectInside==Obj.FARM;
+            if (routeDepots[i]) depots[count++]=i;
+        }
+        routeDistances=RouteSupply.distances(n, Arrays.copyOf(depots,count), (cell,direction)->{
+            Integer index=membership.get(routeCells[cell].getAdjacentHex(direction));
+            return index==null ? -1 : index;
+        });
+        return routeDistances;
+    }
+
+    public int estimateRecruitmentResourceCost(int strength) {
+        if (!GameRules.usesResourceEconomy()) return 0;
+        if (GameRules.usesNationalEconomy()) {
+            return estimateRecruitmentResourceCost(strength, getRawResourceBudget(getFiscalPolicy(), true));
+        }
+        return ResourceEconomy.recruitmentResourceCost(hexList.size(), getResourceBudget(), strength, getFiscalPolicy());
+    }
+
+    public int estimateRecruitmentResourceCost(int strength, ResourceEconomy.Budget budget) {
+        if (GameRules.usesNationalEconomy()) {
+            int faction = getFraction(), policy = getFiscalPolicy(), lands = hexList.size();
+            int food = countryShare(GameRules.countryLedger.food(faction));
+            int material = countryShare(GameRules.countryLedger.materials(faction));
+            StockEconomy.Settlement before = StockEconomy.settle(lands, food, material, budget.foodBalance, budget.materialBalance, policy);
+            StockEconomy.Settlement after = StockEconomy.settle(lands, food, material,
+                    budget.foodBalance - strength, budget.materialBalance - (strength+1)/2, policy);
+            // Reserve consumption matters even if it temporarily avoids paying import fees.
+            return Math.max(0, before.market - after.market) + Math.max(0, before.food.stock - after.food.stock) / 2
+                    + Math.max(0, before.materials.stock - after.materials.stock) / 2;
+        }
+        return ResourceEconomy.recruitmentResourceCost(hexList.size(), budget, strength, getFiscalPolicy());
+    }
+
+    public boolean usesExtendedEconomy() {
+        return GameRules.extendedEconomy && !GameRules.slayRules;
+    }
+
+
+    public int getCommerceIncome() {
+        if (!usesExtendedEconomy()) return 0;
+        int connections = 0;
+        for (Hex hex : hexList) {
+            if (hex.objectInside != Obj.FARM) continue;
+            for (int dir = 0; dir < 6; dir++) {
+                Hex neighbor = hex.getAdjacentHex(dir);
+                if (neighbor == null || !neighbor.active || neighbor.fraction != hex.fraction) continue;
+                if (neighbor.objectInside == Obj.FARM) connections++;
+            }
+        }
+        // Every adjacent pair is counted exactly twice.
+        return yio.tro.antiyoy.gameplay.rules.ExtendedEconomy.commerce(hexList.size(), connections / 2);
+    }
+
+
+    public int getAdministrationCost() {
+        if (!usesExtendedEconomy()) return 0;
+        return yio.tro.antiyoy.gameplay.rules.ExtendedEconomy.administration(hexList.size());
+    }
+
+
+    public long forecastTreasury(int turns) {
+        return yio.tro.antiyoy.gameplay.rules.ExtendedEconomy.forecast(money, getProfit(), 0, turns);
     }
 
 
@@ -285,6 +498,10 @@ public class Province {
             }
         }
 
+        if (usesExtendedEconomy()) {
+            return yio.tro.antiyoy.gameplay.rules.ExtendedEconomy.canFinance(money, getProfit(),
+                    GameRules.PRICE_UNIT * strength, gameController.ruleset.getUnitTax(strength) + estimateRecruitmentResourceCost(strength), turnsToSurvive, 0);
+        }
         int newIncome = getProfit() - gameController.ruleset.getUnitTax(strength);
         return money + turnsToSurvive * newIncome >= 0;
     }

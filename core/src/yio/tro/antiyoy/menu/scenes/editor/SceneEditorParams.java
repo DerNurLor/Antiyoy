@@ -175,7 +175,7 @@ public class SceneEditorParams extends AbstractEditorPanel {
         curSlY -= slDelta;
 
         difficultySlider = new SliderYio(menuControllerYio, -1);
-        difficultySlider.setValues(1, 0, 5, Animation.down);
+        difficultySlider.setValues(0.5, 0, Difficulty.COUNT - 1, Animation.down);
         difficultySlider.setPosition(generateRectangle(0.1, 0, 0.8, 0));
         difficultySlider.setParentElement(basePanel, curSlY);
         difficultySlider.setTitle("difficulty");

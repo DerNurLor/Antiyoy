@@ -147,8 +147,19 @@ public class ReplayManager {
     }
 
 
+    public void onFiscalPolicyChanged(int fraction, int policy) {
+        if (!canAddAction()) return;
+        replay.addAction(new RaFiscalPolicy(fraction, policy));
+    }
+
+    public void recordTreasuries() {
+        if (!GameRules.usesResourceEconomy() || !canAddAction()) return;
+        replay.addAction(new RaTreasuries(gameController.fieldManager));
+    }
+
     public void onTurnEnded() {
         if (!canAddAction()) return;
+        recordTreasuries();
         replay.addAction(new RaTurnEnded());
     }
 

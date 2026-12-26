@@ -1,0 +1,82 @@
+plugins {
+    id 'com.android.application' version '8.5.2'
+}
+
+def originalPath = providers.gradleProperty('antiyoyRoot').orNull
+if (originalPath == null) throw new GradleException('Pass -PantiyoyRoot=/absolute/path/to/patched/Antiyoy')
+def original = file(originalPath)
+if (!new File(original, 'core/src/yio/tro/antiyoy/YioGdxGame.java').isFile() ||
+    !new File(original, 'assets').isDirectory()) {
+    throw new GradleException('Expected full original Antiyoy repository with core/src and assets')
+}
+def gdxVersion = providers.gradleProperty('gdxVersion').orElse('1.12.1').get()
+def abis = ['arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64']
+def nativeDir = layout.buildDirectory.dir('generated/antiyoyNatives')
+
+android {
+    namespace 'yio.tro.antiyoy.extended'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'yio.tro.antiyoy.extended'
+        minSdk 21
+        targetSdk 34
+        versionCode 4
+        versionName '0.3.1'
+        ndk { abiFilters.addAll(abis) }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    sourceSets {
+        main {
+            java.srcDir new File(original, 'core/src')
+            assets.srcDir new File(original, 'assets')
+            jniLibs.srcDir nativeDir
+        }
+    }
+    buildTypes {
+        debug { minifyEnabled false }
+        release { minifyEnabled false }
+    }
+}
+
+configurations {
+    natives
+}
+dependencies {
+    implementation "com.badlogicgames.gdx:gdx:${gdxVersion}"
+    implementation "com.badlogicgames.gdx:gdx-backend-android:${gdxVersion}"
+    implementation "com.badlogicgames.gdx:gdx-freetype:${gdxVersion}"
+    abis.each { abi ->
+        natives "com.badlogicgames.gdx:gdx-platform:${gdxVersion}:natives-${abi}"
+        natives "com.badlogicgames.gdx:gdx-freetype-platform:${gdxVersion}:natives-${abi}"
+    }
+}
+
+tasks.register('extractGdxNatives') {
+    inputs.files(configurations.natives)
+    outputs.dir(nativeDir)
+    doLast {
+        def output = nativeDir.get().asFile
+        delete(output)
+        configurations.natives.files.each { jar ->
+            def abi = abis.find { jar.name.endsWith("natives-${it}.jar") }
+            if (abi == null) throw new GradleException("Unknown native archive: ${jar.name}")
+            copy {
+                from zipTree(jar)
+                include '**/*.so'
+                eachFile { details -> details.path = details.name }
+                includeEmptyDirs = false
+                into new File(output, abi)
+            }
+        }
+        abis.each { abi ->
+            if (!new File(output, "${abi}/libgdx.so").isFile() || !new File(output, "${abi}/libgdx-freetype.so").isFile()) {
+                throw new GradleException("Missing native library for ${abi}")
+            }
+        }
+    }
+}
+tasks.named('preBuild').configure { dependsOn tasks.named('extractGdxNatives') }

@@ -95,7 +95,12 @@ public class FieldManager implements EncodeableYio{
 
 
     private void updateFieldPos() {
-        fieldPos.y = -1.1f * GraphicsYio.height + compensatoryOffset;
+        float origin = -1.1f * GraphicsYio.height;
+        if (gameController.levelSizeManager != null && LevelSize.isExtended(getLevelSize())) {
+            // The skewed axial grid needs extra rows below the right-hand edge.
+            origin = Math.min(origin, -gameController.levelSizeManager.boundWidth / (float) Math.sqrt(3) - 3 * hexStep1);
+        }
+        fieldPos.y = origin + compensatoryOffset;
     }
 
 
@@ -152,6 +157,17 @@ public class FieldManager implements EncodeableYio{
     public void createField() {
         clearField();
         updateFieldPos();
+        int width = 85;
+        int height = 55;
+        if (LevelSize.isExtended(getLevelSize())) {
+            width = Math.max(width, (int) Math.ceil((gameController.levelSizeManager.boundHeight - fieldPos.y) / hexStep1) + 4);
+            height = Math.max(height, (int) Math.ceil(gameController.levelSizeManager.boundWidth / (hexStep2 * sin60)) + 4);
+        }
+        if (width != fWidth || height != fHeight) {
+            fWidth = width;
+            fHeight = height;
+            field = new Hex[fWidth][fHeight];
+        }
     }
 
 
@@ -457,10 +473,9 @@ public class FieldManager implements EncodeableYio{
     private void propagateHex(ArrayList<Hex> tempList, ArrayList<Hex> propagationList) {
         Hex tempHex;
         Hex adjHex;
-        while (propagationList.size() > 0) {
-            tempHex = propagationList.get(0);
+        for (int cursor = 0; cursor < propagationList.size(); cursor++) {
+            tempHex = propagationList.get(cursor);
             tempList.add(tempHex);
-            propagationList.remove(0);
             for (int dir = 0; dir < 6; dir++) {
                 adjHex = tempHex.getAdjacentHex(dir);
 
@@ -1219,10 +1234,9 @@ public class FieldManager implements EncodeableYio{
             propagationList.clear();
             propagationList.add(startHex);
             startHex.flag = true;
-            while (propagationList.size() > 0) {
-                tempHex = propagationList.get(0);
+            for (int cursor = 0; cursor < propagationList.size(); cursor++) {
+                tempHex = propagationList.get(cursor);
                 tempList.add(tempHex);
-                propagationList.remove(0);
                 for (int i = 0; i < 6; i++) {
                     adjHex = tempHex.getAdjacentHex(i);
                     if (adjHex.active && adjHex.sameFraction(tempHex) && !adjHex.flag) {

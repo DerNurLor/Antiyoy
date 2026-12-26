@@ -17,6 +17,7 @@ public class AiData implements ReusableYio{
     public double loneliness;
     public double attractiveness;
     public int propCastValue; // propagation caster value
+    public long propCastEpoch; // active only for a matching flood generation
     public boolean firstLine;
     public boolean secondLine;
     public double importance;

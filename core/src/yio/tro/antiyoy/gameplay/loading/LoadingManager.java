@@ -310,6 +310,15 @@ public class LoadingManager {
 
 
     private void createSkirmish() {
+        GameRules.leagueMode = parameters.playersNumber == 0 && !parameters.slayRules &&
+                parameters.difficulty == yio.tro.antiyoy.ai.Difficulty.LEAGUE;
+        if (GameRules.leagueMode) {
+            GameRules.leagueMatchIndex = parameters.leagueMatchIndex;
+            if (parameters.leagueSeriesId == 0) parameters.leagueSeriesId = System.currentTimeMillis();
+            // The profile assignment rotates, while each game starts from the same seed.
+            gameController.random.setSeed(parameters.campaignLevelIndex ^ 0x5EEDL);
+            YioGdxGame.random.setSeed(parameters.campaignLevelIndex);
+        }
         GameRules.genProvinces = parameters.genProvinces;
         GameRules.treesSpawnChance = MapGenerator.treesPercentages[parameters.treesPercentageIndex] / 100d;
         gameController.fieldManager.generateMap();
@@ -322,6 +331,10 @@ public class LoadingManager {
         compensationManager.perform();
 
         gameController.onEndCreation();
+        parameters.economyRevision = GameRules.getEconomyRevision();
+        parameters.extendedEconomy = parameters.economyRevision > 0;
+        parameters.fiscalPolicyCode = GameRules.fiscalPolicyCode;
+        parameters.countryLedger = GameRules.usesNationalEconomy() ? GameRules.countryLedger.encode() : "";
         gameController.updateInitialParameters(parameters);
         gameController.yioGdxGame.gameView.rList.renderBackgroundCache.setUpdateAllowed(true);
         gameController.cameraController.focusOnTheMiddleOfTheLand();
@@ -380,6 +393,8 @@ public class LoadingManager {
         GameRules.setDifficulty(parameters.difficulty);
         gameController.colorsManager.setColorOffset(parameters.colorOffset);
         GameRules.setSlayRules(parameters.slayRules);
+        int revision = parameters.extendedEconomy ? Math.max(1, parameters.economyRevision) : 0;
+        GameRules.applyEconomy(parameters.slayRules ? 0 : revision, parameters.fiscalPolicyCode, parameters.countryLedger);
         GameRules.setFogOfWarEnabled(parameters.fogOfWar);
         GameRules.setDiplomacyEnabled(parameters.diplomacy);
         GameRules.setDiplomaticRelationsLocked(parameters.diplomaticRelationsLocked);

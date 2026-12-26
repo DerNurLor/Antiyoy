@@ -45,7 +45,7 @@ public class LegacyImportManager {
         this.parameters = parameters;
         int delimiterChar = fullLevel.indexOf("/");
         String basicInfo;
-        int[] basicInfoValues = new int[4];
+        int[] basicInfoValues = new int[6];
 
         if (delimiterChar < 0) { // empty slot
             return;
@@ -55,7 +55,7 @@ public class LegacyImportManager {
         StringTokenizer stringTokenizer = new StringTokenizer(basicInfo, " ");
         int i = 0;
 
-        while (stringTokenizer.hasMoreTokens()) {
+        while (stringTokenizer.hasMoreTokens() && i < basicInfoValues.length) {
             String token = stringTokenizer.nextToken();
             if (Yio.isNumeric(token)) {
                 basicInfoValues[i] = Integer.valueOf(token);
@@ -68,6 +68,11 @@ public class LegacyImportManager {
         parameters.fractionsQuantity = basicInfoValues[3];
         parameters.levelSize = basicInfoValues[1];
         parameters.difficulty = basicInfoValues[0];
+        parameters.economyRevision = basicInfoValues[4] >= 1 && basicInfoValues[4] <= 3 ? basicInfoValues[4] : 0;
+        parameters.countryLedger = parameters.economyRevision == 3 && stringTokenizer.hasMoreTokens() ?
+                stringTokenizer.nextToken() : "";
+        parameters.extendedEconomy = parameters.economyRevision > 0;
+        parameters.fiscalPolicyCode = yio.tro.antiyoy.gameplay.rules.FiscalPolicy.normalize(basicInfoValues[5]);
     }
 
 

@@ -725,6 +725,17 @@ public class YioGdxGame extends ApplicationAdapter implements InputProcessor {
 
 
     @Override
+    public boolean touchCancelled(int screenX, int screenY, int pointer, int button) {
+        ignoreDrag = true;
+        if (gameController != null) {
+            gameController.cancelCurrentTouch(screenX, Gdx.graphics.getHeight() - screenY);
+        }
+        // Do not synthesize a click on an OS-cancelled touch.
+        return false;
+    }
+
+
+    @Override
     public boolean touchDragged(int screenX, int screenY, int pointer) {
         menuControllerYio.touchDragged(screenX, Gdx.graphics.getHeight() - screenY, pointer);
         if (!ignoreDrag && !gamePaused && gameView.coversAllScreen()) {
@@ -793,8 +804,11 @@ public class YioGdxGame extends ApplicationAdapter implements InputProcessor {
     }
 
 
+    // libGDX 1.12 has separate horizontal and vertical scroll axes.
     @Override
-    public boolean scrolled(int amount) {
+    public boolean scrolled(float amountX, float amountY) {
+        if (amountY == 0 || !loadedResources) return false;
+        int amount = amountY > 0 ? 1 : -1;
         if (menuControllerYio.onMouseWheelScrolled(amount)) return true; // UI can catch mouse scroll
 
         if (gameView.appearFactor.get() > 0.1) {

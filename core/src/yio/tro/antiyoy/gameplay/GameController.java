@@ -50,6 +50,14 @@ public class GameController {
     public boolean checkToMarch;
     public boolean ignoreMarch;
     public int turn;
+    private int leagueRounds;
+    private boolean leagueNextPending, leagueFinished;
+    private final long[] leagueAiNanos = new long[GameRules.MAX_FRACTIONS_QUANTITY];
+    private final int[] leagueAiTurns = new int[GameRules.MAX_FRACTIONS_QUANTITY];
+    private final int[] leagueBankruptcies = new int[GameRules.MAX_FRACTIONS_QUANTITY];
+
+    public boolean isLeagueFinished() { return leagueFinished; }
+    public int getLeagueRounds() { return leagueRounds; }
     private long timeToUpdateCache;
     boolean readyToEndTurn;
     boolean proposedSurrender;
@@ -148,7 +156,7 @@ public class GameController {
         updateRuleset();
         for (Province province : fieldManager.provinces) {
             if (province.getFraction() == 0) continue; // first player is not getting income at first turn
-            province.money -= province.getIncome() - province.getTaxes();
+            province.money -= province.getOperatingProfit(false);
         }
     }
 
@@ -167,6 +175,7 @@ public class GameController {
         for (Province province : fieldManager.provinces) {
             if (isCurrentTurn(province.getFraction())) {
                 if (province.money < 0) {
+                    if (GameRules.leagueMode && turn >= 0 && turn < leagueBankruptcies.length) leagueBankruptcies[turn]++;
                     province.money = 0;
                     fieldManager.killEveryoneByStarvation(province);
                 }
@@ -176,6 +185,17 @@ public class GameController {
 
 
     public void move() {
+        if (leagueNextPending) {
+            // Loading is deferred to the next normal game-loop iteration.
+            LoadingParameters next = new LoadingParameters();
+            next.copyFrom(initialParameters);
+            next.leagueMatchIndex++;
+            next.fiscalPolicyCode = 0;
+            next.countryLedger = "";
+            leagueNextPending = false;
+            LoadingManager.getInstance().startGame(next);
+            return;
+        }
         updateCurrentTime();
         matchStatistics.increaseTimeCount();
         cameraController.move();
@@ -248,7 +268,7 @@ public class GameController {
 
 
     private void checkForAiToMove() {
-        if (readyToEndTurn) return;
+        if (leagueFinished || readyToEndTurn) return;
 
         if (GameRules.replayMode) {
             replayManager.performStep();
@@ -261,7 +281,12 @@ public class GameController {
 
 
     private void performAiMove() {
+        long start = GameRules.leagueMode ? System.nanoTime() : 0;
         aiList.get(turn).perform();
+        if (GameRules.leagueMode && turn >= 0 && turn < leagueAiNanos.length) {
+            leagueAiNanos[turn] += System.nanoTime() - start;
+            leagueAiTurns[turn]++;
+        }
         updateCacheOnceAfterSomeTime();
         applyReadyToEndTurn();
     }
@@ -392,6 +417,7 @@ public class GameController {
 
         readyToEndTurn = false;
         endTurnActions();
+        if (leagueNextPending || leagueFinished) return;
         turn = getNextTurnIndex();
         turnStartActions();
     }
@@ -472,7 +498,13 @@ public class GameController {
 
 
     private void endTurnActions() {
-        checkToEndGame();
+        if (GameRules.leagueMode) {
+            updateLeague();
+        } else checkToEndGame();
+        if (leagueNextPending || leagueFinished) {
+            replayManager.onTurnEnded();
+            return;
+        }
         ruleset.onTurnEnd();
         replayManager.onTurnEnded();
         fieldManager.diplomacyManager.onTurnEnded();
@@ -484,6 +516,55 @@ public class GameController {
         checkToApplyDebugPause();
     }
 
+
+    private void updateLeague() {
+        if (leagueNextPending || leagueFinished || GameRules.replayMode) return;
+        if (getNextTurnIndex() == 0) leagueRounds++;
+        int n = GameRules.MAX_FRACTIONS_QUANTITY;
+        int[] provinces = new int[n], territory = new int[n];
+        long[] treasury = new long[n], profit = new long[n];
+        for (Province province : fieldManager.provinces) {
+            int f=province.getFraction();
+            if (f<0 || f>=n || f==GameRules.NEUTRAL_FRACTION) continue;
+            provinces[f]++;
+            territory[f]+=province.hexList.size();
+            treasury[f]+=province.money;
+        }
+        if (yio.tro.antiyoy.ai.LeaguePolicy.aliveCount(provinces, GameRules.NEUTRAL_FRACTION)>1 &&
+                leagueRounds<yio.tro.antiyoy.ai.LeaguePolicy.MAX_ROUNDS) return;
+        // Only calculate the full economic snapshot when a match has actually ended.
+        for (Province province : fieldManager.provinces) {
+            int f=province.getFraction();
+            if (f>=0 && f<n && f!=GameRules.NEUTRAL_FRACTION) profit[f]+=province.getProfit();
+        }
+        int winner=yio.tro.antiyoy.ai.LeaguePolicy.winner(provinces, GameRules.NEUTRAL_FRACTION);
+        StringBuilder rows=new StringBuilder();
+        for (int f=0;f<GameRules.fractionsQuantity && f<n;f++) {
+            if (f==GameRules.NEUTRAL_FRACTION) continue;
+            int profile=yio.tro.antiyoy.ai.LeaguePolicy.profile(f,GameRules.NEUTRAL_FRACTION,GameRules.leagueMatchIndex);
+            rows.append(initialParameters.leagueSeriesId).append(',').append(GameRules.leagueMatchIndex+1).append(',')
+                    .append(initialParameters.campaignLevelIndex).append(',').append(leagueRounds).append(',')
+                    .append(f).append(',').append(profile).append(',').append(territory[f]).append(',')
+                    .append(provinces[f]).append(',').append(treasury[f]).append(',').append(profit[f]).append(',')
+                    .append(GameRules.countryLedger.debt(f)).append(',')
+                    .append(leagueBankruptcies[f]).append(',').append(leagueAiNanos[f]/1000000L).append(',')
+                    .append(leagueAiTurns[f]).append(',')
+                    .append(winner<0 ? "draw" : winner==f ? "win" : "loss").append('\n');
+        }
+        try {
+            com.badlogic.gdx.files.FileHandle file=com.badlogic.gdx.Gdx.files.local("antiyoy-league-v031.csv");
+            if (!file.exists()) file.writeString("series,match,seed,rounds,faction,profile,lands,provinces,treasury,profit,debt,bankruptcies,ai_ms,ai_turns,result\n", false);
+            file.writeString(rows.toString(), true);
+        } catch (RuntimeException ex) {
+            System.out.println("League CSV write failed: "+ex.getMessage());
+        }
+        System.out.println("Antiyoy League result:\n"+rows);
+        if (GameRules.leagueMatchIndex+1<yio.tro.antiyoy.ai.LeaguePolicy.MATCHES) leagueNextPending=true;
+        else {
+            leagueFinished=true;
+            speedManager.setSpeed(SpeedManager.SPEED_PAUSED);
+        }
+    }
 
     private void checkToApplyDebugPause() {
         if (!DebugFlags.pauseAfterEachTurn) return;
@@ -526,6 +607,7 @@ public class GameController {
         }
 
         fieldManager.diplomacyManager.onTurnStarted();
+        replayManager.recordTreasuries();
         fieldManager.checkToFocusCameraOnCurrentPlayer();
 
         checkToAutoSave();
@@ -563,17 +645,117 @@ public class GameController {
 
 
     private void collectTributesAndPayTaxes() {
-        for (Province province : fieldManager.provinces) {
-            if (isCurrentTurn(province.getFraction())) {
-                province.money += province.getProfit();
-            }
+        if (GameRules.usesNationalEconomy()) {
+            collectNationalEconomy();
+            return;
         }
+        for (Province province : fieldManager.provinces) {
+            if (isCurrentTurn(province.getFraction())) province.money += province.getProfit();
+        }
+    }
+
+    private void collectNationalEconomy() {
+        yio.tro.antiyoy.gameplay.rules.CountryLedger ledger = GameRules.countryLedger;
+        long food = 0, materials = 0;
+        int due = ledger.interest(turn), paid = 0, lands = 0, prefix = 0;
+        ArrayList<Province> nation = new ArrayList<>();
+        java.util.IdentityHashMap<Hex,Province> ownership = null;
+        for (Province province : fieldManager.provinces) {
+            if (!isCurrentTurn(province.getFraction())) continue;
+            nation.add(province);
+            lands += province.hexList.size();
+        }
+        // All quotas use the identical pre-turn inventory; no province can consume it twice.
+        for (Province province : nation) {
+            int area=province.hexList.size(), policy=province.getFiscalPolicy();
+            yio.tro.antiyoy.gameplay.rules.ResourceEconomy.Budget raw=province.getRawResourceBudget(policy,true);
+            yio.tro.antiyoy.gameplay.rules.StockEconomy.Settlement stocks=
+                    yio.tro.antiyoy.gameplay.rules.StockEconomy.settle(area,
+                            yio.tro.antiyoy.gameplay.rules.CountryLedger.share(ledger.food(turn),prefix,area,lands),
+                            yio.tro.antiyoy.gameplay.rules.CountryLedger.share(ledger.materials(turn),prefix,area,lands),
+                            raw.foodBalance,raw.materialBalance,policy);
+            prefix+=area;
+            long next=(long)province.money+province.getIncome()-province.getTaxes()+province.getCommerceIncome()
+                    -province.getAdministrationCost()+province.getDotations()+raw.withMarket(stocks.market).net();
+            province.money=(int)Math.max(Integer.MIN_VALUE,Math.min(Integer.MAX_VALUE,next));
+            if (province.money>=0 && !GameRules.replayMode && GameRules.diplomacyEnabled &&
+                    (stocks.food.imported>0 || stocks.materials.imported>0)) {
+                if (ownership==null) {
+                    ownership=new java.util.IdentityHashMap<>();
+                    for (Province owner : fieldManager.provinces) {
+                        for (Hex hex : owner.hexList) ownership.put(hex,owner);
+                    }
+                }
+                settleAllianceImports(province,stocks.food.imported,stocks.materials.imported,ownership);
+            }
+            food+=stocks.food.stock;
+            materials+=stocks.materials.stock;
+        }
+        // Allocate expected interest by land, then cover unpaid shares with solvent provinces.
+        prefix=0;
+        for (Province province : nation) {
+            int area=province.hexList.size();
+            int quota=yio.tro.antiyoy.gameplay.rules.CountryLedger.share(due,prefix,area,lands);
+            prefix+=area;
+            int contribution=Math.min(due-paid,Math.min(Math.max(0,province.money),quota));
+            province.money-=contribution;
+            paid+=contribution;
+        }
+        for (Province province : nation) {
+            int contribution=Math.min(due-paid,Math.max(0,province.money));
+            province.money-=contribution;
+            paid+=contribution;
+            if (paid==due) break;
+        }
+        ledger.setStocks(turn,food,materials);
+        if (!nation.isEmpty()) ledger.settleInterest(turn,paid);
     }
 
 
     void updateCacheOnceAfterSomeTime() {
         letsUpdateCacheByAnim = true;
         timeToUpdateCache = System.currentTimeMillis() + 30;
+    }
+
+
+    private void settleAllianceImports(Province buyer, int food, int materials,
+                                       java.util.IdentityHashMap<Hex,Province> ownership) {
+        yio.tro.antiyoy.gameplay.rules.CountryLedger ledger = GameRules.countryLedger;
+        yio.tro.antiyoy.gameplay.diplomacy.DiplomacyManager manager=fieldManager.diplomacyManager;
+        yio.tro.antiyoy.gameplay.diplomacy.DiplomaticEntity me=manager.getEntity(buyer.getFraction());
+        if (me==null || !me.alive) return;
+        // Discover the actual adjacent foreign provinces, without scanning the whole map for every partner.
+        java.util.HashSet<Province> seen=new java.util.HashSet<>();
+        ArrayList<Province> sellers=new ArrayList<>();
+        for (Hex hex : buyer.hexList) {
+            for (int direction=0;direction<6;direction++) {
+                Hex neighbor=hex.getAdjacentHex(direction);
+                if (neighbor==null || !neighbor.active || neighbor.fraction==buyer.getFraction() ||
+                        neighbor.fraction==GameRules.NEUTRAL_FRACTION) continue;
+                yio.tro.antiyoy.gameplay.diplomacy.DiplomaticEntity partner=manager.getEntity(neighbor.fraction);
+                if (partner==null || !partner.alive || me.getRelation(partner)!=
+                        yio.tro.antiyoy.gameplay.diplomacy.DiplomaticRelation.FRIEND) continue;
+                Province seller=ownership.get(neighbor);
+                if (seller!=null && seen.add(seller)) sellers.add(seller);
+            }
+        }
+        // Stable ordering prevents a change in adjacency iteration from changing financial results.
+        java.util.Collections.sort(sellers, (a,b)->{
+            Hex x=a.getCapital(), y=b.getCapital();
+            int col=Integer.compare(x.index1,y.index1);
+            return col!=0 ? col : Integer.compare(x.index2,y.index2);
+        });
+        for (Province seller : sellers) {
+            if (food<=0 && materials<=0) break;
+            int faction=seller.getFraction(), lands=seller.getCountryLands();
+            yio.tro.antiyoy.gameplay.rules.AlliedTrade.Sale sale=
+                yio.tro.antiyoy.gameplay.rules.AlliedTrade.offer(ledger.food(faction),ledger.materials(faction),lands,
+                        food,materials, (long)Integer.MAX_VALUE-seller.money);
+            if (sale.payment==0) continue;
+            ledger.setStocks(faction,ledger.food(faction)-sale.food,ledger.materials(faction)-sale.materials);
+            seller.money+=sale.payment;
+            food-=sale.food; materials-=sale.materials;
+        }
     }
 
 
@@ -616,6 +798,12 @@ public class GameController {
 
 
     public void defaultValues() {
+        leagueRounds=0;
+        leagueNextPending=false;
+        leagueFinished=false;
+        java.util.Arrays.fill(leagueAiNanos,0);
+        java.util.Arrays.fill(leagueAiTurns,0);
+        java.util.Arrays.fill(leagueBankruptcies,0);
         cameraController.defaultValues();
         ignoreMarch = false;
         readyToEndTurn = false;
@@ -750,6 +938,42 @@ public class GameController {
         yioGdxGame.saveSystem.performAutosave();
     }
 
+
+    public boolean changeFiscalPolicy(int fraction, int policy, boolean undoable) {
+        if (!GameRules.usesResourceEconomy() || GameRules.replayMode || GameRules.inEditorMode ||
+                !isCurrentTurn(fraction) || fraction == GameRules.NEUTRAL_FRACTION || readyToEndTurn) return false;
+        int oldCode = GameRules.fiscalPolicyCode;
+        int newCode = yio.tro.antiyoy.gameplay.rules.FiscalPolicy.set(oldCode, fraction, policy);
+        if (newCode == oldCode) return false;
+        if (undoable) {
+            if (!isPlayerTurn()) return false;
+            takeSnapshot();
+        }
+        GameRules.fiscalPolicyCode = newCode;
+        replayManager.onFiscalPolicyChanged(fraction, policy);
+        return true;
+    }
+
+    /** Local treasury receives/pays a nationally backed bank loan. */
+    public boolean changeBankLoan(Province province, boolean borrow, boolean undoable) {
+        if (!GameRules.usesNationalEconomy() || GameRules.replayMode || GameRules.inEditorMode ||
+                readyToEndTurn || province == null || !fieldManager.provinces.contains(province) ||
+                !isCurrentTurn(province.getFraction()) || province.getFraction() == GameRules.NEUTRAL_FRACTION ||
+                (undoable && !isPlayerTurn())) return false;
+        int faction = province.getFraction(), lands = province.getCountryLands();
+        yio.tro.antiyoy.gameplay.rules.CountryLedger ledger = GameRules.countryLedger;
+        int chunk = ledger.chunk(lands), amount;
+        if (borrow) {
+            amount = (int)Math.min(chunk, Math.min(ledger.creditRoom(faction, lands),
+                    (long)Integer.MAX_VALUE - province.money));
+        } else amount = Math.min(chunk, Math.min(ledger.debt(faction), Math.max(0, province.money)));
+        if (amount <= 0) return false;
+        if (undoable) takeSnapshot();
+        if (borrow) province.money += ledger.borrow(faction, lands, amount);
+        else province.money -= ledger.repay(faction, amount);
+        replayManager.recordTreasuries();
+        return true;
+    }
 
     public void takeSnapshot() {
         snapshotManager.takeSnapshot();
@@ -1037,6 +1261,17 @@ public class GameController {
 
         if (!dyingTms.contains(touchMode)) {
             dyingTms.add(touchMode);
+        }
+    }
+
+
+    public void cancelCurrentTouch(int screenX, int screenY) {
+        resetCurrentTouchCount();
+        checkToMarch = false;
+        ignoreMarch = true;
+        if (clickDetector != null) clickDetector.cancel();
+        if (touchMode != null && touchMode.isCameraMovementEnabled() && cameraController != null) {
+            cameraController.onTouchUp(screenX, screenY);
         }
     }
 

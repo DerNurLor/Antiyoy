@@ -25,6 +25,7 @@ public class MusicManager {
 
 
     public void onMusicStatusChanged() {
+        if (music == null) return;
         if (SettingsManager.musicEnabled) {
             if (music.isPlaying()) return;
             play();
@@ -49,11 +50,10 @@ public class MusicManager {
 
 
     public void load() {
-        if (YioGdxGame.platformType == PlatformType.ios) {
-            music = Gdx.audio.newMusic(Gdx.files.internal("sound/music.mp3"));
-            return;
-        }
-        music = Gdx.audio.newMusic(Gdx.files.internal("sound/music.ogg"));
+        String path = YioGdxGame.platformType == PlatformType.ios ? "sound/music.mp3" : "sound/music.ogg";
+        com.badlogic.gdx.files.FileHandle track = Gdx.files.internal(path);
+        // A distribution without a user-provided track remains fully playable.
+        music = track.exists() ? Gdx.audio.newMusic(track) : null;
     }
 
 }

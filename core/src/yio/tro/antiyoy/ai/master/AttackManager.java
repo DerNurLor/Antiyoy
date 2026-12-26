@@ -210,7 +210,7 @@ public class AttackManager {
         if (getCurrentProvince().money < GameRules.PRICE_UNIT) return false;
 
         int strength = 1;
-        if (getCurrentProvince().money >= 2 * GameRules.PRICE_UNIT && canAffordTaxChange(getRuleset().getUnitTax(2))) {
+        if (aiMaster.canAffordPurchase(2 * GameRules.PRICE_UNIT, getRuleset().getUnitTax(2))) {
             strength = 2;
         }
 
@@ -497,7 +497,7 @@ public class AttackManager {
 
     boolean isItAcceptableToAcquireUnitToAttack(Hex hexToCapture, int strength) {
         int taxChange = getRuleset().getUnitTax(strength);
-        return canAffordTaxChange(taxChange + 2);
+        return aiMaster.canAffordPurchase(GameRules.PRICE_UNIT * strength, taxChange + 2);
     }
 
 
@@ -519,7 +519,7 @@ public class AttackManager {
         if (getCurrentProvince().money < price) return false;
         int taxChange = predictTaxChangeFromMerge(strength, additionalStrength);
         taxChange += getRuleset().getUnitTax(additionalStrength);
-        if (!canAffordTaxChange(taxChange + 2)) return false;
+        if (!aiMaster.canAffordPurchase(price, taxChange + 2)) return false;
 
         aiMaster.updateMoveZone(unit);
         Hex emptyOwnedHex = getEmptyOwnedHex(aiMaster.moveZone);
@@ -955,6 +955,7 @@ public class AttackManager {
 
 
     private void updateTastiness() {
+        aiMaster.prepareStrategicTargets(mostTastefulProvince);
         for (Hex hex : mostTastefulProvince.hexList) {
             if (hex.aiData.attack1) {
                 hex.aiData.tastiness = 0.5 * calculateTastiness(hex);
@@ -979,7 +980,7 @@ public class AttackManager {
             v += 1;
         }
         v /= 9;
-        return v;
+        return v + aiMaster.strategicTargetBonus(hex);
     }
 
 

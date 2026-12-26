@@ -44,6 +44,12 @@ public class ClickDetector {
     }
 
 
+    public void cancel() {
+        touchDownTime = 0;
+        maxDistance = Float.MAX_VALUE;
+    }
+
+
     private void checkToUpdateMaxDistance(PointYio touchPoint) {
         currentDistance = (float) touchDownPoint.distanceTo(touchPoint);
 

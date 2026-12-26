@@ -1,0 +1,94 @@
+package yio.tro.antiyoy;
+
+import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Application;
+import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration;
+import yio.tro.antiyoy.ai.Difficulty;
+import yio.tro.antiyoy.gameplay.DebugFlags;
+import yio.tro.antiyoy.gameplay.LevelSize;
+import yio.tro.antiyoy.gameplay.loading.LoadingManager;
+import yio.tro.antiyoy.gameplay.loading.LoadingParameters;
+import yio.tro.antiyoy.gameplay.loading.LoadingType;
+import yio.tro.antiyoy.gameplay.rules.GameRules;
+
+public final class DesktopSmokeLauncher {
+    public static void main(String[] args) {
+        String mode = args.length == 0 ? "league" : args[0];
+        if (!mode.equals("league") && !mode.equals("world") && !mode.equals("normal"))
+            throw new IllegalArgumentException("Expected league, world or normal");
+        YioGdxGame.platformType = PlatformType.pc;
+        Lwjgl3ApplicationConfiguration config = new Lwjgl3ApplicationConfiguration();
+        config.setTitle("Antiyoy Extended - engine verification");
+        config.setWindowedMode(480, 800);
+        config.useVsync(false);
+        config.setForegroundFPS(0);
+        new Lwjgl3Application(mode.equals("normal") ? new YioGdxGame() : new SmokeGame(mode), config);
+    }
+
+    private static final class SmokeGame extends YioGdxGame {
+        final String mode;
+        final long deadline = System.nanoTime() + 600_000_000_000L;
+        boolean started;
+        int iterations, turns, tiles;
+        int beforeTurn;
+        SmokeGame(String mode) { this.mode = mode; }
+
+        @Override public void render() {
+            if (System.nanoTime() > deadline) throw new IllegalStateException("Engine test deadline exceeded");
+            if (!started) {
+                super.render();
+                if (!loadedResources || gameController == null || gameView == null) return;
+                DebugFlags.testMode = true;
+                SettingsManager.autosave = false;
+                SettingsManager.soundEnabled = false;
+                SettingsManager.musicEnabled = false;
+                SettingsManager.replaysEnabled = false;
+                MusicManager.getInstance().stop();
+                LoadingParameters p = LoadingParameters.getInstance();
+                p.loadingType = LoadingType.skirmish;
+                p.levelSize = mode.equals("world") ? LevelSize.WORLD : LevelSize.SMALL;
+                p.playersNumber = 0;
+                p.fractionsQuantity = 6;
+                p.difficulty = mode.equals("world") ? Difficulty.STRATEGIST : Difficulty.LEAGUE;
+                p.colorOffset = 0;
+                p.slayRules = false;
+                p.extendedEconomy = true;
+                p.economyRevision = 3;
+                p.campaignLevelIndex = 20261226;
+                p.diplomacy = true;
+                LoadingManager.getInstance().startGame(p);
+                if (!GameRules.usesNationalEconomy()) throw new AssertionError("Wrong economy revision");
+                tiles = gameController.fieldManager.activeHexes.size();
+                if (tiles <= 0) throw new AssertionError("Empty generated map");
+                beforeTurn = gameController.turn;
+                started = true;
+                System.out.println("ENGINE START: " + mode + ", tiles=" + tiles);
+                return;
+            }
+            // Drive the real game directly so exceptions are not swallowed by its renderer.
+            for (int i=0; i<16; i++) {
+                gameController.move();
+                iterations++;
+                if (gameController.turn != beforeTurn) {
+                    turns++;
+                    beforeTurn = gameController.turn;
+                }
+                if (gameController.fieldManager.activeHexes.isEmpty()) throw new AssertionError("Map disappeared");
+                if (iterations % 500 == 0)
+                    System.out.println("ENGINE PROGRESS: loops=" + iterations + ", turns=" + turns);
+                if (mode.equals("league") && gameController.isLeagueFinished()) {
+                    if (!Gdx.files.local("antiyoy-league-v031.csv").exists()) throw new AssertionError("No League CSV");
+                    System.out.println("ENGINE PASS: league, turns=" + turns);
+                    Gdx.app.exit();
+                    return;
+                }
+                if (mode.equals("world") && turns >= 12) {
+                    System.out.println("ENGINE PASS: world, tiles=" + tiles + ", turns=" + turns);
+                    Gdx.app.exit();
+                    return;
+                }
+                if (iterations >= 30_000) throw new AssertionError("Turn progression timed out");
+            }
+        }
+    }
+}

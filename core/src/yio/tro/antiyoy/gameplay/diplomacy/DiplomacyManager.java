@@ -7,6 +7,7 @@ import yio.tro.antiyoy.gameplay.diplomacy.exchange.ExchangePerformer;
 import yio.tro.antiyoy.gameplay.diplomacy.exchange.ExchangeType;
 import yio.tro.antiyoy.gameplay.replays.ReplayManager;
 import yio.tro.antiyoy.gameplay.rules.GameRules;
+import yio.tro.antiyoy.gameplay.rules.FinanceTransfer;
 import yio.tro.antiyoy.menu.SingleMessages;
 import yio.tro.antiyoy.menu.diplomacy_element.DipActionType;
 import yio.tro.antiyoy.menu.diplomacy_element.DiplomacyElement;
@@ -794,7 +795,7 @@ public class DiplomacyManager {
 
         if (mainEntity.getStateFullMoney() >= debtPaySum) {
             for (Debt debt : mainEntity.debts) {
-                if (!debt.isCurrentlyActive()) continue;
+                if (debt.value <= 0 || !debt.isCurrentlyActive()) continue;
                 payDebt(debt.source, debt.target, debt.value);
             }
             return;
@@ -805,8 +806,10 @@ public class DiplomacyManager {
 
 
     public void payDebt(DiplomaticEntity source, DiplomaticEntity target, int payValue) {
-        transferMoney(source, target, payValue);
-        changeDebt(source, target, -payValue);
+        Debt debt = source.getDebt(target);
+        if (debt == null || debt.value <= 0 || target.getDebt(source) == null) return;
+        int paid = transferMoneyExact(source, target, Math.min(payValue, debt.value), false);
+        if (paid > 0) changeDebt(source, target, -paid);
     }
 
 
@@ -817,7 +820,9 @@ public class DiplomacyManager {
             if (biggestDebtToPay == null) break;
             if (biggestDebtToPay.value == 0) break;
             int payValue = Math.min(mainEntity.getStateFullMoney(), biggestDebtToPay.value);
+            int before = biggestDebtToPay.value;
             payDebt(mainEntity, biggestDebtToPay.target, payValue);
+            if (biggestDebtToPay.value == before) break;
         }
     }
 
@@ -1021,6 +1026,7 @@ public class DiplomacyManager {
     public int getProvinceDotations(Province province) {
         int fraction = province.getFraction();
         DiplomaticEntity entity = getEntity(fraction);
+        if (entity == null) return 0;
         int stateDotations = entity.getStateDotations();
 
         return (int) (province.getIncomeCoefficient() * stateDotations);
@@ -1033,34 +1039,33 @@ public class DiplomacyManager {
 
 
     public void transferMoney(DiplomaticEntity sender, DiplomaticEntity recipient, int value, boolean gift) {
-        int senderMoney = sender.getStateFullMoney();
-        int recipientMoney = recipient.getStateFullMoney();
+        transferMoneyExact(sender, recipient, value, gift);
+    }
 
-        if (value > senderMoney) {
-            value = senderMoney;
+
+    private int transferMoneyExact(DiplomaticEntity sender, DiplomaticEntity recipient, int value, boolean gift) {
+        if (sender == null || recipient == null || sender.fraction == recipient.fraction || value <= 0) return 0;
+        ArrayList<Province> senders = new ArrayList<>(), recipients = new ArrayList<>();
+        for (Province province : fieldManager.provinces) {
+            if (province.getFraction() == sender.fraction) senders.add(province);
+            if (province.getFraction() == recipient.fraction) recipients.add(province);
         }
-
+        int[] debit = new int[senders.size()], credit = new int[recipients.size()], land = new int[recipients.size()];
+        for (int i = 0; i < debit.length; i++) debit[i] = senders.get(i).money;
+        for (int i = 0; i < credit.length; i++) {
+            credit[i] = recipients.get(i).money;
+            land[i] = recipients.get(i).hexList.size();
+        }
+        FinanceTransfer.Result result = FinanceTransfer.plan(value, debit, credit, land);
+        if (result.amount == 0) return 0;
         if (gift) {
             DiplomaticMessage diplomaticMessage = log.addMessage(DipMessageType.gift, sender, recipient);
-            if (diplomaticMessage == null) return;
-            diplomaticMessage.setArg1("" + value);
+            if (diplomaticMessage == null) return 0;
+            diplomaticMessage.setArg1("" + result.amount);
         }
-
-        float f;
-        for (Province province : fieldManager.provinces) {
-            int money = province.money;
-
-            if (province.getFraction() == sender.fraction) {
-                f = (float) money / (float) senderMoney;
-                province.money -= f * value;
-                continue;
-            }
-
-            if (province.getFraction() == recipient.fraction) {
-                f = (float) money / (float) recipientMoney;
-                province.money += f * value;
-            }
-        }
+        for (int i = 0; i < debit.length; i++) senders.get(i).money -= result.debits[i];
+        for (int i = 0; i < credit.length; i++) recipients.get(i).money += result.credits[i];
+        return result.amount;
     }
 
 

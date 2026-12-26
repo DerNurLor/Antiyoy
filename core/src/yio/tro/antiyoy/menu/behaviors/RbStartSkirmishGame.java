@@ -37,6 +37,10 @@ public class RbStartSkirmishGame extends Reaction {
         instance.difficulty = Scenes.sceneSkirmishMenu.difficultySlider.getValueIndex();
         instance.colorOffset = getColorOffset(buttonYio, instance);
         instance.slayRules = Scenes.sceneMoreSkirmishOptions.chkSlayRules.isChecked();
+        instance.extendedEconomy = !instance.slayRules && Scenes.sceneMoreSkirmishOptions.chkEconomy.isChecked();
+        instance.economyRevision = instance.extendedEconomy ? 3 : 0;
+        instance.fiscalPolicyCode = 0;
+        instance.countryLedger = "";
         instance.fogOfWar = Scenes.sceneMoreSkirmishOptions.chkFogOfWar.isChecked();
         instance.diplomacy = Scenes.sceneMoreSkirmishOptions.chkDiplomacy.isChecked();
         instance.genProvinces = getGenProvinces();
@@ -86,17 +90,7 @@ public class RbStartSkirmishGame extends Reaction {
 
 
     public static int getLevelSizeBySliderPos(SliderYio sliderYio) {
-        switch (sliderYio.getValueIndex()) {
-            default:
-            case 0:
-                return LevelSize.SMALL;
-            case 1:
-                return LevelSize.MEDIUM;
-            case 2:
-                return LevelSize.BIG;
-            case 3:
-                return LevelSize.HUGE;
-        }
+        return LevelSize.fromIndex(sliderYio.getValueIndex());
     }
 
 

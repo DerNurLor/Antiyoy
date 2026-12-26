@@ -4,6 +4,7 @@ import yio.tro.antiyoy.gameplay.GameController;
 import yio.tro.antiyoy.gameplay.Hex;
 import yio.tro.antiyoy.gameplay.Province;
 import yio.tro.antiyoy.gameplay.rules.GameRules;
+import java.util.IdentityHashMap;
 
 public class LegacyExportManager {
 
@@ -24,14 +25,22 @@ public class LegacyExportManager {
         return String.valueOf(GameRules.difficulty) + " " +
                 gameController.levelSizeManager.levelSize + " " +
                 gameController.playersNumber + " " +
-                GameRules.fractionsQuantity;
+                GameRules.fractionsQuantity + (GameRules.getEconomyRevision() > 0 ?
+                        " " + GameRules.getEconomyRevision() + " " + GameRules.fiscalPolicyCode : "") +
+                (GameRules.usesNationalEconomy() ? " " + GameRules.countryLedger.encode() : "");
     }
 
 
     public String getActiveHexesString() {
         StringBuilder builder = new StringBuilder();
+        IdentityHashMap<Hex, Province> owners = new IdentityHashMap<>();
+        for (Province province : gameController.fieldManager.provinces) {
+            for (Hex hex : province.hexList) {
+                if (!owners.containsKey(hex)) owners.put(hex, province);
+            }
+        }
         for (Hex activeHex : gameController.fieldManager.activeHexes) {
-            String hexString = getHexString(activeHex);
+            String hexString = getHexString(activeHex, owners.get(activeHex));
             builder.append(hexString);
             builder.append("#");
         }
@@ -42,7 +51,7 @@ public class LegacyExportManager {
     }
 
 
-    private String getHexString(Hex hex) {
+    private String getHexString(Hex hex, Province province) {
         // index1 - index2 - fraction - objectInside - unitStrength - unitReadyToMove - money
 
         StringBuilder builder = new StringBuilder();
@@ -63,7 +72,6 @@ public class LegacyExportManager {
             builder.append(" " + 0);
         }
 
-        Province province = gameController.getProvinceByHex(hex);
         if (province != null) {
             builder.append(" ").append(province.money);
         } else {

@@ -9,6 +9,8 @@ public abstract class PropagationCaster {
 
     AbstractAi abstractAi;
     ArrayList<Hex> propagationList;
+    private static long nextEpoch;
+    private long epoch;
 
 
     public PropagationCaster(AbstractAi abstractAi) {
@@ -28,6 +30,7 @@ public abstract class PropagationCaster {
 
         propagationList.add(start);
         start.aiData.propCastValue = depth;
+        start.aiData.propCastEpoch = epoch;
 
         applyMainCycle();
     }
@@ -39,6 +42,7 @@ public abstract class PropagationCaster {
         propagationList.addAll(launchList);
         for (Hex hex : launchList) {
             hex.aiData.propCastValue = depth;
+            hex.aiData.propCastEpoch = epoch;
         }
 
         applyMainCycle();
@@ -46,9 +50,8 @@ public abstract class PropagationCaster {
 
 
     private void applyMainCycle() {
-        while (propagationList.size() > 0) {
-            Hex hex = propagationList.get(0);
-            propagationList.remove(0);
+        for (int cursor = 0; cursor < propagationList.size(); cursor++) {
+            Hex hex = propagationList.get(cursor);
             if (hex.aiData.propCastValue == 0) continue;
 
             for (int dir = 0; dir < 6; dir++) {
@@ -56,10 +59,11 @@ public abstract class PropagationCaster {
                 if (adjacentHex == null) continue;
                 if (!adjacentHex.active) continue;
                 if (adjacentHex.isNullHex()) continue;
-                if (adjacentHex.aiData.propCastValue != -1) continue;
+                if (adjacentHex.aiData.propCastEpoch == epoch) continue;
                 if (!isPropagationAllowed(hex, adjacentHex)) continue;
                 propagationList.add(adjacentHex);
                 adjacentHex.aiData.propCastValue = hex.aiData.propCastValue - 1;
+                adjacentHex.aiData.propCastEpoch = epoch;
                 onHexReached(hex, adjacentHex);
             }
         }
@@ -67,8 +71,8 @@ public abstract class PropagationCaster {
 
 
     private void resetFlags() {
-        for (Hex activeHex : abstractAi.gameController.fieldManager.activeHexes) {
-            activeHex.aiData.propCastValue = -1;
-        }
+        propagationList.clear();
+        // All casters share this generation counter on the game's single update thread.
+        epoch = ++nextEpoch;
     }
 }

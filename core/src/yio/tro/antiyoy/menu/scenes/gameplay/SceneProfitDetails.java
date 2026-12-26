@@ -49,6 +49,7 @@ public class SceneProfitDetails extends AbstractModalScene{
 
     private void createList() {
         initList();
+        populateList();
         customizableListYio.appear();
     }
 
@@ -57,23 +58,36 @@ public class SceneProfitDetails extends AbstractModalScene{
         if (customizableListYio != null) return;
 
         customizableListYio = new CustomizableListYio(menuControllerYio);
-        customizableListYio.setPosition(generateRectangle(0.1, 0.10, 0.8, 0.5));
+        customizableListYio.setPosition(generateRectangle(0.08, 0.08, 0.84, 0.76));
         customizableListYio.setAnimation(Animation.down);
-        customizableListYio.setScrollingEnabled(false);
+        customizableListYio.setScrollingEnabled(true);
         menuControllerYio.addElementToScene(customizableListYio);
 
+    }
+
+    private void populateList() {
+        customizableListYio.clearItems();
         TitleListItem titleListItem = new TitleListItem();
         titleListItem.setTitle(getString("profit"));
         customizableListYio.addItem(titleListItem);
 
+        // Tax control comes first, instead of hiding it far below the fold.
+        if (yio.tro.antiyoy.gameplay.rules.GameRules.usesResourceEconomy()) addIncomeRow(IncomeType.fiscal_policy);
         for (IncomeType incomeType : IncomeType.values()) {
+            if (incomeType == IncomeType.fiscal_policy) continue;
+            if (incomeType.isNationalDetail() && !yio.tro.antiyoy.gameplay.rules.GameRules.usesNationalEconomy()) continue;
+            if (incomeType.isResourceDetail() && !yio.tro.antiyoy.gameplay.rules.GameRules.usesResourceEconomy()) continue;
+            addIncomeRow(incomeType);
+        }
+    }
+
+    private void addIncomeRow(IncomeType incomeType) {
             ProfitDetailItem profitDetailItem = new ProfitDetailItem();
             profitDetailItem.setIncomeType(incomeType);
             if (customizableListYio.items.size() % 2 == 1) {
                 profitDetailItem.setHighlightEnabled(true);
             }
             customizableListYio.addItem(profitDetailItem);
-        }
     }
 
 

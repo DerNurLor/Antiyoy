@@ -308,6 +308,9 @@ public class MapGeneratorGeneric extends MapGenerator {
                 return 3;
             case LevelSize.HUGE:
                 return 4;
+            case LevelSize.GRAND: return 6;
+            case LevelSize.VAST: return 10;
+            case LevelSize.WORLD: return 16;
         }
     }
 }

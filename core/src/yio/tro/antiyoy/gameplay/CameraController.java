@@ -74,6 +74,10 @@ public class CameraController implements EncodeableYio{
 
 
     public void updateUpperZoomLimit(int levelSize) {
+        if (LevelSize.isExtended(levelSize)) {
+            setZoomMaximum(LevelSize.columns(levelSize) + 0.2);
+            return;
+        }
         int zIndex = 0;
         switch (levelSize) {
             case LevelSize.SMALL:

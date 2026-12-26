@@ -112,7 +112,7 @@ public class SceneEditorLobby extends AbstractScene{
         RectangleYio pos = generateRectangle((1 - sWidth) / 2, 0, sWidth, 0);
 
         mapSizeSlider = new SliderYio(menuControllerYio, -1);
-        mapSizeSlider.setValues(0.5, 1, 4, Animation.none);
+        mapSizeSlider.setValues(0.5, 1, LevelSize.SIZE_COUNT, Animation.none);
         mapSizeSlider.setPosition(pos);
         mapSizeSlider.setParentElement(label, 0.1);
         mapSizeSlider.setTitle("map_size");

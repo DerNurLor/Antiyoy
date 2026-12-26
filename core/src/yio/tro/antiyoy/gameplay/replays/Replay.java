@@ -44,6 +44,11 @@ public class Replay {
     public void recreateInitialSituation() {
         GameSaver gameSaver = gameController.gameSaver;
         int indexOf = initialLevelString.indexOf("/");
+        if (indexOf < 0) return;
+        String[] header = initialLevelString.substring(0, indexOf).trim().split(" +");
+        int revision = header.length > 4 ? yio.tro.antiyoy.gameplay.rules.FiscalPolicy.parse(header[4]) : 0;
+        int code = header.length > 5 ? yio.tro.antiyoy.gameplay.rules.FiscalPolicy.parse(header[5]) : 0;
+        GameRules.applyEconomy(revision, code, header.length > 6 ? header[6] : "");
         gameSaver.setActiveHexesString(initialLevelString.substring(indexOf + 1));
         gameController.fieldManager.clearField();
         gameController.fieldManager.cleanOutAllHexesInField();
@@ -53,7 +58,7 @@ public class Replay {
 
 
     public void updateInitialLevelString() {
-        if (!SettingsManager.replaysEnabled) return;
+        if (!SettingsManager.replaysEnabled || GameRules.replayMode) return;
 
         initialLevelString = gameController.gameSaver.legacyExportManager.getFullLevelString();
     }

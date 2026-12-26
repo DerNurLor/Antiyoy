@@ -434,7 +434,7 @@ public class AiMaster extends AbstractAi {
     private void applyActionsAndSpendings() {
         boolean actionTryAllowed = true;
         boolean spendingTryAllowed = true;
-        for (int i = 0; i < 7; i++) {
+        for (int i = 0; i < getActionBudget(); i++) {
             if (spendingTryAllowed && !tryToApplySingleSpending()) {
                 spendingTryAllowed = false;
             }
@@ -443,6 +443,25 @@ public class AiMaster extends AbstractAi {
             }
             if (!actionTryAllowed && !spendingTryAllowed) break;
         }
+    }
+
+
+    int getActionBudget() {
+        return 7;
+    }
+
+
+    boolean canAffordPurchase(int price, int upkeep) {
+        return money >= price && canAffordTaxChange(upkeep);
+    }
+
+
+    void prepareStrategicTargets(Province province) {
+        // Optional chance for advanced profiles to preprocess the enemy's geometry.
+    }
+
+    double strategicTargetBonus(Hex hex) {
+        return 0;
     }
 
 
@@ -882,6 +901,7 @@ public class AiMaster extends AbstractAi {
 
 
     private boolean tryToPerformAction() {
+        updateMoneyStats();
         updateAdjacentNeutralLands();
         updateActions();
         showActionsInConsole();
@@ -1183,11 +1203,12 @@ public class AiMaster extends AbstractAi {
     void updateMoneyStats() {
         money = currentProvince.money;
         income = currentProvince.getIncome();
-        profit = income - currentProvince.getTaxes();
+        profit = currentProvince.usesExtendedEconomy() ? currentProvince.getProfit() : income - currentProvince.getTaxes();
     }
 
 
     private boolean tryToApplySingleSpending() {
+        updateMoneyStats();
         updatePossibleSpendings();
         showSpendingsInConsole();
         PossibleSpending bestPossibleSpending = getBestPossibleSpending();

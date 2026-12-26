@@ -10,6 +10,13 @@ public class Difficulty {
     public static final int EXPERT = 3;
     public static final int BALANCER = 4;
     public static final int MASTER = 5;
+    public static final int STRATEGIST = 6;
+    public static final int ECONOMIST = 7;
+    public static final int CONQUEROR = 8;
+    public static final int GUARDIAN = 9;
+    public static final int ADAPTIVE = 10;
+    public static final int LEAGUE = 11;
+    public static final int COUNT = 12;
 
 
     public static String convertToString(int sliderIndex) {
@@ -34,6 +41,12 @@ public class Difficulty {
                 return instance.getString("balancer");
             case MASTER:
                 return instance.getString("master");
+            case STRATEGIST: return yio.tro.antiyoy.stuff.ModLabels.get("Strategist", "Стратег");
+            case ECONOMIST: return yio.tro.antiyoy.stuff.ModLabels.get("Economist", "Экономист");
+            case CONQUEROR: return yio.tro.antiyoy.stuff.ModLabels.get("Conqueror", "Завоеватель");
+            case GUARDIAN: return yio.tro.antiyoy.stuff.ModLabels.get("Guardian", "Защитник");
+            case ADAPTIVE: return yio.tro.antiyoy.stuff.ModLabels.get("Adaptive", "Адаптивный");
+            case LEAGUE: return yio.tro.antiyoy.stuff.ModLabels.get("AI League (0 players)", "Лига ИИ (0 игроков)");
         }
     }
 }

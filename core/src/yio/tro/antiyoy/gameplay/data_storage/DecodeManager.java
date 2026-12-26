@@ -128,6 +128,9 @@ public class DecodeManager {
         GameRules.setDifficulty(Integer.valueOf(split[0]));
         gameController.setPlayersNumber(Integer.valueOf(split[1]));
         GameRules.setFractionsQuantity(Integer.valueOf(split[2]));
+        int revision = split.length > 3 ? yio.tro.antiyoy.gameplay.rules.FiscalPolicy.parse(split[3]) : 0;
+        int code = split.length > 4 ? yio.tro.antiyoy.gameplay.rules.FiscalPolicy.parse(split[4]) : 0;
+        GameRules.applyEconomy(revision, code, split.length > 5 ? split[5] : "");
     }
 
 

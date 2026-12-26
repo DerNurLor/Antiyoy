@@ -412,7 +412,7 @@ public class MapGenerator {
             for (int j = 0; j < fHeight; j++) {
                 int destX = i + deltaX;
                 int destY = j + deltaY;
-                if (destX >= 0 && destY >= 0 && destX < fWidth && deltaY < fHeight) {
+                if (destX >= 0 && destY >= 0 && destX < fWidth && destY < fHeight) {
                     if (field[i][j].genFlag) activateHex(field[destX][destY], field[i][j].previousFraction);
                 } else {
                     deactivateHex(field[i][j]);
@@ -716,6 +716,10 @@ public class MapGenerator {
 
 
     protected void createLand() {
+        if (LevelSize.isExtended(gameController.levelSizeManager.levelSize)) {
+            createExtendedLand();
+            return;
+        }
         while (!isGood()) {
             deactivateHexes();
             int N = numberOfIslandsByLevelSize();
@@ -728,6 +732,42 @@ public class MapGenerator {
             centerLand();
             cutOffHexesOutsideOfBounds();
         }
+    }
+
+
+    private void createExtendedLand() {
+        // Each candidate is added at most once. Growth is connected and bounded.
+        ArrayList<Hex> frontier = new ArrayList<>();
+        ArrayList<Hex> available = new ArrayList<>();
+        for (int i = 0; i < fWidth; i++) {
+            for (int j = 0; j < fHeight; j++) {
+                Hex hex = field[i][j];
+                hex.genFlag = false;
+                if (isHexInsideBounds(hex)) available.add(hex);
+            }
+        }
+        if (available.isEmpty()) return;
+        Hex seed = available.get(random.nextInt(available.size()));
+        frontier.add(seed);
+        seed.genFlag = true;
+        int target = Math.max(1, (int) (available.size() * 0.55));
+        int count = 0;
+        while (!frontier.isEmpty() && count < target) {
+            int index = random.nextInt(frontier.size());
+            Hex hex = frontier.get(index);
+            int last = frontier.size() - 1;
+            frontier.set(index, frontier.get(last));
+            frontier.remove(last);
+            if (!activateHex(hex, getRandomFraction())) continue;
+            count++;
+            for (int dir = 0; dir < 6; dir++) {
+                Hex next = hex.getAdjacentHex(dir);
+                if (next == null || next.genFlag || next.active || !isHexInsideBounds(next)) continue;
+                next.genFlag = true;
+                frontier.add(next);
+            }
+        }
+        clearGenFlags();
     }
 
 
