@@ -26,6 +26,7 @@ public class GameView {
     double zoomLevelOne, zoomLevelTwo;
     public GameRendersList rList;
     public GameTexturesManager texturesManager;
+    public final MapNavigationOverlay navigation;
 
 
     public GameView(YioGdxGame yioGdxGame) { //must be called after creation of GameController and MenuView
@@ -43,6 +44,7 @@ public class GameView {
         borderLineThickness = 0.006f * w;
         hexViewSize = 1.04f * gameController.fieldManager.hexSize;
         texturesManager = new GameTexturesManager(this);
+        navigation = new MapNavigationOverlay(this);
 
         rList = new GameRendersList(this);
         rList.create();
@@ -192,6 +194,7 @@ public class GameView {
         Fonts.gameFont.setColor(Color.WHITE);
         rList.renderSelectionShadows.render();
         rList.renderTip.render();
+        navigation.render();
     }
 
 

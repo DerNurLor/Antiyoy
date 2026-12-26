@@ -351,12 +351,14 @@ public class SliderYio extends InterfaceElement implements SliderListener {
     }
 
 
+    public void setLiteralTitle(String text) { title = text; }
+
     public void setRunnerValue(float runnerValue) {
         if (runnerValue > 1) {
             runnerValue = 1;
         }
 
-        this.runnerValue = runnerValue;
+        this.runnerValue = Math.max(0, runnerValue);
     }
 
 

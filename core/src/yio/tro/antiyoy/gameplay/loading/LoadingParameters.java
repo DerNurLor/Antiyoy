@@ -41,6 +41,7 @@ public class LoadingParameters {
     public String goalData;
     public int genProvinces;
     public int treesPercentageIndex;
+    public yio.tro.antiyoy.gameplay.TerrainSettings terrainSettings;
     public boolean diplomaticRelationsLocked;
 
 
@@ -75,6 +76,7 @@ public class LoadingParameters {
         goalData = "";
         genProvinces = 0;
         treesPercentageIndex = 2;
+        terrainSettings = yio.tro.antiyoy.gameplay.TerrainSettings.DEFAULT;
         diplomaticRelationsLocked = false;
     }
 
@@ -109,6 +111,7 @@ public class LoadingParameters {
         preparedMessagesData = src.preparedMessagesData;
         genProvinces = src.genProvinces;
         treesPercentageIndex = src.treesPercentageIndex;
+        terrainSettings = src.terrainSettings;
         goalData = src.goalData;
         diplomaticRelationsLocked = src.diplomaticRelationsLocked;
         editorCoalitionsData = src.editorCoalitionsData;

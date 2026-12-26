@@ -319,6 +319,7 @@ public class LoadingManager {
             gameController.random.setSeed(parameters.campaignLevelIndex ^ 0x5EEDL);
             YioGdxGame.random.setSeed(parameters.campaignLevelIndex);
         }
+        GameRules.terrainSettings = parameters.slayRules ? null : parameters.terrainSettings;
         GameRules.genProvinces = parameters.genProvinces;
         GameRules.treesSpawnChance = MapGenerator.treesPercentages[parameters.treesPercentageIndex] / 100d;
         gameController.fieldManager.generateMap();
@@ -337,7 +338,11 @@ public class LoadingManager {
         parameters.countryLedger = GameRules.usesNationalEconomy() ? GameRules.countryLedger.encode() : "";
         gameController.updateInitialParameters(parameters);
         gameController.yioGdxGame.gameView.rList.renderBackgroundCache.setUpdateAllowed(true);
-        gameController.cameraController.focusOnTheMiddleOfTheLand();
+        if (parameters.loadingType == LoadingType.skirmish && yio.tro.antiyoy.gameplay.LevelSize.isExtended(parameters.levelSize)) {
+            gameController.cameraController.fitEntireMap();
+        } else {
+            gameController.cameraController.focusOnTheMiddleOfTheLand();
+        }
         yioGdxGame.onEndCreation();
 
         if (GameRules.inEditorMode) {

@@ -120,9 +120,11 @@ public class ColorHolderElement extends AbstractRectangularUiElement implements 
 
     public static int getColor(int valueIndex, int fractionsQuantity) {
         if (valueIndex == 0) {
-            return YioGdxGame.random.nextInt(Math.min(fractionsQuantity, GameRules.NEUTRAL_FRACTION));
+            int n = Math.max(1, Math.min(GameRules.MAX_FRACTIONS_QUANTITY - 1, fractionsQuantity > GameRules.NEUTRAL_FRACTION ? fractionsQuantity - 1 : fractionsQuantity));
+            return yio.tro.antiyoy.gameplay.ColorCycle.fromIndex(YioGdxGame.random.nextInt(n));
         }
-        return valueIndex - 1;
+        int color = Math.max(0, Math.min(GameRules.MAX_FRACTIONS_QUANTITY - 1, valueIndex - 1));
+        return color == GameRules.NEUTRAL_FRACTION ? 0 : color;
     }
 
 

@@ -3,6 +3,8 @@ package yio.tro.antiyoy.gameplay;
 import yio.tro.antiyoy.gameplay.rules.GameRules;
 
 import java.util.ArrayList;
+import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.ListIterator;
 import java.util.Random;
 
@@ -22,6 +24,21 @@ public class MapGeneratorGeneric extends MapGenerator {
 
         beginGeneration();
 
+        if (GameRules.terrainSettings != null) {
+            long start = System.nanoTime();
+            generateLivingTerrain(GameRules.terrainSettings);
+            if(!placeFairProvinces()){
+                // Rare extreme water/fragmentation settings: restore playable land.
+                for(Hex h:getActiveHexes())h.setFraction(GameRules.NEUTRAL_FRACTION);
+                for(int i=0;i<fWidth;i++)for(int j=0;j<fHeight;j++)if(isHexInsideBounds(field[i][j]))activateLivingHex(field[i][j]);
+                if(!placeFairProvinces())throw new IllegalStateException("Not enough space for factions");
+            }
+            addClusteredTrees(GameRules.terrainSettings);
+            endGeneration();
+            System.out.println("Terrain generation: " + getActiveHexes().size() + " tiles, " +
+                    ((System.nanoTime()-start)/1000000) + " ms");
+            return;
+        }
         createLand();
         addTrees();
 
@@ -30,6 +47,126 @@ public class MapGeneratorGeneric extends MapGenerator {
         }
 
         endGeneration();
+    }
+
+
+    private long terrainSeed;
+    private void generateLivingTerrain(TerrainSettings settings) {
+        terrainSeed = random.nextLong();
+        ArrayList<Hex> candidates = new ArrayList<>();
+        for (int i=0;i<fWidth;i++) for (int j=0;j<fHeight;j++) {
+            Hex hex=field[i][j];
+            if (isHexInsideBounds(hex)) candidates.add(hex);
+        }
+        if (candidates.isEmpty()) throw new IllegalStateException("No terrain candidates");
+        double aspect=boundWidth/(double)boundHeight;
+        double[] elevations=new double[candidates.size()];
+        for (int i=0;i<candidates.size();i++) {
+            Hex hex=candidates.get(i);
+            elevations[i]=TerrainNoise.elevation(terrainSeed,hex.pos.x/boundWidth,hex.pos.y/boundHeight,settings,aspect);
+        }
+        double[] sorted=elevations.clone();
+        Arrays.sort(sorted);
+        int target=Math.max(1,sorted.length*settings.land/100);
+        double cutoff=sorted[Math.max(0,sorted.length-target)];
+        double riverWidth=Math.max(.006,0.82*gameController.fieldManager.hexSize/Math.min(boundWidth,boundHeight));
+        for (int i=0;i<candidates.size();i++) {
+            Hex hex=candidates.get(i);
+            if(elevations[i]<cutoff) continue;
+            double x=hex.pos.x/boundWidth,y=hex.pos.y/boundHeight;
+            if(TerrainNoise.lake(terrainSeed,x,y,settings,aspect)||TerrainNoise.river(terrainSeed,x,y,settings,riverWidth))continue;
+            activateLivingHex(hex);
+        }
+        // Avoid unplayable one-cell islands, in one linear pass.
+        for(Hex h:getActiveHexes()) if(h.numberOfActiveHexesNearby()==0) h.active=false;
+        for (java.util.Iterator<Hex> it=getActiveHexes().iterator();it.hasNext();) if(!it.next().active)it.remove();
+        int countries=GameRules.fractionsQuantity-(GameRules.fractionsQuantity>GameRules.NEUTRAL_FRACTION?1:0);
+        // Keep enough land even for extreme water settings. Fill only high-scoring candidates
+        // until there is room for all starting countries, not the entire map.
+        if (getActiveHexes().size() < countries*7) {
+            for(int i=0; i<candidates.size(); i++){
+                if(elevations[i]>=cutoff-.08 && !candidates.get(i).active) activateLivingHex(candidates.get(i));
+            }
+        }
+        if(getActiveHexes().size()<countries*4){
+            for(Hex h:candidates)if(!h.active)activateLivingHex(h);
+        }
+    }
+
+    private void activateLivingHex(Hex hex){
+        if(hex.active)return;
+        hex.active=true;
+        hex.setFraction(GameRules.NEUTRAL_FRACTION);
+        getActiveHexes().add(hex);
+    }
+
+    private boolean placeFairProvinces() {
+        int[][] distance=new int[fWidth][fHeight];
+        for(int[] row:distance)Arrays.fill(row,Integer.MAX_VALUE);
+        ArrayDeque<Hex> queue=new ArrayDeque<>();
+        int countries=GameRules.fractionsQuantity-(GameRules.fractionsQuantity>GameRules.NEUTRAL_FRACTION?1:0);
+        int quantity=Math.max(1,Math.min(getProvincesQuantity(),getActiveHexes().size()/Math.max(1,countries*9)));
+        for(int round=0;round<quantity;round++){
+            for(int f=0;f<GameRules.fractionsQuantity;f++){
+                if(f==GameRules.NEUTRAL_FRACTION)continue;
+                Hex seed=null;
+                int best=-1,ties=0;
+                for(Hex h:getActiveHexes()){
+                    if(!h.isNeutral()||!hasFreeNeighbor(h))continue;
+                    int d=distance[h.index1][h.index2];
+                    if(d>best){best=d;seed=h;ties=1;}
+                    else if(d==best && random.nextInt(++ties)==0)seed=h;
+                }
+                if(seed==null){
+                    return round!=0;
+                }
+                ArrayList<Hex> region=new ArrayList<>(5);
+                seed.setFraction(f); region.add(seed);
+                int budget=quantity==1 && getActiveHexes().size()<countries*9?2:5;
+                for(int at=0;at<region.size()&&region.size()<budget;at++){
+                    Hex h=region.get(at);
+                    int offset=random.nextInt(6);
+                    for(int i=0;i<6&&region.size()<budget;i++){
+                        Hex near=h.getAdjacentHex((i+offset)%6);
+                        if(near==null||near.isNullHex()||!near.active||!near.isNeutral())continue;
+                        near.setFraction(f);region.add(near);
+                    }
+                }
+                // Incremental multi-source BFS. Only vertices whose distance improves are revisited.
+                for(Hex h:region){
+                    distance[h.index1][h.index2]=0;
+                    queue.addLast(h);
+                }
+                while(!queue.isEmpty()){
+                    Hex h=queue.removeFirst();int next=distance[h.index1][h.index2]+1;
+                    for(int i=0;i<6;i++){
+                        Hex near=h.getAdjacentHex(i);
+                        if(near==null||near.isNullHex()||!near.active)continue;
+                        if(distance[near.index1][near.index2]<=next)continue;
+                        distance[near.index1][near.index2]=next;queue.addLast(near);
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    private boolean hasFreeNeighbor(Hex h) {
+        for(int i=0;i<6;i++){
+            Hex near=h.getAdjacentHex(i);
+            if(near!=null&&!near.isNullHex()&&near.active&&near.isNeutral())return true;
+        }
+        return false;
+    }
+
+    private void addClusteredTrees(TerrainSettings p) {
+        double aspect=boundWidth/(double)boundHeight;
+        for(Hex h:getActiveHexes()){
+            if(h.containsObject())continue;
+            double chance=TerrainNoise.forestChance(terrainSeed,h.pos.x/boundWidth,h.pos.y/boundHeight,
+                    GameRules.treesSpawnChance,p,aspect);
+            if(random.nextDouble()<chance)gameController.fieldManager.spawnTree(h);
+        }
     }
 
 
@@ -68,6 +205,7 @@ public class MapGeneratorGeneric extends MapGenerator {
         int quantity = getProvincesQuantity();
         for (int i = 0; i < quantity; i++) {
             for (int fraction = 0; fraction < GameRules.fractionsQuantity; fraction++) {
+                if (fraction == GameRules.NEUTRAL_FRACTION) continue;
                 Hex hex = findGoodPlaceForNewProvince();
                 if (hex == null) continue;
 

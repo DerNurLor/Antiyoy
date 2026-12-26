@@ -160,7 +160,7 @@ public class ColorPickerElement extends InterfaceElement{
 
 
     private void updateItemDeltas() {
-        int rowQuantity = 8;
+        int rowQuantity = 7;
         float radius = (float) (0.5 * position.width / (rowQuantity + 1));
         float delta = (float) (position.width / rowQuantity);
         float x = delta;

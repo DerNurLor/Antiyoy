@@ -3,8 +3,8 @@ package yio.tro.antiyoy.gameplay.rules;
 /** One trit per faction, balanced is zero for old saves and new games. */
 public final class FiscalPolicy {
     public static final int BALANCED = 0, LOW = 1, HIGH = 2;
-    public static final int FACTIONS = 11;
-    public static final int MAX_CODE = 177146;
+    public static final int FACTIONS = 17;
+    public static final int MAX_CODE = 129140162;
     private FiscalPolicy() {}
 
     public static int normalize(int code) {

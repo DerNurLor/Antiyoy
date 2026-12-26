@@ -3,6 +3,8 @@ package yio.tro.antiyoy.menu.scenes;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Preferences;
 import yio.tro.antiyoy.gameplay.MapGenerator;
+import yio.tro.antiyoy.gameplay.TerrainSettings;
+import yio.tro.antiyoy.stuff.ModLabels;
 import yio.tro.antiyoy.menu.*;
 import yio.tro.antiyoy.menu.color_picking.ColorHolderElement;
 import yio.tro.antiyoy.menu.slider.SliderBehavior;
@@ -22,6 +24,12 @@ public class SceneMoreSkirmishOptions extends AbstractScene{
     public CheckButtonYio chkEconomy;
     SliderYio provincesSlider;
     SliderYio treesSlider;
+    private ButtonYio terrainLabel;
+    private SliderYio[] terrainSliders;
+    private static final String[] TERRAIN_KEYS={"terrain_land","terrain_roughness","terrain_lakes","terrain_rivers","terrain_forest"};
+    private static final int[] TERRAIN_MIN={35,0,0,0,0};
+    private static final int[] TERRAIN_MAX={85,100,100,4,100};
+    private static final int[] TERRAIN_DEFAULT={60,50,20,1,65};
 
 
     public SceneMoreSkirmishOptions(MenuControllerYio menuControllerYio) {
@@ -45,11 +53,79 @@ public class SceneMoreSkirmishOptions extends AbstractScene{
         createColorHolder();
         createProvincesSlider();
         createTreesSlider();
+        ButtonYio terrainButton = buttonFactory.getButton(generateRectangle(0.52,0.90,0.43,0.07), 73301, ModLabels.get("Terrain", "Ландшафт"));
+        terrainButton.setAnimation(Animation.up);
+        terrainButton.setReaction(new Reaction() {
+            @Override public void perform(ButtonYio b) { saveValues(); createTerrainPage(); }
+        });
 
         loadValues();
 
         menuControllerYio.endMenuCreation();
 
+    }
+
+
+    public TerrainSettings readTerrainSettings() {
+        Preferences p=Gdx.app.getPreferences("skirmish");
+        return new TerrainSettings(p.getInteger(TERRAIN_KEYS[0],60),p.getInteger(TERRAIN_KEYS[1],50),
+                p.getInteger(TERRAIN_KEYS[2],20),p.getInteger(TERRAIN_KEYS[3],1),p.getInteger(TERRAIN_KEYS[4],65));
+    }
+
+    private void createTerrainPage() {
+        menuControllerYio.beginMenuCreation();
+        menuControllerYio.spawnBackButton(73302,new Reaction() {
+            @Override public void perform(ButtonYio b) { saveTerrainPage(); create(); }
+        });
+        terrainLabel=buttonFactory.getButton(generateRectangle(.05,.06,.90,.80),73303," ");
+        terrainLabel.setTouchable(false);
+        terrainLabel.setAnimation(Animation.fixed_up);
+        if(terrainSliders==null){
+            terrainSliders=new SliderYio[5];
+            for(int i=0;i<5;i++){
+                final int k=i;
+                SliderYio slider=new SliderYio(menuControllerYio,-1);
+                int step=i==3?1:5;
+                slider.setValues(0,0,(TERRAIN_MAX[i]-TERRAIN_MIN[i])/step,Animation.none);
+                slider.setPosition(generateRectangle(.15,0,.70,0));
+                slider.setVerticalTouchOffset(.042f*GraphicsYio.height);
+                slider.setBehavior(new SliderBehavior(){
+                    @Override public String getValueString(SliderYio sy){
+                        int val=TERRAIN_MIN[k]+(k==3?1:5)*sy.getValueIndex();
+                        return val+(k==3?"":"%");
+                    }
+                });
+                menuControllerYio.addElementToScene(slider);
+                terrainSliders[i]=slider;
+            }
+        }
+        String[] names={ModLabels.get("Land", "Суша"),ModLabels.get("Noise / coast", "Шум / берега"),
+                ModLabels.get("Lakes","Озера"),ModLabels.get("Rivers","Реки"),
+                ModLabels.get("Forest clusters","Лесные массивы")};
+        Preferences p=Gdx.app.getPreferences("skirmish");
+        for(int i=0;i<5;i++){
+            SliderYio slider=terrainSliders[i];
+            slider.setParentElement(terrainLabel,.10+i*.135);
+            slider.setLiteralTitle(names[i]);
+            int v=Math.max(TERRAIN_MIN[i],Math.min(TERRAIN_MAX[i],p.getInteger(TERRAIN_KEYS[i],TERRAIN_DEFAULT[i])));
+            slider.setValueIndex((v-TERRAIN_MIN[i])/(i==3?1:5));
+            slider.appear();
+        }
+        ButtonYio reset=buttonFactory.getButton(generateRectangle(.53,.90,.42,.07),73304,ModLabels.get("Defaults","Сброс"));
+        reset.setAnimation(Animation.up);
+        reset.setReaction(new Reaction(){
+            @Override public void perform(ButtonYio b){
+                for(int i=0;i<5;i++) terrainSliders[i].setValueIndex((TERRAIN_DEFAULT[i]-TERRAIN_MIN[i])/(i==3?1:5));
+                saveTerrainPage();
+            }
+        });
+        menuControllerYio.endMenuCreation();
+    }
+
+    private void saveTerrainPage(){
+        Preferences p=Gdx.app.getPreferences("skirmish");
+        for(int i=0;i<5;i++) p.putInteger(TERRAIN_KEYS[i],TERRAIN_MIN[i]+(i==3?1:5)*terrainSliders[i].getValueIndex());
+        p.flush();
     }
 
 

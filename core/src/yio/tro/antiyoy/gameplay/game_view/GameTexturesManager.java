@@ -22,6 +22,7 @@ public class GameTexturesManager {
     public Storage3xTexture manTextures[], palmTexture, houseTexture, towerTexture, graveTexture, pineTexture;
     public Storage3xTexture castleTexture, strongTowerTexture, farmTexture[];
     TextureRegion hexColor4, hexColor5, hexColor6;
+    private TextureRegion[] extraHexes;
     public AtlasLoader atlasLoader;
 
 
@@ -68,6 +69,9 @@ public class GameTexturesManager {
         hexColor4 = skinManager.loadHexTexture("color4");
         hexColor5 = skinManager.loadHexTexture("color5");
         hexColor6 = skinManager.loadHexTexture("color6");
+        ExtraPalette.dispose(extraHexes);
+        extraHexes = new TextureRegion[ExtraPalette.COUNT];
+        for(int i=0;i<extraHexes.length;i++)extraHexes[i]=ExtraPalette.hex(i+ExtraPalette.FIRST);
     }
 
 
@@ -142,6 +146,7 @@ public class GameTexturesManager {
 
 
     public TextureRegion getHexTexture(int color) {
+        if(color>=ExtraPalette.FIRST && color<ExtraPalette.FIRST+ExtraPalette.COUNT)return extraHexes[color-ExtraPalette.FIRST];
         switch (color) {
             default:
             case 0:
@@ -194,6 +199,7 @@ public class GameTexturesManager {
 
 
     void disposeTextures() {
+        ExtraPalette.dispose(extraHexes);extraHexes=null;
         backgroundRegion.getTexture().dispose();
 
         blackCircleTexture.getTexture().dispose();

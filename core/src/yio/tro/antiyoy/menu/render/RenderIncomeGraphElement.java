@@ -29,6 +29,7 @@ public class RenderIncomeGraphElement extends MenuRender{
     private TextureRegion pixelColor5;
     private TextureRegion pixelColor6;
     private TextureRegion grayPixel;
+    private TextureRegion[] extraPixels;
 
 
     @Override
@@ -52,6 +53,9 @@ public class RenderIncomeGraphElement extends MenuRender{
         pixelColor4 = loadColorPixel("color4");
         pixelColor5 = loadColorPixel("color5");
         pixelColor6 = loadColorPixel("color6");
+        yio.tro.antiyoy.gameplay.game_view.ExtraPalette.dispose(extraPixels);
+        extraPixels=new TextureRegion[6];
+        for(int i=0;i<6;i++)extraPixels[i]=yio.tro.antiyoy.gameplay.game_view.ExtraPalette.pixel(11+i);
     }
 
 
@@ -130,6 +134,7 @@ public class RenderIncomeGraphElement extends MenuRender{
 
 
     public TextureRegion getPixelByColor(int color) {
+        if(color>=11&&color<17)return extraPixels[color-11];
         switch (color) {
             default:
             case 0:

@@ -17,56 +17,12 @@ public class ColorsManager {
 
     public int getColorByFraction(int fraction) {
         if (GameRules.inEditorMode) return fraction;
-        if (fraction == GameRules.NEUTRAL_FRACTION) return fraction;
-        if (colorOffset == 0) return fraction;
-
-        if (colorOffset <= GameRules.NEUTRAL_FRACTION && GameRules.fractionsQuantity <= GameRules.NEUTRAL_FRACTION) {
-            return getLegacyColorByFraction(fraction);
-        }
-
-        fraction += colorOffset;
-
-        fraction = getLimitedByMaxFractionsValue(fraction);
-        if (fraction == GameRules.NEUTRAL_FRACTION) {
-            return getExcludedByNeutralColor();
-        }
-
-        fraction = getLimitedByMaxFractionsValue(fraction);
-
-        return fraction;
-    }
-
-
-    private int getLimitedByMaxFractionsValue(int fraction) {
-        if (fraction >= GameRules.MAX_FRACTIONS_QUANTITY) {
-            fraction -= GameRules.MAX_FRACTIONS_QUANTITY;
-        }
-        return fraction;
-    }
-
-
-    private int getExcludedByNeutralColor() {
-        int color = GameRules.NEUTRAL_FRACTION + colorOffset;
-
-        color = getLimitedByMaxFractionsValue(color);
-
-        return color;
-    }
-
-
-    private int getLegacyColorByFraction(int fraction) {
-        fraction += colorOffset;
-
-        if (fraction >= GameRules.NEUTRAL_FRACTION) {
-            fraction -= GameRules.NEUTRAL_FRACTION;
-        }
-
-        return fraction;
+        return ColorCycle.map(fraction, colorOffset, GameRules.fractionsQuantity);
     }
 
 
     public int getFractionByColor(int color) {
-        for (int fraction = 0; fraction < GameRules.MAX_FRACTIONS_QUANTITY; fraction++) {
+        for (int fraction = 0; fraction < (GameRules.inEditorMode ? GameRules.MAX_FRACTIONS_QUANTITY : GameRules.fractionsQuantity); fraction++) {
             if (getColorByFraction(fraction) != color) continue;
             return fraction;
         }
@@ -107,7 +63,7 @@ public class ColorsManager {
         for (Hex activeHex : gameController.fieldManager.activeHexes) {
             if (!GameRules.slayRules && activeHex.isNeutral()) continue;
 
-            activeHex.fraction = getShiftedColor(activeHex.fraction, delta);
+            activeHex.fraction = GameRules.slayRules ? getShiftedColor(activeHex.fraction,delta) : ColorCycle.shift(activeHex.fraction, delta, GameRules.fractionsQuantity);
         }
     }
 
@@ -132,10 +88,7 @@ public class ColorsManager {
         for (Hex activeHex : activeHexes) {
             if (activeHex.isNeutral()) continue;
 
-            activeHex.fraction++;
-            if (activeHex.fraction >= GameRules.MAX_FRACTIONS_QUANTITY) {
-                activeHex.fraction -= GameRules.MAX_FRACTIONS_QUANTITY;
-            }
+            activeHex.fraction = ColorCycle.shift(activeHex.fraction,1,GameRules.MAX_FRACTIONS_QUANTITY);
         }
 
         gameController.yioGdxGame.gameView.updateCacheLevelTextures();

@@ -21,8 +21,10 @@ public class RenderTurnStartDialog extends MenuRender{
 
     @Override
     public void loadTextures() {
+        if(bckColors!=null)for(int i=11;i<bckColors.length;i++)if(bckColors[i]!=null)bckColors[i].getTexture().dispose();
         bckColors = new TextureRegion[GameRules.MAX_FRACTIONS_QUANTITY];
         for (int i = 0; i < bckColors.length; i++) {
+            if(i>=11){bckColors[i]=yio.tro.antiyoy.gameplay.game_view.ExtraPalette.pixel(i);continue;}
             bckColors[i] = GraphicsYio.loadTextureRegion("diplomacy/color" + (i + 1) + ".png", false);
         }
     }

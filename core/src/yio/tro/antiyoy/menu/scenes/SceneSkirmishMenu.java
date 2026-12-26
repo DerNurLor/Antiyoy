@@ -55,7 +55,9 @@ public class SceneSkirmishMenu extends AbstractScene {
 
         difficultySlider.setValueIndex(prefs.getInteger("difficulty", 1));
         mapSizeSlider.setValueIndex(prefs.getInteger("map_size", 1));
+        updateColorsSliderQuantity(colorsSlider, mapSizeSlider);
         colorsSlider.setValueIndex(prefs.getInteger("color_number", 2));
+        playersSlider.setNumberOfSegments(colorsSlider.getValueIndex() + colorsSlider.getMinNumber());
         playersSlider.setValueIndex(prefs.getInteger("player_number", 1));
     }
 
@@ -199,11 +201,12 @@ public class SceneSkirmishMenu extends AbstractScene {
     private void updateColorsSliderQuantity(SliderYio colorsSlider, SliderYio mapSizeSlider) {
         int s = 3;
         if (mapSizeSlider.getValueIndex() == 1) {
-            s = GameRules.MAX_FRACTIONS_QUANTITY - 4;
+            s = 7;
         }
         if (mapSizeSlider.getValueIndex() >= 2) {
-            s = GameRules.MAX_FRACTIONS_QUANTITY - 3;
+            s = 8;
         }
+        if (mapSizeSlider.getValueIndex() >= 4) s = GameRules.MAX_FRACTIONS_QUANTITY - 3;
         int currentRunnerIndex = colorsSlider.getValueIndex();
         colorsSlider.setNumberOfSegments(s);
         colorsSlider.setValueIndex(currentRunnerIndex);

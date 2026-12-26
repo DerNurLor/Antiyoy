@@ -6,6 +6,8 @@ import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration;
 import yio.tro.antiyoy.ai.Difficulty;
 import yio.tro.antiyoy.gameplay.DebugFlags;
 import yio.tro.antiyoy.gameplay.LevelSize;
+import yio.tro.antiyoy.gameplay.TerrainSettings;
+import yio.tro.antiyoy.gameplay.WorldNavigationProbe;
 import yio.tro.antiyoy.gameplay.loading.LoadingManager;
 import yio.tro.antiyoy.gameplay.loading.LoadingParameters;
 import yio.tro.antiyoy.gameplay.loading.LoadingType;
@@ -48,7 +50,8 @@ public final class DesktopSmokeLauncher {
                 p.loadingType = LoadingType.skirmish;
                 p.levelSize = mode.equals("world") ? LevelSize.WORLD : LevelSize.SMALL;
                 p.playersNumber = 0;
-                p.fractionsQuantity = 6;
+                p.fractionsQuantity = mode.equals("world") ? 17 : 6;
+                p.terrainSettings = new TerrainSettings(60,70,30,2,70);
                 p.difficulty = mode.equals("world") ? Difficulty.STRATEGIST : Difficulty.LEAGUE;
                 p.colorOffset = 0;
                 p.slayRules = false;
@@ -60,6 +63,7 @@ public final class DesktopSmokeLauncher {
                 if (!GameRules.usesNationalEconomy()) throw new AssertionError("Wrong economy revision");
                 tiles = gameController.fieldManager.activeHexes.size();
                 if (tiles <= 0) throw new AssertionError("Empty generated map");
+                if(mode.equals("world"))WorldNavigationProbe.run(gameController);
                 beforeTurn = gameController.turn;
                 started = true;
                 System.out.println("ENGINE START: " + mode + ", tiles=" + tiles);
@@ -82,7 +86,7 @@ public final class DesktopSmokeLauncher {
                     Gdx.app.exit();
                     return;
                 }
-                if (mode.equals("world") && turns >= 12) {
+                if (mode.equals("world") && turns >= 32) {
                     System.out.println("ENGINE PASS: world, tiles=" + tiles + ", turns=" + turns);
                     Gdx.app.exit();
                     return;

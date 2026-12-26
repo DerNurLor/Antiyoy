@@ -40,7 +40,7 @@ public class SceneColorPicker extends AbstractModalScene{
     private void initColorPickerElement() {
         if (colorPickerElement != null) return;
         colorPickerElement = new ColorPickerElement(menuControllerYio);
-        colorPickerElement.setPosition(generateRectangle(0, 0, 1, GraphicsYio.convertToHeight(0.5)));
+        colorPickerElement.setPosition(generateRectangle(0, 0, 1, GraphicsYio.convertToHeight(0.68)));
         menuControllerYio.addElementToScene(colorPickerElement);
     }
 

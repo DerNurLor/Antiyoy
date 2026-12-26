@@ -32,6 +32,8 @@ public class CameraController implements EncodeableYio{
     private PointYio initialTouch;
     private float sensitivityModifier;
     PointYio tempPoint;
+    private boolean focusPending;
+    private float focusX,focusY;
 
 
     public CameraController(GameController gameController) {
@@ -75,7 +77,7 @@ public class CameraController implements EncodeableYio{
 
     public void updateUpperZoomLimit(int levelSize) {
         if (LevelSize.isExtended(levelSize)) {
-            setZoomMaximum(LevelSize.columns(levelSize) + 0.2);
+            setZoomMaximum(Math.max(LevelSize.columns(levelSize), LevelSize.rows(levelSize))*1.10);
             return;
         }
         int zIndex = 0;
@@ -115,7 +117,11 @@ public class CameraController implements EncodeableYio{
 
 
     private void updateCurrentMultiTouch() {
-        currentMultiTouch.set(0, 0, Gdx.input.getX(1) - Gdx.input.getX(0), Gdx.input.getY(1) - Gdx.input.getY(0));
+        int first=gameController.getTouchPointer(0), second=gameController.getTouchPointer(1);
+        if(first<0 || second<0)return;
+        float x1=gameController.getTouchX(first),y1=gameController.getTouchY(first);
+        float x2=gameController.getTouchX(second),y2=gameController.getTouchY(second);
+        currentMultiTouch.set((x1+x2)*.5f,(y1+y2)*.5f,x2-x1,y2-y1);
     }
 
 
@@ -126,11 +132,13 @@ public class CameraController implements EncodeableYio{
 
     public void onTouchDown(int x, int y) {
         touched = gameController.currentTouchCount > 0;
+        focusPending=false;
 
         // initial touch with one finger
         if (gameController.currentTouchCount == 1) {
             touchDownTime = gameController.currentTime;
             blockDragMovement = false;
+            kineticsEnabled = false;
             initialTouch.set(x, y);
             touchPos.set(x, y);
             delta.set(0, 0);
@@ -165,9 +173,15 @@ public class CameraController implements EncodeableYio{
 
             double currentDistance = Yio.distance(0, 0, currentMultiTouch.width, currentMultiTouch.height);
             double lastDistance = Yio.distance(0, 0, lastMultiTouch.width, lastMultiTouch.height);
-            double zoomDelta = 0.004 * (lastDistance - currentDistance);
-
-            changeZoomLevel(zoomDelta);
+            float previous = targetZoomLevel;
+            float next = CameraGeometry.pinch(previous,(float)lastDistance,(float)currentDistance,zoomMinimum,zoomMaximum);
+            // Preserve the point beneath the gesture midpoint while panning and zooming.
+            position.x += (float)((lastMultiTouch.x-currentMultiTouch.x)*viewZoomLevel+
+                    (lastMultiTouch.x-w*.5f)*(previous-next));
+            position.y += (float)((lastMultiTouch.y-currentMultiTouch.y)*viewZoomLevel+
+                    (lastMultiTouch.y-h*.5f)*(previous-next));
+            setTargetZoomLevel(next);
+            applyBoundsToPosition();
 
             updateLastMultiTouch();
         }
@@ -175,7 +189,7 @@ public class CameraController implements EncodeableYio{
 
 
     public void setTargetZoomLevel(float targetZoomLevel) {
-        this.targetZoomLevel = targetZoomLevel;
+        this.targetZoomLevel = CameraGeometry.clamp(targetZoomLevel,zoomMinimum,zoomMaximum);
     }
 
 
@@ -203,6 +217,15 @@ public class CameraController implements EncodeableYio{
         if (!touched) return;
         touched = gameController.currentTouchCount > 0;
 
+        if (gameController.currentTouchCount > 0) {
+            int p=gameController.getTouchPointer(0);
+            if(p>=0)touchPos.set(gameController.getTouchX(p),gameController.getTouchY(p));
+            blockDragMovement=gameController.currentTouchCount>=2;
+            if(blockDragMovement){updateCurrentMultiTouch();updateLastMultiTouch();}
+            delta.set(0,0);
+            kineticsEnabled=false;
+            return;
+        }
         double speed = Yio.distance(0, 0, delta.x, delta.y);
 
         if (!blockDragMovement && (speed > kineticsSpeed || touchWasQuick())) {
@@ -221,22 +244,24 @@ public class CameraController implements EncodeableYio{
 
 
     void move() {
+        moveZoom();
         updateDragBounds();
-        updateField();
-
+        if(focusPending){
+            position.set(focusX,focusY);
+            if(Math.abs(targetZoomLevel-viewZoomLevel)<.003f) focusPending=false;
+        }
+        applyBoundsToPosition();
         moveKinetics();
         moveDrag();
-        moveZoom();
-
+        updateField();
         updateFrame();
         updateBackgroundVisibility();
     }
 
 
     private void updateDragBounds() {
-        actualDragBounds.setBy(defaultDragBounds);
-        actualDragBounds.x -= 0.4 * w * viewZoomLevel;
-        actualDragBounds.y -= 0.45 * h * viewZoomLevel;
+        actualDragBounds.set(CameraGeometry.dragBound(boundWidth,w,viewZoomLevel),
+                CameraGeometry.dragBound(boundHeight,h,viewZoomLevel));
 
         if (actualDragBounds.x < 0) {
             actualDragBounds.x = 0;
@@ -290,10 +315,10 @@ public class CameraController implements EncodeableYio{
         camDz = 0.2f * (targetZoomLevel - viewZoomLevel);
         if (Math.abs(targetZoomLevel - viewZoomLevel) < ZOOM_CATCH_DISTANCE) return;
 
-        yioGdxGame.gameView.orthoCam.zoom += camDz;
         viewZoomLevel += camDz;
+        yioGdxGame.gameView.orthoCam.zoom = viewZoomLevel;
         yioGdxGame.gameView.updateCam();
-        applyBoundsToPosition(); // bounds may change on zoom
+        updateDragBounds(); // bounds may change on zoom
     }
 
 
@@ -323,6 +348,7 @@ public class CameraController implements EncodeableYio{
         camDy = 0;
 
         kinetics.set(0, 0);
+        kineticsEnabled=false;
     }
 
 
@@ -353,6 +379,7 @@ public class CameraController implements EncodeableYio{
     void createCamera() {
         gameController.yioGdxGame.gameView.createOrthoCam();
         orthoCam = gameController.yioGdxGame.gameView.orthoCam;
+        orthoCam.zoom = viewZoomLevel;
 
         orthoCam.translate(
                 (gameController.levelSizeManager.boundWidth - GraphicsYio.width) / 2,
@@ -375,6 +402,7 @@ public class CameraController implements EncodeableYio{
     void defaultValues() {
         viewZoomLevel = 1;
         targetZoomLevel = 1;
+        touched=false; focusPending=false; blockDragMovement=false; kineticsEnabled=false; delta.set(0,0);
         position.set(0, 0);
         viewPosition.setBy(position);
     }
@@ -449,8 +477,8 @@ public class CameraController implements EncodeableYio{
 
     boolean checkConditionsToEndTurn() {
         if (DebugFlags.testMode) return true;
-        if (camDx > 0.01) return false;
-        if (camDy > 0.01) return false;
+        if (Math.abs(camDx) > 0.01) return false;
+        if (Math.abs(camDy) > 0.01) return false;
 
         if (Math.abs(targetZoomLevel - viewZoomLevel) > ZOOM_CATCH_DISTANCE) {
             return false;
@@ -483,6 +511,24 @@ public class CameraController implements EncodeableYio{
         focusOnPoint(tempPoint);
     }
 
+
+    public void fitEntireMap() {
+        kineticsEnabled=false;
+        focusPending=false;
+        position.set(0,0);
+        setTargetZoomLevel(CameraGeometry.fit(boundWidth,boundHeight,w,h));
+        for(int i=0;i<70;i++)move();
+    }
+
+    public void focusOwnProvince(int fraction) {
+        Province province=gameController.fieldManager.getBiggestProvince(fraction);
+        if(province==null)return;
+        kineticsEnabled=false;
+        Hex capital=province.getCapital();
+        focusOnPoint(capital.pos.x, capital.pos.y);
+        focusX=position.x;focusY=position.y;focusPending=true;
+        setTargetZoomLevel(Math.min(1.35f,zoomMaximum));
+    }
 
     public void focusOnPoint(double x, double y) {
         position.x = (float) (x - gameController.levelSizeManager.boundWidth / 2);

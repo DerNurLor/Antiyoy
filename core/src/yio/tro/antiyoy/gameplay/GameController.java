@@ -79,6 +79,15 @@ public class GameController {
     public TutorialScript tutorialScript;
     public LevelEditorManager levelEditorManager;
     public int currentTouchCount;
+    private final boolean[] fingerActive = new boolean[32];
+    private final float[] fingerX = new float[32], fingerY = new float[32];
+    private boolean multiTouchGesture;
+    public int getTouchPointer(int ordinal) {
+        for(int i=0;i<fingerActive.length;i++) if(fingerActive[i] && ordinal--==0)return i;
+        return -1;
+    }
+    public float getTouchX(int pointer){return fingerX[pointer];}
+    public float getTouchY(int pointer){return fingerY[pointer];}
     public Ruleset ruleset;
     ClickDetector clickDetector;
     public PointYio touchPoint;
@@ -487,6 +496,8 @@ public class GameController {
 
     public void resetCurrentTouchCount() {
         currentTouchCount = 0;
+        java.util.Arrays.fill(fingerActive,false);
+        multiTouchGesture=false;
     }
 
 
@@ -804,6 +815,7 @@ public class GameController {
         java.util.Arrays.fill(leagueAiNanos,0);
         java.util.Arrays.fill(leagueAiTurns,0);
         java.util.Arrays.fill(leagueBankruptcies,0);
+        resetCurrentTouchCount();
         cameraController.defaultValues();
         ignoreMarch = false;
         readyToEndTurn = false;
@@ -1078,11 +1090,14 @@ public class GameController {
 
 
     public void touchDown(int screenX, int screenY, int pointer, int button) {
+        if(pointer<0||pointer>=fingerActive.length||fingerActive[pointer])return;
+        if(currentTouchCount==0)multiTouchGesture=false;
+        fingerActive[pointer]=true; fingerX[pointer]=screenX; fingerY[pointer]=screenY;
         touchPoint.set(screenX, screenY);
         currentTouchCount++;
-
+        if(currentTouchCount>1){multiTouchGesture=true;checkToMarch=false;clickDetector.cancel();}
         touchMode.touchDownReaction();
-        clickDetector.onTouchDown(touchPoint);
+        if(!multiTouchGesture)clickDetector.onTouchDown(touchPoint);
     }
 
 
@@ -1272,11 +1287,14 @@ public class GameController {
         if (clickDetector != null) clickDetector.cancel();
         if (touchMode != null && touchMode.isCameraMovementEnabled() && cameraController != null) {
             cameraController.onTouchUp(screenX, screenY);
+            cameraController.stop();
         }
     }
 
 
     public void touchUp(int screenX, int screenY, int pointer, int button) {
+        if(pointer<0||pointer>=fingerActive.length||!fingerActive[pointer])return;
+        fingerActive[pointer]=false;
         touchPoint.set(screenX, screenY);
         currentTouchCount--;
 
@@ -1287,13 +1305,15 @@ public class GameController {
         touchMode.touchUpReaction();
         clickDetector.onTouchUp(touchPoint);
 
-        if (clickDetector.isClicked()) {
+        if (!multiTouchGesture && currentTouchCount==0 && clickDetector.isClicked()) {
             onClick();
         }
     }
 
 
     public void touchDragged(int screenX, int screenY, int pointer) {
+        if(pointer<0||pointer>=fingerActive.length||!fingerActive[pointer])return;
+        fingerX[pointer]=screenX;fingerY[pointer]=screenY;
         touchPoint.set(screenX, screenY);
 
         touchMode.touchDragReaction();

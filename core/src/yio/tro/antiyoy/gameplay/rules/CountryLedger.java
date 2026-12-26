@@ -67,12 +67,12 @@ public final class CountryLedger {
     public boolean decode(String encoded) {
         clear();
         if (encoded == null || encoded.isEmpty()) return true;
-        if (encoded.length() > 600) return false;
+        if (encoded.length() > 900) return false;
         String[] nations = encoded.split("\\.", -1);
-        if (nations.length != N) return false;
+        if (nations.length != N && nations.length != 11) return false;
         int[][] parsed = new int[N][4];
         try {
-            for (int i = 0; i < N; i++) {
+            for (int i = 0; i < nations.length; i++) {
                 String[] row = nations[i].split(":", -1);
                 if (row.length != 4) return false;
                 for (int j = 0; j < 4; j++) {

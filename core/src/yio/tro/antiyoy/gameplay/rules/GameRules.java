@@ -2,7 +2,7 @@ package yio.tro.antiyoy.gameplay.rules;
 
 public class GameRules {
 
-    public static final int MAX_FRACTIONS_QUANTITY = 11;
+    public static final int MAX_FRACTIONS_QUANTITY = 17;
     public static final int NEUTRAL_FRACTION = 7;
     public static final int UNIT_MOVE_LIMIT = 4;
 
@@ -70,6 +70,7 @@ public class GameRules {
     public static int editorSlotNumber;
     public static int genProvinces;
     public static double treesSpawnChance;
+    public static yio.tro.antiyoy.gameplay.TerrainSettings terrainSettings;
     public static boolean diplomaticRelationsLocked;
 
 
@@ -94,6 +95,7 @@ public class GameRules {
         editorSlotNumber = -1;
         genProvinces = 0;
         treesSpawnChance = 0.1;
+        terrainSettings = null;
     }
 
 
@@ -102,7 +104,7 @@ public class GameRules {
             fractionsQuantity = 0;
         }
 
-        GameRules.fractionsQuantity = fractionsQuantity;
+        GameRules.fractionsQuantity = Math.min(MAX_FRACTIONS_QUANTITY, fractionsQuantity);
     }
 
 

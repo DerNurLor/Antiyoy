@@ -41,7 +41,7 @@ public class Verify {
                 package yio.tro.antiyoy.ai.master;
                 import yio.tro.antiyoy.ai.Difficulty;
                 import yio.tro.antiyoy.ai.LeaguePolicy;
-                import yio.tro.antiyoy.gameplay.LevelSize;
+                import yio.tro.antiyoy.gameplay.*;
                 import yio.tro.antiyoy.gameplay.rules.*;
                 import java.util.Random;
                 public class PolicyTest {
@@ -103,9 +103,9 @@ public class Verify {
                         check(FiscalPolicy.get(code, 4) == 2);
                         check(FiscalPolicy.get(code, 6) == 2);
                         check(FiscalPolicy.set(code, -1, 1) == code);
-                        check(FiscalPolicy.get(code, 11) == 0);
+                        check(FiscalPolicy.get(code, FiscalPolicy.FACTIONS) == 0);
                         check(FiscalPolicy.normalize(-1) == 0);
-                        check(FiscalPolicy.normalize(177147) == 0);
+                        check(FiscalPolicy.normalize(FiscalPolicy.MAX_CODE+1) == 0);
                         check(FiscalPolicy.parse("bad") == 0);
                         check(FiscalPolicy.parse(String.valueOf(code)) == code);
                         GameRules.applyEconomy(0, code);
@@ -280,6 +280,36 @@ public class Verify {
                             check(sale.food>=0 && sale.materials>=0 && sale.food<=food && sale.materials<=material);
                             check(sale.payment==2*sale.food+sale.materials && sale.payment<=room && sale.food<=needs && sale.materials<=needs);
                         }
+                        int v4=checks;
+                        for(int offset=0;offset<ColorCycle.SLOTS;offset++){
+                            boolean[] seen=new boolean[ColorCycle.SLOTS];
+                            for(int f=0;f<ColorCycle.SLOTS;f++){
+                                int c=ColorCycle.map(f,offset,ColorCycle.SLOTS);
+                                check(c>=0 && c<ColorCycle.SLOTS && !seen[c]);
+                                check((f==ColorCycle.NEUTRAL)==(c==ColorCycle.NEUTRAL));
+                                seen[c]=true;
+                            }
+                        }
+                        check(copy.decode(String.join(".",java.util.Collections.nCopies(11,"1:2:3:0"))));
+                        check(copy.food(0)==1 && copy.materials(10)==2 && copy.food(16)==0);
+                        TerrainSettings dry=new TerrainSettings(120,-5,0,0,0);
+                        TerrainSettings wet=new TerrainSettings(60,80,100,4,100);
+                        check(dry.land==85 && dry.roughness==0);
+                        int lakeCount=0,riverCount=0;
+                        for(int x=0;x<100;x++)for(int y=0;y<100;y++){
+                            double a=x/100.0,by=y/100.0;
+                            double n=TerrainNoise.noise(12,a*10,by*10);
+                            check(n>=0 && n<=1 && n==TerrainNoise.noise(12,a*10,by*10));
+                            check(!TerrainNoise.lake(12,a,by,dry,1) && !TerrainNoise.river(12,a,by,dry,.01));
+                            if(TerrainNoise.lake(12,a,by,wet,1))lakeCount++;
+                            if(TerrainNoise.river(12,a,by,wet,.01))riverCount++;
+                        }
+                        check(lakeCount>0 && riverCount>0);
+                        check(CameraGeometry.fit(3840,6400,480,800)>8);
+                        check(CameraGeometry.dragBound(3840,480,1)>1600);
+                        check(CameraGeometry.pinch(4,100,200,.5f,10)==2);
+                        check(CameraGeometry.screen(160,100,2)==30);
+                        System.out.println("v0.4 terrain, palette, camera: "+(checks-v4)+" checks PASS");
                         System.out.println("v0.3 national ledger, conservation, route, planning, league: " + (checks-prior) + " checks PASS (1000 seeded cases)");
                     }
                 }
@@ -297,7 +327,7 @@ public class Verify {
                     root.resolve("gameplay/rules/AlliedTrade.java"),
                     root.resolve("ai/master/LookaheadPlanner.java"),
                     root.resolve("ai/master/CutAnalyzer.java"),
-                    root.resolve("ai/LeaguePolicy.java"));
+                    root.resolve("ai/LeaguePolicy.java"), root.resolve("gameplay/TerrainSettings.java"), root.resolve("gameplay/TerrainNoise.java"), root.resolve("gameplay/CameraGeometry.java"), root.resolve("gameplay/ColorCycle.java"));
             try (var manager = compiler.getStandardFileManager(null, null, null)) {
                 boolean ok = compiler.getTask(null, manager, null, List.of("-source", "8", "-target", "8", "-Xlint:-options", "-d", testDir.toString()),
                         null, manager.getJavaFileObjectsFromPaths(compileFiles)).call();

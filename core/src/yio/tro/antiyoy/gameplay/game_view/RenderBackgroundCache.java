@@ -118,6 +118,7 @@ public class RenderBackgroundCache extends GameRender {
     @Override
     public void render() {
         for (CacheItem item : items) {
+            if(item.textureRegion==null || !gameView.yioGdxGame.gameController.cameraController.isRectangleInViewFrame(item.position, 0))continue;
             GraphicsYio.drawByRectangle(
                     batchMovable,
                     item.textureRegion,

@@ -65,7 +65,7 @@ public class YioGdxGame extends ApplicationAdapter implements InputProcessor {
     public float defaultBubbleRadius, pressX, pressY, animX, animY, animRadius;
     double bubbleGravity;
     boolean loadedResources;
-    boolean ignoreDrag;
+    private final boolean[] mapTouches = new boolean[32];
     public boolean simpleTransitionAnimation, useMenuMasks;
     TextureRegion splash;
     ArrayList<Integer> backButtonIds;
@@ -99,7 +99,7 @@ public class YioGdxGame extends ApplicationAdapter implements InputProcessor {
         frameSkipCount = 50; // >= 2
         screenRatio = (float) w / (float) h;
         frameBuffer = FrameBufferYio.getInstance(Pixmap.Format.RGB565, Gdx.graphics.getWidth(), Gdx.graphics.getHeight(), true);
-        balanceIndicator = new int[GameRules.fractionsQuantity];
+        balanceIndicator = new int[GameRules.MAX_FRACTIONS_QUANTITY];
         backButtonIds = new ArrayList<Integer>();
         useMenuMasks = true;
         stage = new Stage();
@@ -680,68 +680,63 @@ public class YioGdxGame extends ApplicationAdapter implements InputProcessor {
 
     @Override
     public boolean touchDown(int screenX, int screenY, int pointer, int button) {
-        ignoreDrag = true;
-        pressX = screenX;
-        pressY = h - screenY;
+        if(!loadedResources||pointer<0||pointer>=mapTouches.length)return false;
+        int y=Gdx.graphics.getHeight()-screenY;
+        mapTouches[pointer]=false;
+        pressX=screenX; pressY=y;
         try {
-            if (!gameView.isInMotion() && transitionFactor.get() > 0.99 && menuControllerYio.touchDown(screenX, Gdx.graphics.getHeight() - screenY, pointer, button)) {
-                return false;
-            } else {
-                ignoreDrag = false;
+            if(!gameView.isInMotion() && transitionFactor.get()>0.99 &&
+                    menuControllerYio.touchDown(screenX,y,pointer,button))return false;
+            if(!gamePaused && gameView.coversAllScreen()){
+                if(gameView.navigation.touch(screenX,y))return false;
+                mapTouches[pointer]=true;
+                gameController.touchDown(screenX,y,pointer,button);
             }
-            if (!gamePaused) {
-                gameController.touchDown(screenX, Gdx.graphics.getHeight() - screenY, pointer, button);
-            }
-        } catch (Exception exception) {
-            if (!alreadyShownErrorMessageOnce) {
-                exception.printStackTrace();
-                alreadyShownErrorMessageOnce = true;
-                Scenes.sceneExceptionReport.setException(exception);
-                Scenes.sceneExceptionReport.create();
-            }
-        }
+        } catch(Exception e){reportInputError(e);}
         return false;
     }
 
-
     @Override
-    public boolean touchUp(int screenX, int screenY, int pointer, int button) {
+    public boolean touchUp(int screenX,int screenY,int pointer,int button){
+        if(!loadedResources||pointer<0||pointer>=mapTouches.length)return false;
+        int y=Gdx.graphics.getHeight()-screenY;
         try {
-            menuControllerYio.touchUp(screenX, Gdx.graphics.getHeight() - screenY, pointer, button);
-            // System.currentTimeMillis() > lastTimeButtonPressed + 300
-            if (!gamePaused && gameView.coversAllScreen()) {
-                gameController.touchUp(screenX, Gdx.graphics.getHeight() - screenY, pointer, button);
-            }
-        } catch (Exception exception) {
-            if (!alreadyShownErrorMessageOnce) {
-                exception.printStackTrace();
-                alreadyShownErrorMessageOnce = true;
-                Scenes.sceneExceptionReport.setException(exception);
-                Scenes.sceneExceptionReport.create();
-            }
+            if(mapTouches[pointer]){
+                mapTouches[pointer]=false;
+                if(!gamePaused && gameView.coversAllScreen())gameController.touchUp(screenX,y,pointer,button);
+                else gameController.cancelCurrentTouch(screenX,y);
+            }else menuControllerYio.touchUp(screenX,y,pointer,button);
+        }catch(Exception e){reportInputError(e);}
+        return false;
+    }
+
+    @Override
+    public boolean touchCancelled(int screenX,int screenY,int pointer,int button){
+        if(pointer>=0&&pointer<mapTouches.length&&mapTouches[pointer]){
+            java.util.Arrays.fill(mapTouches,false);
+            if(gameController!=null)gameController.cancelCurrentTouch(screenX,Gdx.graphics.getHeight()-screenY);
         }
         return false;
     }
 
-
     @Override
-    public boolean touchCancelled(int screenX, int screenY, int pointer, int button) {
-        ignoreDrag = true;
-        if (gameController != null) {
-            gameController.cancelCurrentTouch(screenX, Gdx.graphics.getHeight() - screenY);
-        }
-        // Do not synthesize a click on an OS-cancelled touch.
+    public boolean touchDragged(int screenX,int screenY,int pointer){
+        if(!loadedResources||pointer<0||pointer>=mapTouches.length)return false;
+        int y=Gdx.graphics.getHeight()-screenY;
+        try {
+            if(mapTouches[pointer]){
+                if(!gamePaused&&gameView.coversAllScreen())gameController.touchDragged(screenX,y,pointer);
+            }else menuControllerYio.touchDragged(screenX,y,pointer);
+        }catch(Exception e){reportInputError(e);}
         return false;
     }
 
-
-    @Override
-    public boolean touchDragged(int screenX, int screenY, int pointer) {
-        menuControllerYio.touchDragged(screenX, Gdx.graphics.getHeight() - screenY, pointer);
-        if (!ignoreDrag && !gamePaused && gameView.coversAllScreen()) {
-            gameController.touchDragged(screenX, Gdx.graphics.getHeight() - screenY, pointer);
-        }
-        return false;
+    private void reportInputError(Exception exception){
+        if(alreadyShownErrorMessageOnce)return;
+        exception.printStackTrace();
+        alreadyShownErrorMessageOnce=true;
+        Scenes.sceneExceptionReport.setException(exception);
+        Scenes.sceneExceptionReport.create();
     }
 
 

@@ -39,6 +39,12 @@ public class RbStartSkirmishGame extends Reaction {
         instance.slayRules = Scenes.sceneMoreSkirmishOptions.chkSlayRules.isChecked();
         instance.extendedEconomy = !instance.slayRules && Scenes.sceneMoreSkirmishOptions.chkEconomy.isChecked();
         instance.economyRevision = instance.extendedEconomy ? 3 : 0;
+        if (instance.slayRules) {
+            instance.fractionsQuantity=Math.min(11,instance.fractionsQuantity);
+            instance.playersNumber=Math.min(instance.playersNumber,instance.fractionsQuantity);
+            instance.colorOffset=Math.min(instance.colorOffset,10);
+        }
+        instance.terrainSettings = Scenes.sceneMoreSkirmishOptions.readTerrainSettings();
         instance.fiscalPolicyCode = 0;
         instance.countryLedger = "";
         instance.fogOfWar = Scenes.sceneMoreSkirmishOptions.chkFogOfWar.isChecked();
