@@ -37,3 +37,15 @@ tasks.register('trainNeural', JavaExec) {
         providers.gradleProperty('roundLimit').getOrElse('0'),
         providers.gradleProperty('largeMaps').getOrElse('0')
 }
+
+tasks.register('browserPlay', JavaExec) {
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'yio.tro.antiyoy.BrowserPlayLauncher'
+    workingDir = new File(original, 'assets')
+    jvmArgs('-Xmx1g')
+    args providers.gradleProperty('playDir').get(),
+        providers.gradleProperty('playModel').get(),
+        providers.gradleProperty('playSize').getOrElse('2'),
+        providers.gradleProperty('playBots').getOrElse('1'),
+        providers.gradleProperty('playSeed').getOrElse('12345')
+}

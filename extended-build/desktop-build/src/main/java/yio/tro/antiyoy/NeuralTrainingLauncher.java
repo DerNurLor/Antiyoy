@@ -80,7 +80,11 @@ public final class NeuralTrainingLauncher {
         NeuralPolicy frozen,selectedModel,imitation;
         final ArrayList<NeuralPolicy.Step> batch=new ArrayList<>();
         final ArrayList<String> validations=new ArrayList<>();
-        final long deadline;
+        long deadline;
+        final File pauseRequest,pauseAck;
+        String pausedToken;
+        long pausedAt,nextPauseCheck;
+        boolean runtimePublished;
         final File watchHeartbeat;
         long nextWatchNanos;
         int liveSeed, liveSize;
@@ -92,6 +96,7 @@ public final class NeuralTrainingLauncher {
         int[] seats;long totalChoices,trainingTurns,teacherTurns;
         TrainingGame(File out,int teacher,int train,NeuralPolicy start,NeuralPolicy champion,int seed,int validation,int test,int minutes,int maxRounds,boolean large){
             String heartbeat=System.getenv("NEURAL_WATCH_FILE");
+            pauseRequest=envFile("NEURAL_PAUSE_REQUEST");pauseAck=envFile("NEURAL_PAUSE_ACK");
             watchHeartbeat=heartbeat==null||heartbeat.isEmpty()?null:new File(heartbeat);
             this.out=out;teacherGames=teacher;trainGames=train;checkpointEvery=Math.max(8,train/4/4*4);
             model=start==null?initial.copy():start.copy();frozen=model.copy();trainer=new NeuralPolicy.Trainer(model,719323L+seed);
@@ -119,7 +124,55 @@ public final class NeuralTrainingLauncher {
                 java.nio.file.Files.move(tmp,dst,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             }catch(IOException e){throw new RuntimeException(e);}
         }
+        private static File envFile(String name){
+            String path=System.getenv(name);return path==null||path.isEmpty()?null:new File(path);
+        }
+        private void publishRuntime(){
+            if(runtimePublished)return;runtimePublished=true;
+            File dir=envFile("NEURAL_PLAY_RUNTIME");if(dir==null)return;
+            try{
+                java.nio.file.Files.createDirectories(dir.toPath());
+                java.nio.file.Files.writeString(dir.toPath().resolve("classpath.txt"),System.getProperty("java.class.path"));
+                java.nio.file.Files.writeString(dir.toPath().resolve("java.txt"),System.getProperty("java.home")+File.separator+"bin"+File.separator+"java");
+            }catch(IOException e){System.err.println("Browser runtime metadata unavailable: "+e);}
+        }
+        private boolean pauseForBrowser(){
+            if(pauseRequest==null||pauseAck==null)return false;
+            long now=System.nanoTime();
+            if(pausedToken==null&&now<nextPauseCheck)return false;
+            nextPauseCheck=now+100_000_000L;
+            String token=null;
+            try{
+                long age=System.currentTimeMillis()-pauseRequest.lastModified();
+                if(pauseRequest.isFile()&&age>=-1000&&age<15000){
+                    String t=java.nio.file.Files.readString(pauseRequest.toPath()).trim();
+                    if(t.matches("[a-f0-9]{32}"))token=t;
+                }
+            }catch(IOException ignored){}
+            if(token!=null){
+                if(!token.equals(pausedToken)){
+                    try{
+                        writeCheckpoint(model,"paused-policy.bin");
+                        java.nio.file.Path tmp=new File(pauseAck.getPath()+".tmp").toPath();
+                        java.nio.file.Files.writeString(tmp,"{\"token\":\""+token+"\",\"run\":\""+out.getName()+"\",\"phase\":\"engine\",\"ppo_games\":"+completedTrain+"}");
+                        java.nio.file.Files.move(tmp,pauseAck.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                        if(pausedToken==null)pausedAt=now;
+                        pausedToken=token;
+                        System.out.println("NEURAL PAUSED FOR BROWSER");
+                    }catch(Exception e){System.err.println("Cannot acknowledge browser pause: "+e.getMessage());return false;}
+                }
+                try{Thread.sleep(80);}catch(InterruptedException e){Thread.currentThread().interrupt();}
+                return true;
+            }
+            if(pausedToken!=null){
+                if(deadline!=Long.MAX_VALUE)deadline+=now-pausedAt;
+                pausedToken=null;System.out.println("NEURAL RESUMED FROM BROWSER");
+            }
+            return false;
+        }
         @Override public void render(){
+            publishRuntime();
+            if(pauseForBrowser())return;
             if(System.nanoTime()>deadline)throw new IllegalStateException("Training deadline exceeded");
             if(!ready){
                 super.render();if(!loadedResources||gameController==null||gameView==null)return;

@@ -45,11 +45,41 @@ canvas{display:block;width:100%;height:100%}#map{touch-action:none;cursor:grab}#
 footer{margin-top:20px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;color:var(--muted);font-size:12px}
 @media(max-width:850px){main{padding:16px}.top,.lower{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.panel{padding:14px}.mapwrap{height:clamp(280px,68vw,480px)}}
 @media(max-width:420px){main{padding:12px}.stat{padding:12px}.stat strong{font-size:22px}.status{font-size:12px}header{flex-wrap:wrap}.panel{padding:12px}}
+
+.play-panel{margin-bottom:16px;border-color:#41664d}
+.play-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.play-form{display:flex;align-items:end;gap:10px;flex-wrap:wrap;margin-top:12px}
+.play-form label{display:flex;flex-direction:column;gap:4px;color:var(--muted);font-size:12px}
+select{font:inherit;background:#24323a;border:1px solid #3c5159;border-radius:7px;color:var(--fg);padding:8px 10px;min-height:36px}
+button.primary{background:#a7e6ac;color:#13271a;border-color:#a7e6ac}
+button.primary:hover{background:#c2f2c5}button:disabled,select:disabled{opacity:.5;cursor:default}
+#playmessage{margin-top:10px;color:var(--muted)}
+#playmessage.error{color:#ed9d8b}
+#playarea{display:grid;grid-template-columns:minmax(0,540px) 1fr;gap:16px;margin-top:16px;align-items:start}
+#playarea[hidden]{display:none}
+#playframe{position:relative;max-width:540px;aspect-ratio:3/5;background:#0a1519;border:1px solid #3c5159;border-radius:10px;overflow:hidden}
+#gameimage{width:100%;height:100%;display:block;touch-action:none;user-select:none;-webkit-user-drag:none;object-fit:contain;cursor:crosshair}
+#gameempty{position:absolute;inset:0;display:grid;place-items:center;padding:20px;text-align:center;background:#0d252f;color:var(--muted);pointer-events:none}
+#gameempty[hidden]{display:none}
+.play-side{padding:10px 0}.play-side p{margin:8px 0;color:var(--muted)}.play-side button{margin-top:8px}
+@media(max-width:850px){#playarea{grid-template-columns:1fr}#playframe{width:min(100%,540px);margin:auto}.play-form label{flex:1;min-width:120px}}
 </style>
 </head>
 <body>
 <main>
 <header><div><h1>Antiyoy<span> / </span>Обучение ИИ</h1><small id="statusdetail">Подключение к локальному монитору</small></div><div class="status" id="status"><i class="dot"></i><span id="statuslabel">Подключение</span></div></header>
+<section class="panel play-panel" aria-label="Игра против нейросети">
+<div class="play-head"><div><h2>Сыграть против модели</h2><small id="playstatus">Обучение продолжает работать</small></div>
+<div><button id="pauseTraining" type="button">Приостановить обучение</button> <button id="resumeTraining" type="button" disabled>Продолжить обучение</button></div></div>
+<div class="play-form">
+<label>Противник <select id="playmodel"><option value="champion">Лучшая проверенная модель</option><option value="current">Текущая обучаемая модель</option></select></label>
+<label>Карта <select id="playsize"><option value="1">Small</option><option value="2" selected>Medium</option><option value="4">Big</option><option value="9">Huge</option><option value="16">Grand</option></select></label>
+<label>Соперников <select id="playbots"><option value="1" selected>1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select></label>
+<button class="primary" type="button" id="startPlay">Играть в браузере</button></div>
+<p id="playmessage">Обучение автоматически встанет на паузу перед началом партии.</p>
+<div id="playarea" hidden><div id="playframe"><img id="gameimage" alt="Игровой экран Antiyoy" draggable="false"><div id="gameempty">Запуск игры…</div></div>
+<div class="play-side"><h2>Управление</h2><p id="gameinfo">Ожидание запуска</p><p>Нажимай на клетки и кнопки игры. Перетаскивание двигает карту, колёсико мыши меняет масштаб. На сенсорном экране доступен жест двумя пальцами.</p><button id="gameback" type="button">Назад в меню (Esc)</button> <button id="endTurn" type="button">Закончить ход (Space)</button><p>Партия использует отдельную копию весов. Результат не изменяет обучаемую модель.</p><button class="primary" id="finishPlay" type="button">Закончить игру и продолжить обучение</button></div></div>
+</section>
 <section class="stats" aria-label="Статистика обучения">
 <div class="stat"><label>Обучающие партии</label><strong id="games">—</strong><small id="gamesdetail">За всё время</small></div>
 <div class="stat"><label>Примеры PPO</label><strong id="samples">—</strong><small id="samplesdetail">Сохранённые обновления</small></div>
@@ -72,7 +102,7 @@ footer{margin-top:20px;display:flex;justify-content:space-between;flex-wrap:wrap
 <div class="panel"><h2>Оценка игры против Grandmaster</h2><div class="chart-legend"><span style="--color:#9ee3a8">Кандидат</span><span style="--color:#76bbd2">Лучшая модель</span></div><div class="chart"><canvas id="scorechart" aria-label="Сравнение моделей по оценке против Grandmaster"></canvas></div></div>
 </section>
 <section class="panel history"><div class="panelhead"><h2>Последние циклы</h2><small id="champion">Лучшая модель: —</small></div><div class="tablewrap"><table><thead><tr><th>Завершение</th><th>Партий всего</th><th>Победы / поражения / ничьи</th><th>Территория кандидата</th><th>Результат</th></tr></thead><tbody id="history"><tr><td colspan="5" class="muted">Завершённых циклов пока нет.</td></tr></tbody></table></div></section>
-<footer><span>Локальный монитор · только чтение; пауза карты не останавливает обучение.</span><span id="lastupdate">Ожидание данных</span></footer>
+<footer><span>Локальный монитор · пауза просмотра карты не останавливает обучение.</span><span id="lastupdate">Ожидание данных</span></footer>
 </main>
 <script>
 'use strict';
@@ -144,7 +174,7 @@ function history(rows){const el=$('history');el.replaceChildren();if(!rows.lengt
  for(const h of rows.slice(-12).reverse()){const row=el.insertRow();const cells=[new Date(h.time).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}),num(h.total_ppo_games),[h.duel_wins,h.duel_losses,h.duel_ties].map(num).join(' / '),pct(h.duel_candidate_territory),h.promoted?'Новая лучшая модель':'Оставлена прежняя'];cells.forEach((v,i)=>{const c=row.insertCell();c.textContent=v;if(i===4)c.className=h.promoted?'ok':'no'})}}
 function render(d){
  data=d;const s=d.state||{},v=d.live,p=d.progress||{},active=!!d.active_run;
- const live=d.live_fresh&&active, status=live?'В эфире':d.running?'Ожидание снимка':'Обучение не запущено';
+ const live=d.live_fresh&&active&&!d.play?.paused, status=d.play?.paused&&d.running?'Обучение на паузе':live?'В эфире':d.running?'Ожидание снимка':'Обучение не запущено';
  $('status').className='status '+(live?'live':d.running?'wait':'');set('statuslabel',status);
  set('statusdetail',d.running?(d.active_run?'Цикл '+(Number(s.completed_cycles||0)+1)+' · '+d.active_run:'Пауза между циклами'):'Последние сохранённые результаты');
  const currentGames=active?Math.max(p.ppo_games||0,v?.ppo_games||0):0,currentSamples=active?Math.max(p.ppo_samples||0,v?.ppo_samples||0):0;
@@ -164,7 +194,7 @@ function render(d){
   bar('roundbar',view?100*view.round/view.round_limit:0);nations(view);drawMap();
  }
  const total=d.config?.games||v?.ppo_total;set('cycleprog','PPO в цикле '+num(active?currentGames:v?.ppo_games)+' / '+num(total));bar('gamebar',total?100*(active?currentGames:(v?.ppo_games||0))/total:0);
- history(d.history);charts();
+ history(d.history);charts();renderPlay(d.play||{});
 }
 async function refresh(){if(document.hidden||requesting)return;requesting=true;try{const r=await fetch('/api/status',{cache:'no-store',signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error('HTTP '+r.status);render(await r.json())}catch(e){$('status').className='status wait';set('statuslabel','Нет связи');set('statusdetail','Локальный монитор недоступен. Последние данные сохранены на экране.')}finally{requesting=false}}
 $('freeze').onclick=()=>{paused=!paused;$('freeze').textContent=paused?'Продолжить просмотр':'Пауза просмотра';$('freeze').setAttribute('aria-pressed',String(paused));if(!paused&&data)render(data)};
@@ -177,6 +207,62 @@ map.addEventListener('pointerleave',()=>{$('tileInfo').hidden=true});
 new ResizeObserver(()=>{drawMap();if(data)charts()}).observe($('mapwrap'));
 window.addEventListener('resize',()=>{drawMap();if(data)charts()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
+
+let controlToken=null,playState={},acting=false,frameBusy=false,frameURL=null,frameSession=null,inputBusy=false,events=[];
+const pointerSlots=new Map();
+async function action(path,body={}){
+ if(!controlToken)throw Error('Монитор не подключён');
+ const r=await fetch('/api/play/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Antiyoy-Token':controlToken},body:JSON.stringify(body)});
+ if(!r.ok){let detail;try{detail=(await r.json()).error}catch(e){}throw Error(detail||'HTTP '+r.status)}
+}
+function error(msg){$('playmessage').className='error';set('playmessage',msg)}
+async function operation(path,opts={}){
+ if(acting)return;acting=true;
+ try{await action(path,opts);await refresh()}catch(e){error(e.message)}finally{acting=false}
+}
+function renderPlay(p){
+ playState=p;controlToken=p.control_token;
+ const active=p.playing||p.launching,waiting=p.requested&&!p.paused;
+ $('pauseTraining').disabled=!!p.requested||acting;$('resumeTraining').disabled=!p.requested||acting;
+ $('startPlay').disabled=!!active||acting;for(const id of ['playmodel','playsize','playbots'])$(id).disabled=!!active;
+ $('playarea').hidden=!active;$('gameempty').hidden=!!p.frame;
+ $('playmessage').className=p.error?'error':'';
+ set('playstatus',p.playing?'Игровая партия':p.launching?'Подготовка партии':p.paused?'Обучение приостановлено':waiting?'Ожидание безопасной паузы':'Обучение может продолжаться');
+ set('playmessage',p.error|| (p.playing?'Обучение на паузе; в игре используется '+(p.model==='current'?'текущая модель':'проверенная лучшая модель')+'.':p.launching?'Ожидание паузы и запуска движка…':p.paused?'Можно начать партию или продолжить обучение.':waiting?'Тренер ждёт безопасной точки остановки…':'Обучение автоматически встанет на паузу перед началом партии.'));
+ if(p.game)set('gameinfo','Клеток: '+num(p.game.tiles)+' · Ход государства '+(p.game.turn+1)+' · Seed '+p.game.seed);
+ else set('gameinfo','Ожидание запуска');
+ if(frameSession!==p.session){frameSession=p.session;if(frameURL)URL.revokeObjectURL(frameURL);frameURL=null;$('gameimage').removeAttribute('src');events=[];pointerSlots.clear()}
+}
+async function frameTick(){
+ if(document.hidden||!playState.playing||!playState.frame||frameBusy)return;
+ frameBusy=true;const session=playState.session;
+ try{
+  const r=await fetch('/api/play/frame',{cache:'no-store',signal:AbortSignal.timeout(3000)});
+  if(r.ok&&session===playState.session){const blob=await r.blob();const url=URL.createObjectURL(blob),old=frameURL;frameURL=url;$('gameimage').src=url;if(old)URL.revokeObjectURL(old)}
+ }catch(e){}finally{frameBusy=false}
+}
+function addEvent(t,p,x,y){if(events.length>=128){const i=events.findIndex(e=>e[0]===1);if(i>=0)events.splice(i,1);else return}events.push([t,p,x,y]);}
+async function flushInput(){
+ if(inputBusy||!playState.playing||!events.length)return;
+ inputBusy=true;let batch=events.splice(0,64);
+ try{await action('input',{events:batch})}catch(e){error('Не удалось передать управление: '+e.message)}finally{inputBusy=false}
+}
+const gi=$('gameimage');
+function coords(e){const r=gi.getBoundingClientRect();return [Math.max(0,Math.min(539,Math.floor((e.clientX-r.left)*540/r.width))),Math.max(0,Math.min(899,Math.floor((e.clientY-r.top)*900/r.height)))]}
+gi.addEventListener('pointerdown',e=>{if(!playState.frame||e.button!==0&&e.pointerType==='mouse')return;e.preventDefault();if(pointerSlots.has(e.pointerId))return;let p=0;while([...pointerSlots.values()].includes(p))p++;if(p>=8)return;pointerSlots.set(e.pointerId,p);gi.setPointerCapture(e.pointerId);addEvent(0,p,...coords(e));flushInput()});
+gi.addEventListener('pointermove',e=>{if(!pointerSlots.has(e.pointerId))return;e.preventDefault();addEvent(1,pointerSlots.get(e.pointerId),...coords(e));});
+gi.addEventListener('pointerup',e=>{if(!pointerSlots.has(e.pointerId))return;e.preventDefault();addEvent(2,pointerSlots.get(e.pointerId),...coords(e));pointerSlots.delete(e.pointerId);flushInput()});
+function cancelPointers(){if(pointerSlots.size){pointerSlots.clear();addEvent(3,0,0,0);flushInput()}}
+gi.addEventListener('pointercancel',cancelPointers);gi.addEventListener('lostpointercapture',e=>{if(pointerSlots.has(e.pointerId))cancelPointers()});
+gi.addEventListener('wheel',e=>{e.preventDefault();if(playState.playing)addEvent(4,0,e.deltaY>0?1:-1,0)},{passive:false});
+gi.addEventListener('contextmenu',e=>e.preventDefault());
+window.addEventListener('blur',cancelPointers);document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelPointers()});
+$('pauseTraining').onclick=()=>operation('pause');$('resumeTraining').onclick=()=>operation('resume');
+$('finishPlay').onclick=()=>operation('resume');$('gameback').onclick=()=>{addEvent(5,0,0,0);flushInput()};$('endTurn').onclick=()=>{addEvent(6,0,0,0);flushInput()};
+window.addEventListener('keydown',e=>{if(!playState.playing||['SELECT','INPUT','BUTTON','TEXTAREA'].includes(document.activeElement?.tagName)||e.repeat)return;if(e.code==='Space'){e.preventDefault();addEvent(6,0,0,0);flushInput()}else if(e.key==='Escape'){e.preventDefault();addEvent(5,0,0,0);flushInput()}});
+$('startPlay').onclick=()=>operation('start',{model:$('playmodel').value,size:Number($('playsize').value),bots:Number($('playbots').value)});
+setInterval(frameTick,140);setInterval(flushInput,45);
+
 refresh();setInterval(refresh,1000);
 </script>
 </body>

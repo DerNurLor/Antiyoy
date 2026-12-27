@@ -26,6 +26,13 @@ def request(base, path="/api/status", headers=None):
         return json.loads(payload) if path == "/api/status" else payload
 
 
+def post(base, path, token, body=None):
+    req=Request(base+"/api/play/"+path,data=json.dumps(body or {}).encode(),
+                headers={"Content-Type":"application/json","X-Antiyoy-Token":token},method="POST")
+    with urlopen(req, timeout=15) as response:
+        return json.loads(response.read())
+
+
 def write_json(path, data):
     path.write_text(json.dumps(data))
 
@@ -44,6 +51,14 @@ def unit():
             base = f"http://127.0.0.1:{httpd.server_port}"
             assert b"Antiyoy" in request(base,"/")
             assert request(base)["running"] is False
+            token=request(base)["play"]["control_token"]
+            try:post(base,"pause","invalid")
+            except HTTPError as exc:assert exc.code==403
+            else:raise AssertionError("Unprotected control")
+            post(base,"pause",token)
+            assert request(base)["play"]["paused"] and (root/".play-pause").exists()
+            post(base,"resume",token)
+            assert not (root/".play-pause").exists()
             with (root/".lock").open("w") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX|fcntl.LOCK_NB)
                 d = request(base)
@@ -75,7 +90,7 @@ def integration(root):
         base=f"http://127.0.0.1:{httpd.server_port}"
         process=subprocess.Popen([sys.executable,str(HERE/"train-forever.py"),"--data-dir",str(root),"--cycles","2",
             "--games","8","--rounds","12","--validation","8","--test","8","--nice","0","--heap","2g"])
-        seen=set();stages=set();max_decisions=0;last=0
+        seen=set();stages=set();max_decisions=0;last=0;played=False
         try:
             while process.poll() is None:
                 d=request(base);v=d.get("live")
@@ -85,13 +100,48 @@ def integration(root):
                     assert sum(n["land"] for n in v["nations"])<=len(v["cells"])
                     seen.add(d["active_run"]);stages.add(v["stage"]);max_decisions=max(max_decisions,v["decisions"])
                     last=max(last,v["timestamp_ms"])
+                    if not played and v["stage"]==1:
+                        played=True;token=d["play"]["control_token"];run=d["active_run"]
+                        post(base,"start",token,{"model":"current","size":1,"bots":1})
+                        deadline=time.monotonic()+120
+                        while time.monotonic()<deadline:
+                            paused=request(base);play=paused["play"]
+                            if play.get("error"):raise AssertionError(play["error"])
+                            if play["paused"] and play["frame"] and play.get("game"):break
+                            time.sleep(.25)
+                        else:raise AssertionError("Browser match did not start")
+                        assert paused["active_run"]==run and paused["running"] and play["game"]["human"]==1 and play["game"]["bots"]==1
+                        frame=request(base,"/api/play/frame")
+                        assert frame.startswith(b"\xff\xd8") and len(frame)>1000
+                        (HERE/"dist").mkdir(exist_ok=True)
+                        (HERE/"dist"/"browser-game.jpg").write_bytes(frame)
+                        # The exact training snapshot remains unchanged while playing another process.
+                        frozen=paused["live"]["timestamp_ms"]
+                        time.sleep(1.0)
+                        check=request(base)
+                        assert check["play"]["paused"] and check["live"]["timestamp_ms"]==frozen
+                        post(base,"input",token,{"events":[[4,0,1,0],[6,0,0,0]]})
+                        until=time.monotonic()+15
+                        while time.monotonic()<until:
+                            game=request(base)["play"].get("game") or {}
+                            if game.get("events",0)>=2 and game.get("ai_decisions",0)>0:break
+                            # If UI transition swallowed first space, try again when ready.
+                            if game.get("events",0)>=2 and game.get("turn")==0:post(base,"input",token,{"events":[[6,0,0,0]]})
+                            time.sleep(.5)
+                        else:raise AssertionError("Neural opponent did not respond to a human turn: "+str(game))
+                        print("BROWSER MATCH PASS: AI decisions",game["ai_decisions"],flush=True)
+                        post(base,"resume",token)
+                        after=request(base)
+                        assert after["running"] and not after["play"]["requested"] and after["active_run"]==run
+                        print("TRAINING RESUME PASS",flush=True)
+
                 time.sleep(.25)
             if process.returncode:
                 raise AssertionError("Engine failed: "+str(process.returncode))
             final=request(base)
             s=final["state"]
             assert s["completed_cycles"]==2 and s["ppo_games"]==16 and s["ppo_samples"]>0
-            assert len(seen)==2 and max_decisions>0 and last and len(final["history"])==2 and not final["running"]
+            assert played and len(seen)==2 and max_decisions>0 and last and len(final["history"])==2 and not final["running"]
             print("LIVE ENGINE MONITOR PASS:",json.dumps({"runs":len(seen),"stages":sorted(stages),"decisions_seen":max_decisions,"ppo_samples":s["ppo_samples"]}),flush=True)
             # Exercise the actual browser page when the CI runner has Chrome.
             browser=shutil.which("google-chrome") or shutil.which("chromium-browser") or shutil.which("chromium")

@@ -192,6 +192,20 @@ def execute(cmd, env):
         raise
 
 
+def wait_browser_pause(root):
+    """Also honor requests between Java cycles. No training process is killed."""
+    request = root / ".play-pause"
+    while True:
+        try:
+            token = request.read_text().strip()
+            if time.time() - request.stat().st_mtime >= 15 or len(token) != 32 or any(ch not in "0123456789abcdef" for ch in token):
+                return
+        except OSError:
+            return
+        save_json(root / ".play-pause-ack.json", {"token": token, "run": None, "phase": "between"})
+        time.sleep(.25)
+
+
 def train(args):
     root = args.data_dir.expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -227,6 +241,7 @@ def train(args):
         print(f"Training directory: {root}\nChampion: {root/'champion.bin'}\nCtrl+C stops safely. Cycles: {'unlimited' if args.cycles == 0 else args.cycles}", flush=True)
         completed = 0
         while args.cycles == 0 or completed < args.cycles:
+            wait_browser_pause(root)
             name = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(4)
             run = root / "runs" / name
             run.mkdir()
@@ -245,7 +260,9 @@ def train(args):
                        VALIDATION_GAMES=str(args.validation), TEST_GAMES=str(args.test), MAX_MINUTES=str(args.max_minutes),
                        ROUND_LIMIT=str(args.rounds), LARGE_MAPS="1" if args.large_maps else "0",
                        JAVA_HEAP=args.heap, GRADLE_BIN=args.gradle, ALSOFT_DRIVERS="null",
-                       NEURAL_WATCH_FILE=str(root / ".monitor-heartbeat"))
+                       NEURAL_WATCH_FILE=str(root / ".monitor-heartbeat"),
+                       NEURAL_PAUSE_REQUEST=str(root / ".play-pause"), NEURAL_PAUSE_ACK=str(root / ".play-pause-ack.json"),
+                       NEURAL_PLAY_RUNTIME=str(root / ".play-runtime"))
             if not args.display:
                 env.setdefault("LIBGL_ALWAYS_SOFTWARE", "1")
             cmd = ["bash", str(HERE / "train-neural.sh"), str(REPO), str(run)]

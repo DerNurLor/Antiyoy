@@ -1,0 +1,116 @@
+package yio.tro.antiyoy;
+
+import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.Input;
+import com.badlogic.gdx.Files;
+import com.badlogic.gdx.graphics.Pixmap;
+import com.badlogic.gdx.utils.ScreenUtils;
+import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Application;
+import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration;
+import yio.tro.antiyoy.ai.Difficulty;
+import yio.tro.antiyoy.ai.master.AiNeural;
+import yio.tro.antiyoy.ai.neural.NeuralRuntime;
+import yio.tro.antiyoy.gameplay.*;
+import yio.tro.antiyoy.gameplay.loading.*;
+import java.awt.image.BufferedImage;
+import java.io.*;
+import java.nio.ByteBuffer;
+import java.nio.file.StandardCopyOption;
+import javax.imageio.ImageIO;
+
+/** Real desktop Antiyoy, rendered to a private browser session. No separate game simulation. */
+public final class BrowserPlayLauncher {
+    public static final int WIDTH=540,HEIGHT=900;
+    public static void main(String[] args){
+        if(args.length!=5)throw new IllegalArgumentException("session, model, map size, opponents, seed");
+        File dir=new File(args[0]),model=new File(args[1]);
+        int size=Integer.parseInt(args[2]),bots=Integer.parseInt(args[3]),seed=Integer.parseInt(args[4]);
+        if(!dir.isDirectory()||!model.isFile()||bots<1||bots>5||!(size==1||size==2||size==4||size==9||size==16))throw new IllegalArgumentException("Invalid match options");
+        YioGdxGame.platformType=PlatformType.pc;
+        Lwjgl3ApplicationConfiguration cfg=new Lwjgl3ApplicationConfiguration();
+        cfg.setTitle("Antiyoy browser match");cfg.setWindowedMode(WIDTH,HEIGHT);cfg.setResizable(false);
+        cfg.useVsync(false);cfg.setForegroundFPS(45);
+        cfg.setPreferencesConfig(new File(dir,"preferences").getAbsolutePath()+File.separator,Files.FileType.Absolute);
+        new Lwjgl3Application(new PlayGame(dir,model,size,bots,seed),cfg);
+    }
+
+    private static final class PlayGame extends YioGdxGame {
+        final File dir,model;
+        final int size,bots,seed;
+        final boolean[] pressed=new boolean[8];
+        final int[] lastX=new int[8],lastY=new int[8];
+        RandomAccessFile input;
+        boolean started;
+        long nextFrame;
+        int eventCount;
+        BufferedImage image;
+        PlayGame(File dir,File model,int size,int bots,int seed){this.dir=dir;this.model=model;this.size=size;this.bots=bots;this.seed=seed;}
+        @Override public void render(){
+            if(System.currentTimeMillis()-new File(dir,"lease").lastModified()>25000){Gdx.app.exit();return;}
+            if(started)readInput();
+            super.render();
+            if(!started&&loadedResources&&gameController!=null&&gameView!=null){
+                SettingsManager.autosave=false;SettingsManager.soundEnabled=false;SettingsManager.musicEnabled=false;SettingsManager.replaysEnabled=false;
+                MusicManager.getInstance().stop();DebugFlags.testMode=false;
+                NeuralRuntime.configureImport(model,null,null);
+                if(NeuralRuntime.checkpointSource()!=NeuralRuntime.SOURCE_IMPORTED)throw new IllegalStateException("Selected model was not loaded");
+                LoadingParameters p=LoadingParameters.getInstance();p.loadingType=LoadingType.skirmish;p.playersNumber=1;p.fractionsQuantity=bots+1;
+                p.levelSize=size;p.colorOffset=0;p.difficulty=Difficulty.NEURAL;p.slayRules=false;p.extendedEconomy=true;p.economyRevision=3;
+                p.aiStyle=1;p.campaignLevelIndex=seed;p.diplomacy=bots>1;p.fogOfWar=false;p.treesPercentageIndex=2;p.genProvinces=1;
+                p.terrainSettings=new TerrainSettings(60,55,18,1,55);
+                YioGdxGame.random.setSeed(seed);gameController.random.setSeed(seed);
+                LoadingManager.getInstance().startGame(p);
+                for(int f=1;f<=bots;f++)if(!(gameController.getAiList().get(f) instanceof AiNeural))throw new AssertionError("Opponent is not neural");
+                started=true;
+                try{input=new RandomAccessFile(new File(dir,"input.log"),"r");}
+                catch(IOException e){throw new RuntimeException(e);}
+                System.out.println("BROWSER PLAY START: human vs "+bots+" neural AI");
+            }
+            if(started&&System.nanoTime()>=nextFrame){nextFrame=System.nanoTime()+125_000_000L;writeFrame();}
+        }
+        private void readInput(){
+            if(input==null)return;
+            try{
+                for(int n=0;n<128;n++){
+                    long offset=input.getFilePointer();String line=input.readLine();if(line==null)break;
+                    // Defer a partially written last record until its newline is present.
+                    long end=input.getFilePointer();if(end==input.length()){input.seek(end-1);int last=input.read();if(last!='\n'){input.seek(offset);break;}}
+                    String[] a=line.split(" ");if(a.length!=4)continue;
+                    int type=Integer.parseInt(a[0]),pointer=Integer.parseInt(a[1]),x=Integer.parseInt(a[2]),y=Integer.parseInt(a[3]);
+                    if(type==4){scrolled(0,x>0?1:-1);eventCount++;continue;}
+                    if(type==5){keyDown(Input.Keys.ESCAPE);keyUp(Input.Keys.ESCAPE);eventCount++;continue;}
+                    if(type==6){keyDown(Input.Keys.SPACE);keyUp(Input.Keys.SPACE);eventCount++;continue;}
+                    if(pointer<0||pointer>=pressed.length)continue;
+                    x=Math.max(0,Math.min(WIDTH-1,x));y=Math.max(0,Math.min(HEIGHT-1,y));lastX[pointer]=x;lastY[pointer]=y;
+                    if(type==0&&!pressed[pointer]){pressed[pointer]=true;touchDown(x,y,pointer,Input.Buttons.LEFT);eventCount++;}
+                    else if(type==1&&pressed[pointer]){touchDragged(x,y,pointer);eventCount++;}
+                    else if(type==2&&pressed[pointer]){pressed[pointer]=false;touchUp(x,y,pointer,Input.Buttons.LEFT);eventCount++;}
+                    else if(type==3){for(int i=0;i<pressed.length;i++)if(pressed[i]){pressed[i]=false;touchCancelled(lastX[i],lastY[i],i,Input.Buttons.LEFT);}eventCount++;}
+                }
+            }catch(Exception e){System.err.println("Browser input ignored: "+e.getMessage());}
+        }
+        private void writeFrame(){
+            Pixmap p=null;
+            try{
+                int w=Gdx.graphics.getBackBufferWidth(),h=Gdx.graphics.getBackBufferHeight();
+                p=ScreenUtils.getFrameBufferPixmap(0,0,w,h);
+                if(image==null||image.getWidth()!=w||image.getHeight()!=h)image=new BufferedImage(w,h,BufferedImage.TYPE_INT_RGB);
+                int[] rgb=((java.awt.image.DataBufferInt)image.getRaster().getDataBuffer()).getData();
+                ByteBuffer b=p.getPixels();b.position(0);
+                for(int y=h-1;y>=0;y--)for(int x=0;x<w;x++){
+                    int r=b.get()&255,g=b.get()&255,bl=b.get()&255;b.get();rgb[y*w+x]=r<<16|g<<8|bl;
+                }
+                File tmp=new File(dir,"frame.tmp"),dst=new File(dir,"frame.jpg");
+                if(!ImageIO.write(image,"jpg",tmp))throw new IOException("Missing JPEG encoder");
+                java.nio.file.Files.move(tmp.toPath(),dst.toPath(),StandardCopyOption.REPLACE_EXISTING);
+                long decisions=0;
+                for(int f=1;f<=bots&&f<gameController.getAiList().size();f++)if(gameController.getAiList().get(f) instanceof AiNeural)decisions+=((AiNeural)gameController.getAiList().get(f)).neuralDecisions;
+                File meta=new File(dir,"game.json.tmp");
+                java.nio.file.Files.writeString(meta.toPath(),"{\"human\":1,\"bots\":"+bots+",\"seed\":"+seed+",\"tiles\":"+gameController.fieldManager.activeHexes.size()+",\"turn\":"+gameController.turn+",\"events\":"+eventCount+",\"ai_decisions\":"+decisions+",\"timestamp_ms\":"+System.currentTimeMillis()+"}");
+                java.nio.file.Files.move(meta.toPath(),new File(dir,"game.json").toPath(),StandardCopyOption.REPLACE_EXISTING);
+            }catch(Exception e){System.err.println("Browser frame skipped: "+e.getMessage());}
+            finally{if(p!=null)p.dispose();}
+        }
+        @Override public void dispose(){try{if(input!=null)input.close();}catch(IOException ignored){}super.dispose();}
+    }
+}
