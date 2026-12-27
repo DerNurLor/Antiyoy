@@ -220,13 +220,13 @@ jobs:
           script: |
             adb install -r apk/Antiyoy-Extended-v0.6.1-debug.apk
             adb shell am start -W -n yio.tro.antiyoy.extended.living/yio.tro.antiyoy.extended.AndroidLauncher
-            sleep 12
-            adb shell pidof yio.tro.antiyoy.extended.living
+            sleep 20
+            adb shell pidof yio.tro.antiyoy.extended.living || (adb logcat -d -b crash; adb logcat -d -t 500; exit 1)
             unzip -p apk/Antiyoy-Extended-v0.6.1-debug.apk assets/ai/neural-policy.bin > /tmp/antiyoy-model.bin
             adb exec-in "run-as yio.tro.antiyoy.extended.living sh -c 'mkdir -p files/ai && cat > files/ai/neural-policy.bin.tmp && mv files/ai/neural-policy.bin.tmp files/ai/neural-policy.bin'" < /tmp/antiyoy-model.bin
             test "$(sha256sum /tmp/antiyoy-model.bin | cut -d' ' -f1)" = "$(adb shell 'run-as yio.tro.antiyoy.extended.living sha256sum files/ai/neural-policy.bin' | cut -d' ' -f1 | tr -d '\r')"
             adb shell am force-stop yio.tro.antiyoy.extended.living
             adb shell am start -W -n yio.tro.antiyoy.extended.living/yio.tro.antiyoy.extended.AndroidLauncher
             sleep 5
-            adb shell pidof yio.tro.antiyoy.extended.living
+            adb shell pidof yio.tro.antiyoy.extended.living || (adb logcat -d -b crash; adb logcat -d -t 500; exit 1)
             adb logcat -d -t 250 | grep -E 'AndroidRuntime|FATAL EXCEPTION|Antiyoy' || true
