@@ -168,9 +168,10 @@ def integration(root):
             assert s["completed_cycles"]==2 and s["ppo_games"]==16 and s["ppo_samples"]>0
             for h in final["history"]:
                 report=json.loads((root/"runs"/h["run"]/"neural-training-report.json").read_text())
-                assert report["format"]==4 and report["model_format"]==3 and report["inputs"]==896 and report["rules"]=="classic" and not report["diplomacy"] and report["teacher_games"]==4
+                assert report["format"]==5 and report["model_format"]==4 and report["inputs"]==896 and report["rules"]=="classic" and not report["diplomacy"] and report["teacher_games"]==4
+                assert report["spatial_decisions"]>0 and report["executed_actions"]>0 and report["invalid_actions"]==0 and report["teacher_samples"]==0
                 assert report["training_events"]["neutral_capture"]+report["training_events"]["enemy_capture"]>0
-                assert (root/"runs"/h["run"]/"neural-policy.bin").read_bytes()[:4]==b"AYN3"
+                assert (root/"runs"/h["run"]/"neural-policy.bin").read_bytes()[:4]==b"AYN4"
                 for m in (report["heldout_trained"],report["head_to_head"]):
                     assert 0<=m["model_mean_farm_density"]<=1 and 0<=m["model_mean_fortified_border"]<=1 and m["model_farms_built_per_100_rounds"]>=0
             assert final["history"][-1]["profile"]["reward"]["defense"]==2.8 and final["history"][-1]["profile"]["events"]["farm_loss"]==.39

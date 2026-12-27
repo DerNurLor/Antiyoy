@@ -121,6 +121,7 @@ class Controller:
         size=options.get("size",2);bots=options.get("bots",1)
         rules=options.get("rules","classic");diplomacy=options.get("diplomacy",False);fog=options.get("fog",False)
         if rules not in ("classic","extended") or type(diplomacy) is not bool or type(fog) is not bool:raise ValueError("Invalid game rules")
+        if diplomacy:raise ValueError("Neural diplomacy is not implemented")
         if source not in ("champion","current") or type(size) is not int or size not in (1,2,4,9,16) or type(bots) is not int or not 1<=bots<=5:
             raise ValueError("Invalid match options")
         with self.lock:

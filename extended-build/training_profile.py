@@ -49,6 +49,7 @@ def validate(p):
     require(p["name"] in (*WEIGHTS,"custom"),"name")
     require(p["rules"] in ("classic","extended","mixed"),"rules")
     require(type(p["diplomacy"]) is bool and type(p["fog"]) is bool,"diplomacy/fog")
+    require(not p["diplomacy"],"Fully learned policy: diplomacy must be disabled")
     require(p["opponents"] in ("mixed","self-play","grandmaster"),"opponents")
     for key, allowed in (("maps",[1,2,4,9,16,36,64]),("factions",list(range(2,7)))):
         v=p[key]

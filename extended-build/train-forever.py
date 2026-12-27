@@ -22,14 +22,15 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 LEGACY_SIZE = 21864
 MODEL_INPUTS = 64 + 16 * 52
-MODEL_SIZE = 24 + 4*((MODEL_INPUTS+1)*64+(64+1)*20)
+PREVIOUS_SIZE = 24 + 4*((MODEL_INPUTS+1)*64+(64+1)*20)
+MODEL_SIZE = PREVIOUS_SIZE + 4*(24*(64+60)+24+24)
 
 
 def model_hash(path):
     data = Path(path).read_bytes()
-    formats={LEGACY_SIZE:(0x41594E32,64,64,19),MODEL_SIZE:(0x41594E33,MODEL_INPUTS,64,19)}
+    formats={LEGACY_SIZE:(0x41594E32,64,64,19),PREVIOUS_SIZE:(0x41594E33,MODEL_INPUTS,64,19),MODEL_SIZE:(0x41594E34,MODEL_INPUTS,64,19)}
     if len(data) not in formats or struct.unpack(">4I", data[:16]) != formats[len(data)]:
-        raise ValueError(f"Incorrect AYN2/AYN3 model format: {path}")
+        raise ValueError(f"Incorrect AYN2/AYN3/AYN4 model format: {path}")
     if zlib.crc32(data[16:-8]) != struct.unpack(">Q", data[-8:])[0]:
         raise ValueError(f"Invalid model checksum: {path}")
     if not all(math.isfinite(x[0]) for x in struct.iter_unpack(">f", data[16:-8])):
@@ -143,7 +144,7 @@ def finish_cycle(root, state, run):
     else:
         state["rejections"] += 1
     # Keep a training lineage even if promotion was declined, but periodically return to champion.
-    if accepted or state["rejections"] >= 3:
+    if accepted or (state["rejections"] >= 3 and not (candidate.stat().st_size == MODEL_SIZE and (root/"champion.bin").stat().st_size != MODEL_SIZE)):
         copy_model(root / "champion.bin", root / "working-policy.bin")
         if state["rejections"] >= 3:
             state["rejections"] = 0
@@ -323,7 +324,7 @@ def main():
     parser.add_argument("--validation", type=int, default=None, help="validation matches per checkpoint (even)")
     parser.add_argument("--test", type=int, default=None, help="new heldout and direct duel matches per series (even)")
     parser.add_argument("--profile",choices=profiles.WEIGHTS,help="apply a training preset; unspecified options persist between runs")
-    parser.add_argument("--teacher-games",type=int,help="expert demonstration games in each cycle, multiple of 4")
+    parser.add_argument("--teacher-games",type=int,help="PPO warm-up games against Grandmaster in each cycle, multiple of 4")
     parser.add_argument("--rules",choices=("classic","extended","mixed"))
     parser.add_argument("--diplomacy",action=argparse.BooleanOptionalAction,default=None)
     parser.add_argument("--fog",action=argparse.BooleanOptionalAction,default=None)
@@ -336,7 +337,7 @@ def main():
     parser.add_argument("--display", action="store_true", help="use existing display rather than Xvfb")
     parser.add_argument("--gradle", default="gradle", help="Gradle executable")
     parser.add_argument("--seed-model", type=Path, help="initial model (only for a new training directory)")
-    parser.add_argument("--check-model", type=Path, help="validate AYN2/AYN3 weights and print SHA-256")
+    parser.add_argument("--check-model", type=Path, help="validate AYN2/AYN3/AYN4 weights and print SHA-256")
     args = parser.parse_args()
     if args.check_model:
         print(model_hash(args.check_model))

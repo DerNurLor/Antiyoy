@@ -77,7 +77,7 @@ button.primary:hover{background:#c2f2c5}button:disabled,select:disabled{opacity:
 <label>Карта <select id="playsize"><option value="1">Small</option><option value="2" selected>Medium</option><option value="4">Big</option><option value="9">Huge</option><option value="16">Grand</option></select></label>
 <label>Соперников <select id="playbots"><option value="1" selected>1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select></label>
 <label>Экономика <select id="playrules"><option value="classic">Обычная</option><option value="extended">Расширенная</option></select></label>
-<label><span>Дипломатия</span><input type="checkbox" id="playdip"></label><label><span>Туман войны</span><input type="checkbox" id="playfog"></label>
+<label><span>Дипломатия (пока недоступна)</span><input disabled type="checkbox" id="playdip"></label><label><span>Туман войны</span><input type="checkbox" id="playfog"></label>
 <button class="primary" type="button" id="startPlay">Играть в браузере</button></div>
 <p id="playmessage">Обучение автоматически встанет на паузу перед началом партии.</p>
 <div id="playarea" hidden><div id="playframe"><img id="gameimage" alt="Игровой экран Antiyoy" draggable="false"><div id="gameempty">Запуск игры…</div></div>
@@ -91,11 +91,11 @@ button.primary:hover{background:#c2f2c5}button:disabled,select:disabled{opacity:
 <label>Соперники <select id="profileOpponents"><option value="mixed">Самоигра + Grandmaster</option><option value="self-play">Самоигра</option><option value="grandmaster">Grandmaster</option></select></label>
 <label>Партий PPO в цикле <input id="pGames" type="number" min="8" max="10000" step="4"></label>
 <label>Лимит раундов <input id="pRounds" type="number" min="1" max="600"></label>
-<label>Показательных партий <input id="pTeacher" type="number" min="0" max="96" step="4"></label>
+<label>Партий разогрева PPO <input id="pTeacher" type="number" min="0" max="96" step="4"></label>
 <label>Партий валидации <input id="pValidation" type="number" min="8" max="10000" step="2"></label>
 <label>Партий на проверку <input id="pTest" type="number" min="8" max="10000" step="2"></label>
 </div>
-<div class="profile-checks"><label><input id="profileDip" type="checkbox"> Дипломатия</label><label><input id="profileFog" type="checkbox"> Туман войны</label></div>
+<div class="profile-checks"><label><input id="profileDip" disabled type="checkbox"> Дипломатия (пока недоступна)</label><label><input id="profileFog" type="checkbox"> Туман войны</label></div>
 <small>Размеры карт</small><div class="profile-checks" id="profileMaps"></div>
 <small>Число государств</small><div class="profile-checks" id="profileFactions"></div>
 <small>Стратегические веса: 0–10; целевая доля ферм 0,05–0,5</small><div id="rewardFields" class="profile-grid"></div>
@@ -136,7 +136,7 @@ const time=t=>new Date(t).toLocaleTimeString('ru-RU',{hour12:false});
 const palette=['#d9aa67','#6bc6ab','#8ca9df','#d6869d','#b2a1e5','#dce38b','#e6ac8b','#75d2e0','#b3c9a1','#c597db'];
 const color=i=>i>=0&&i<palette.length?palette[i]:'#82908c';
 const roles=['Grandmaster','Обучаемая сеть','Замороженная сеть','Учитель','Кандидат','Лучшая сеть'];
-const stages=['Имитация','PPO · самообучение','Валидация','Проверка кандидата','Случайная сеть','Проверка лучшей сети','Прямая дуэль'];
+const stages=['Разогрев PPO против Grandmaster','PPO · самообучение','Валидация','Проверка кандидата','Случайная сеть','Проверка лучшей сети','Прямая дуэль'];
 let view=null,data=null,paused=false,zoom=1,pan={x:0,y:0},mapKey='',geometry=null,drag=null,requesting=false;
 function set(id,v){$(id).textContent=v}
 function bar(id,n){const p=Math.max(0,Math.min(100,Number(n)||0));$(id).firstElementChild.style.width=p+'%';$(id).setAttribute('aria-valuenow',String(Math.round(p)))}
@@ -222,7 +222,7 @@ function render(d){
   set('match',view?'Партия '+num(view.match_index)+' / '+num(view.match_total):'Партия —');
   set('seed',view?'Seed '+view.seed:'Seed —');set('turn',view?'Ход государства '+(view.turn+1):'Ход —');
   set('round',view?'Раунд '+num(view.round)+' / '+num(view.round_limit):'Раунд —');
-  set('decisions','Решений в цикле: '+num(view?.decisions));set('snapshot',view?'Снимок '+time(view.timestamp_ms)+(live?'':' · сохранённый'):'Снимок —');
+  set('decisions','Решений: '+num(view?.decisions)+' · выбор целей: '+num(view?.spatial_decisions)+' · действий: '+num(view?.executed_actions)+' · ошибок: '+num(view?.invalid_actions));set('snapshot',view?'Снимок '+time(view.timestamp_ms)+(live?'':' · сохранённый'):'Снимок —');
   bar('roundbar',view?100*view.round/view.round_limit:0);nations(view);renderIntel(view?.intelligence);drawMap();
  }
  const total=d.config?.games||v?.ppo_total;set('cycleprog','PPO в цикле '+num(active?currentGames:v?.ppo_games)+' / '+num(total));bar('gamebar',total?100*(active?currentGames:(v?.ppo_games||0))/total:0);
@@ -256,7 +256,7 @@ function renderPlay(p){
  playState=p;controlToken=p.control_token;
  const active=p.playing||p.launching,waiting=p.requested&&!p.paused;
  $('pauseTraining').disabled=!!p.requested||acting;$('resumeTraining').disabled=!p.requested||acting;
- $('startPlay').disabled=!!active||acting;for(const id of ['playmodel','playsize','playbots','playrules','playdip','playfog'])$(id).disabled=!!active;
+ $('startPlay').disabled=!!active||acting;for(const id of ['playmodel','playsize','playbots','playrules','playfog'])$(id).disabled=!!active;
  $('playarea').hidden=!active;$('gameempty').hidden=!!p.frame;
  $('playmessage').className=p.error?'error':'';
  set('playstatus',p.playing?'Игровая партия':p.launching?'Подготовка партии':p.paused?'Обучение приостановлено':waiting?'Ожидание безопасной паузы':'Обучение может продолжаться');

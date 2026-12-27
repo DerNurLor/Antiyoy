@@ -20,6 +20,7 @@ final class TrainingSettings {
            !Arrays.asList("classic","extended","mixed").contains(rules)||
            !Arrays.asList("mixed","self-play","grandmaster").contains(opponents))throw new IllegalArgumentException("Invalid training setting");
         diplomacy=p.getBoolean("diplomacy",false);fog=p.getBoolean("fog",false);
+        if(diplomacy)throw new IllegalArgumentException("Fully learned policy currently supports games without diplomacy");
         maps=p.has("maps")?p.get("maps").asIntArray():large?new int[]{1,2,4,9,16}:new int[]{1,2,4};
         factions=p.has("factions")?p.get("factions").asIntArray():new int[]{2,4,6};
         if(maps.length==0||factions.length==0)throw new IllegalArgumentException("Empty map or faction selection");

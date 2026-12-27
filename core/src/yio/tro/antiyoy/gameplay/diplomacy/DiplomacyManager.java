@@ -847,6 +847,9 @@ public class DiplomacyManager {
     private void onAiTurnStarted() {
         if (!getMainEntity().alive) return;
 
+        int faction=fieldManager.gameController.turn;
+        if(faction>=0&&faction<fieldManager.gameController.getAiList().size()&&
+                fieldManager.gameController.getAiList().get(faction) instanceof yio.tro.antiyoy.ai.master.AiNeural)return;
         diplomaticAI.onAiTurnStarted();
     }
 

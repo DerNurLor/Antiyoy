@@ -47,9 +47,9 @@ public final class NeuralRuntime {
         private final ArrayList<NeuralPolicy.Step>[] paths;
         private final double[] prior;
         private final boolean[] started;
-        private final int[] boundary,turnNumber;
+        private final int[] boundary,turnNumber,actionGroup;
         public final Random rnd;
-        public long decisions;
+        public long decisions,spatialDecisions,executedActions,invalidActions,endDecisions,safetyStops;
         @SuppressWarnings("unchecked")
         public Session(NeuralPolicy main,NeuralPolicy frozen,int[] seats,long seed){this(main,frozen,seats,seed,TrainingReward.balanced(),TrainingEvents.defaults());}
         @SuppressWarnings("unchecked")
@@ -58,7 +58,7 @@ public final class NeuralRuntime {
         public Session(NeuralPolicy main,NeuralPolicy frozen,int[] seats,long seed,TrainingReward reward,double[] eventWeights){
             this.events=new TrainingEvents(seats.length,eventWeights);this.buildingDefense=new BuildingDefense(seats.length);this.reward=reward;this.main=main;this.frozen=frozen;this.seats=seats.clone();rnd=new Random(seed);
             paths=(ArrayList<NeuralPolicy.Step>[])new ArrayList<?>[seats.length];prior=new double[seats.length];
-            started=new boolean[seats.length];boundary=new int[seats.length];turnNumber=new int[seats.length];
+            started=new boolean[seats.length];boundary=new int[seats.length];turnNumber=new int[seats.length];actionGroup=new int[seats.length];
             for(int i=0;i<seats.length;i++)paths[i]=new ArrayList<>();
         }
         public boolean teacher(int f){return seats[f]==3;}
@@ -86,10 +86,30 @@ public final class NeuralRuntime {
             int action=teacher(f)&&teacherAction>=0&&(mask&(1<<teacherAction))!=0?teacherAction:evaluation?NeuralPolicy.greedy(o,mask):NeuralPolicy.sample(o,mask,rnd);
             if(records(f)&&Integer.bitCount(mask)>1){
                 NeuralPolicy.Step step=new NeuralPolicy.Step(x,mask,action,o);
-                step.turn=turnNumber[f];step.teacherAction=teacherAction;
+                step.turn=turnNumber[f];step.group=actionGroup[f];step.teacherAction=teacherAction;
                 paths[f].add(step);
             }
             decisions++;return action;
+        }
+        public void beginAction(int f){actionGroup[f]++;}
+        public int decideSpatial(int f,float[] x,float[][] candidates){
+            NeuralPolicy p=seats[f]==2||seats[f]==5?frozen:main;
+            if(p==null)throw new IllegalStateException("Missing actor");
+            boolean evaluation=seats[f]==4||seats[f]==5;
+            int mask=NeuralPolicy.pointerMask(candidates.length);
+            NeuralPolicy.Output o=p.forwardSpatial(x,candidates,evaluation?.7:1);
+            int action=evaluation?NeuralPolicy.greedy(o,mask):NeuralPolicy.sample(o,mask,rnd);
+            if(records(f)&&candidates.length>1){
+                NeuralPolicy.Step step=new NeuralPolicy.Step(x,mask,action,o,candidates);
+                step.turn=turnNumber[f];step.group=actionGroup[f];paths[f].add(step);
+            }
+            spatialDecisions++;decisions++;return action;
+        }
+        public void actionComplete(int f){
+            executedActions++;
+            if(!records(f))return;
+            ArrayList<NeuralPolicy.Step> path=paths[f];
+            if(!path.isEmpty()&&path.get(path.size()-1).group==actionGroup[f])path.get(path.size()-1).reward+=(float)events.drain(f);
         }
         public List<NeuralPolicy.Step> finish(double[] finalScore,double[] terminal){
             ArrayList<NeuralPolicy.Step> all=new ArrayList<>();

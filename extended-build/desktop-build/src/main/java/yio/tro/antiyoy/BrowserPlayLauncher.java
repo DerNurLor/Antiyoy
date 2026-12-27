@@ -23,6 +23,7 @@ public final class BrowserPlayLauncher {
     public static final int WIDTH=540,HEIGHT=900;
     public static void main(String[] args){
         if(args.length!=5&&args.length!=8)throw new IllegalArgumentException("session, model, map size, opponents, seed");
+        if(args.length==8&&Boolean.parseBoolean(args[6]))throw new IllegalArgumentException("Neural diplomacy is not implemented");
         File dir=new File(args[0]),model=new File(args[1]);
         int size=Integer.parseInt(args[2]),bots=Integer.parseInt(args[3]),seed=Integer.parseInt(args[4]);
         if(!dir.isDirectory()||!model.isFile()||bots<1||bots>5||!(size==1||size==2||size==4||size==9||size==16))throw new IllegalArgumentException("Invalid match options");

@@ -42,9 +42,24 @@ public class NeuralPolicyTest{
         new NeuralPolicy.Trainer(migrated,20).train(intelBatch,false,12);
         check(migrated.forward(right,mask,1).probabilities[5]>migrated.forward(left,mask,1).probabilities[5]+.002);
         ByteArrayOutputStream upgraded=new ByteArrayOutputStream();migrated.write(upgraded);
-        check(upgraded.size()==NeuralPolicy.MODEL_BYTES&&upgraded.toByteArray()[3]=='3');
+        check(upgraded.size()==NeuralPolicy.MODEL_BYTES&&upgraded.toByteArray()[3]=='4');
         check(migrated.distance(NeuralPolicy.read(new ByteArrayInputStream(upgraded.toByteArray())))==0);
-        System.out.println("AYN2 warm migration, new intelligence inputs learn, AYN3 round-trip PASS");
+        System.out.println("AYN2 warm migration, new intelligence inputs learn, AYN4 round-trip PASS");
+        float[][] options=new float[3][NeuralPolicy.CANDIDATE_FEATURES];
+        options[0][27]=-.8f;options[1][27]=.8f;options[2][27]=0;
+        NeuralPolicy pointer=new NeuralPolicy(8731);int pm=NeuralPolicy.pointerMask(3);
+        NeuralPolicy.Output original=pointer.forwardSpatial(x,options,1);
+        NeuralPolicy.Output permuted=pointer.forwardSpatial(x,new float[][]{options[2],options[0],options[1]},1);
+        check(Math.abs(original.probabilities[1]-permuted.probabilities[2])<1e-6);
+        List<NeuralPolicy.Step> spatialBatch=new ArrayList<>();
+        for(int i=0;i<1200;i++){
+            int action=NeuralPolicy.sample(original,pm,r);
+            NeuralPolicy.Step step=new NeuralPolicy.Step(x,pm,action,original,options);
+            step.advantage=action==1?1:-1;step.target=step.advantage;spatialBatch.add(step);
+        }
+        new NeuralPolicy.Trainer(pointer,21).train(spatialBatch,false,12);
+        check(pointer.forwardSpatial(x,options,1).probabilities[1]>original.probabilities[1]+.02);
+        System.out.println("Learned spatial pointer, score permutation, PPO target choice PASS");
         System.out.println("Neural policy: legal masks, sampled PPO update, parameter change, serialization/integrity PASS");
     }
 }

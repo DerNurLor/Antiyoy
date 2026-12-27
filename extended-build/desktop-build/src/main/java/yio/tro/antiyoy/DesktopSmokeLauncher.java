@@ -72,7 +72,7 @@ public final class DesktopSmokeLauncher {
                 p.extendedEconomy = true;
                 p.economyRevision = 3;
                 p.campaignLevelIndex = 20261226;
-                p.diplomacy = !mode.equals("doctrine")&&!mode.equals("easy");
+                p.diplomacy = !mode.equals("doctrine")&&!mode.equals("easy")&&!mode.equals("neural-world");
                 p.aiStyle=0;
                 if(mode.equals("doctrine")||mode.equals("easy")){YioGdxGame.random.setSeed(p.campaignLevelIndex);gameController.random.setSeed(p.campaignLevelIndex);}
                 if(mode.equals("graphics")){p.treesPercentageIndex=3;p.genProvinces=1;}
@@ -123,6 +123,7 @@ public final class DesktopSmokeLauncher {
                     for(yio.tro.antiyoy.ai.AbstractAi a:gameController.getAiList()){
                         if(!(a instanceof yio.tro.antiyoy.ai.master.AiNeural))throw new AssertionError("Trained checkpoint not loaded on WORLD");
                         choices+=((yio.tro.antiyoy.ai.master.AiNeural)a).neuralDecisions;
+                        if(((yio.tro.antiyoy.ai.master.AiNeural)a).neuralInvalid!=0)throw new AssertionError("Invalid neural action");
                     }
                     if(choices<1)throw new AssertionError("No neural inference");
                     System.out.println("ENGINE PASS: neural-world, tiles="+tiles+", turns="+turns+", decisions="+choices);
