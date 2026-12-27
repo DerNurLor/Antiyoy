@@ -81,3 +81,4 @@ core/src/yio/tro/antiyoy/menu/scenes/gameplay/SceneProfitDetails.java
 core/src/yio/tro/antiyoy/menu/slider/SliderYio.java
 core/src/yio/tro/antiyoy/stuff/AtlasLoader.java
 core/src/yio/tro/antiyoy/stuff/ModLabels.java
+core/src/yio/tro/antiyoy/ai/neural/TrainingReward.java

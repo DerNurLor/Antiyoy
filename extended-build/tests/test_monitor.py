@@ -14,6 +14,7 @@ from urllib.request import urlopen, Request
 from urllib.error import HTTPError
 
 HERE = Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(HERE))
 spec = importlib.util.spec_from_file_location("monitor", HERE/"training-monitor.py")
 monitor = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(monitor)
@@ -52,6 +53,18 @@ def unit():
             assert b"Antiyoy" in request(base,"/")
             assert request(base)["running"] is False
             token=request(base)["play"]["control_token"]
+            profile=request(base)["profile"]
+            assert profile["rules"]=="classic" and not profile["diplomacy"] and not profile["fog"]
+            profile["reward"]["defense"]=2.8
+            req=Request(base+"/api/profile",data=json.dumps({"profile":profile}).encode(),headers={"Content-Type":"application/json","X-Antiyoy-Token":token},method="POST")
+            with urlopen(req,timeout=5) as response:assert json.load(response)["ok"]
+            assert request(base)["profile"]["reward"]["defense"]==2.8
+            invalid=dict(profile,maps=[])
+            req=Request(base+"/api/profile",data=json.dumps({"profile":invalid}).encode(),headers={"Content-Type":"application/json","X-Antiyoy-Token":token},method="POST")
+            try:urlopen(req,timeout=5)
+            except HTTPError as exc:assert exc.code==400
+            else:raise AssertionError("Invalid profile accepted")
+
             try:post(base,"pause","invalid")
             except HTTPError as exc:assert exc.code==403
             else:raise AssertionError("Unprotected control")
@@ -89,12 +102,13 @@ def integration(root):
         t=threading.Thread(target=httpd.serve_forever,daemon=True);t.start()
         base=f"http://127.0.0.1:{httpd.server_port}"
         process=subprocess.Popen([sys.executable,str(HERE/"train-forever.py"),"--data-dir",str(root),"--cycles","2",
-            "--games","8","--rounds","12","--validation","8","--test","8","--nice","0","--heap","2g"])
+            "--games","8","--teacher-games","4","--rounds","12","--validation","8","--test","8","--nice","0","--heap","2g"])
         seen=set();stages=set();max_decisions=0;last=0;played=False
         try:
             while process.poll() is None:
                 d=request(base);v=d.get("live")
                 if d.get("live_fresh") and v:
+                    assert not v["diplomacy"] and not v["extended_economy"]
                     assert v["format"]==1 and v["round"]<=v["round_limit"] and v["match_index"]<=v["match_total"]
                     assert v["cells"] and all(len(c)==5 for c in v["cells"])
                     assert sum(n["land"] for n in v["nations"])<=len(v["cells"])
@@ -130,6 +144,9 @@ def integration(root):
                             time.sleep(.5)
                         else:raise AssertionError("Neural opponent did not respond to a human turn: "+str(game))
                         print("BROWSER MATCH PASS: AI decisions",game["ai_decisions"],flush=True)
+                        profile=paused["profile"];profile["reward"]["defense"]=2.8;profile["name"]="custom"
+                        req=Request(base+"/api/profile",data=json.dumps({"profile":profile}).encode(),headers={"Content-Type":"application/json","X-Antiyoy-Token":token},method="POST")
+                        with urlopen(req,timeout=5) as response:assert json.load(response)["ok"]
                         post(base,"resume",token)
                         after=request(base)
                         assert after["running"] and not after["play"]["requested"] and after["active_run"]==run
@@ -141,6 +158,12 @@ def integration(root):
             final=request(base)
             s=final["state"]
             assert s["completed_cycles"]==2 and s["ppo_games"]==16 and s["ppo_samples"]>0
+            for h in final["history"]:
+                report=json.loads((root/"runs"/h["run"]/"neural-training-report.json").read_text())
+                assert report["format"]==3 and report["rules"]=="classic" and not report["diplomacy"] and report["teacher_games"]==4
+                for m in (report["heldout_trained"],report["head_to_head"]):
+                    assert 0<=m["model_mean_farm_density"]<=1 and 0<=m["model_mean_fortified_border"]<=1 and m["model_farms_built_per_100_rounds"]>=0
+            assert final["history"][-1]["profile"]["reward"]["defense"]==2.8
             assert played and len(seen)==2 and max_decisions>0 and last and len(final["history"])==2 and not final["running"]
             print("LIVE ENGINE MONITOR PASS:",json.dumps({"runs":len(seen),"stages":sorted(stages),"decisions_seen":max_decisions,"ppo_samples":s["ppo_samples"]}),flush=True)
             # Exercise the actual browser page when the CI runner has Chrome.

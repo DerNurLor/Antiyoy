@@ -1,0 +1,30 @@
+package yio.tro.antiyoy;
+
+import com.badlogic.gdx.utils.JsonReader;
+import com.badlogic.gdx.utils.JsonValue;
+import yio.tro.antiyoy.ai.neural.TrainingReward;
+import java.util.Arrays;
+
+final class TrainingSettings {
+    final String name,rules,opponents;
+    final boolean diplomacy,fog;
+    final int[] maps,factions;
+    final TrainingReward reward;
+    TrainingSettings(boolean large){
+        String raw=System.getenv("NEURAL_TRAIN_PROFILE");
+        JsonValue p=new JsonReader().parse(raw==null?"{}":raw);
+        name=p.getString("name","balanced");rules=p.getString("rules","classic");opponents=p.getString("opponents","mixed");
+        if(!Arrays.asList("balanced","economy","defense","war","custom").contains(name)||
+           !Arrays.asList("classic","extended","mixed").contains(rules)||
+           !Arrays.asList("mixed","self-play","grandmaster").contains(opponents))throw new IllegalArgumentException("Invalid training setting");
+        diplomacy=p.getBoolean("diplomacy",false);fog=p.getBoolean("fog",false);
+        maps=p.has("maps")?p.get("maps").asIntArray():large?new int[]{1,2,4,9,16}:new int[]{1,2,4};
+        factions=p.has("factions")?p.get("factions").asIntArray():new int[]{2,4,6};
+        if(maps.length==0||factions.length==0)throw new IllegalArgumentException("Empty map or faction selection");
+        for(int m:maps)if(!Arrays.asList(1,2,4,9,16,36,64).contains(m))throw new IllegalArgumentException("Invalid map");
+        for(int f:factions)if(f<2||f>6)throw new IllegalArgumentException("Invalid faction count");
+        JsonValue r=p.get("reward");
+        reward=r==null?TrainingReward.balanced():new TrainingReward(r.getDouble("territory"),r.getDouble("farms"),r.getDouble("economy"),
+            r.getDouble("defense"),r.getDouble("military"),r.getDouble("combat"),r.getDouble("victory"),r.getDouble("farm_target"));
+    }
+}

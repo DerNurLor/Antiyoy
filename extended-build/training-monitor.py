@@ -4,6 +4,7 @@ import argparse
 import fcntl
 import importlib.util
 import json
+import training_profile as profiles
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -92,7 +93,9 @@ def status(root):
     config = read_json(run / "config.json", {}) if run else {}
     actual_live = bool(running and active and live and isinstance(live.get("timestamp_ms"), int)
                        and -1000 <= now - live["timestamp_ms"] <= 5000)
-    return dict(now_ms=now, running=running, live_fresh=actual_live, state=state,
+    try: profile=profiles.load(root);profile_error=None
+    except (ValueError,OSError) as exc:profile=profiles.preset();profile_error=str(exc)
+    return dict(profile=profile,profile_error=profile_error,presets={name:profiles.preset(name) for name in profiles.WEIGHTS},now_ms=now, running=running, live_fresh=actual_live, state=state,
                 active_run=active, viewed_run=name, config=config, progress=progress,
                 live=live, history=history)
 
@@ -146,7 +149,8 @@ def server(root, port):
                 data=json.loads(self.rfile.read(length) or b"{}")
                 if not isinstance(data,dict):raise ValueError("Invalid request")
                 path=urlsplit(self.path).path
-                if path=="/api/play/pause":ctl.pause()
+                if path=="/api/profile":profiles.save(root,data.get("profile"))
+                elif path=="/api/play/pause":ctl.pause()
                 elif path=="/api/play/start":ctl.start(data)
                 elif path=="/api/play/resume":ctl.resume()
                 elif path=="/api/play/input":ctl.input(data.get("events"))

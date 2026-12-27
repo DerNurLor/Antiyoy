@@ -25,9 +25,12 @@ public final class AiNeural extends AiStrategic {
     @Override public void perform(){
         if(fraction==GameRules.NEUTRAL_FRACTION)return;
         refreshNational();
-        if(NeuralRuntime.session!=null)NeuralRuntime.session.observe(fraction,score(gameController,fraction));
+        NeuralRuntime.Session session=NeuralRuntime.session;
+        TrainingReward.State before=session!=null&&session.learning(fraction)?measure(gameController,fraction):null;
+        if(before!=null)session.observe(fraction,session.reward.potential(before));
         ownTurns++;selected=0;
         super.perform();
+        if(before!=null)session.addTurnReward(fraction,session.reward.combatReward(before,measure(gameController,fraction)));
     }
     private void refreshNational(){
         nationalLands=nationalProvinces=nationalFarms=nationalArmy=nationalTowers=enemyCount=friendCount=enemyLand=0;
@@ -122,6 +125,20 @@ public final class AiNeural extends AiStrategic {
             mask|=1<<(NeuralPolicy.BUY_FIRST+s.psType.ordinal());
         }
         if(baseline!=null&&baseline.thirst>=1&&(mask&(1<<(baseline.psType.ordinal()+1)))!=0)target=baseline.psType.ordinal()+1;
+        if(NeuralRuntime.session!=null){
+            TrainingReward r=NeuralRuntime.session.reward;
+            double best=1;
+            for(PossibleSpending s:possibleSpendings){
+                int a=1+s.psType.ordinal();if((mask&(1<<a))==0)continue;
+                double v=s.thirst;
+                if(s.psType==PsType.farm){
+                    double needed=Math.max(0,currentProvince.hexList.size()*r.farmTarget-farms);
+                    v=(v+Math.min(3,needed)*.8)*(.65+.45*r.farms);
+                }else if(s.psType==PsType.tower1||s.psType==PsType.tower2)v*=.65+.45*r.defense;
+                else v*=.85+.22*r.military;
+                if(v>best){best=v;target=a;}
+            }
+        }
         int choice=choose(0,currentProvince,mask,target,null);
         if(choice==0)return null;
         neuralPurchases++;
@@ -135,6 +152,20 @@ public final class AiNeural extends AiStrategic {
             if(a.valid&&a.thirst>.001)mask|=1<<(NeuralPolicy.MOVE_FIRST+a.maType.ordinal());
         }
         if(baseline!=null&&baseline.thirst>=1&&(mask&(1<<(NeuralPolicy.MOVE_FIRST+baseline.maType.ordinal())))!=0)target=NeuralPolicy.MOVE_FIRST+baseline.maType.ordinal();
+        if(NeuralRuntime.session!=null){
+            TrainingReward r=NeuralRuntime.session.reward;double best=1;
+            for(MasterAction a:actions){
+                int id=NeuralPolicy.MOVE_FIRST+a.maType.ordinal();if((mask&(1<<id))==0)continue;
+                double v=a.thirst;
+                switch(a.maType){
+                    case attack:v*=.65+.35*r.combat;break;
+                    case defend:v*=.65+.35*r.defense;break;
+                    case peacefully_expand:v*=.55+.18*r.territory;break;
+                    case cut_tree:v*=.7+.25*r.economy;break;
+                }
+                if(v>best){best=v;target=id;}
+            }
+        }
         int choice=choose(1,currentProvince,mask,target,null);
         if(choice==NeuralPolicy.MOVE_HOLD)return null;
         neuralOperations++;MasterAction a=actions[choice-NeuralPolicy.MOVE_FIRST];a.thirst=Math.max(1,a.thirst);return a;
@@ -179,30 +210,43 @@ public final class AiNeural extends AiStrategic {
         if(choice==NeuralPolicy.BANK_FIRST+1)gameController.changeBankLoan(biggest,true,false);
         if(choice==NeuralPolicy.BANK_FIRST+2)gameController.changeBankLoan(richest,false,false);
     }
-    /** Training reward is state improvement, not the action scores of the previous AI. */
-    public static double score(GameController gc,int f){
-        if(f==GameRules.NEUTRAL_FRACTION)return 0;
-        int land=0, farms=0, army=0, protectedBorder=0,border=0;
-        long cash=0,profit=0;
+    /** Actual state: useful frontier fortifications, finance, farmland and combat losses. */
+    public static TrainingReward.State measure(GameController gc,int f){
+        TrainingReward.State s=new TrainingReward.State(gc.fieldManager.activeHexes.size());
         for(Province p:gc.fieldManager.provinces)if(p.getFraction()==f){
-            land+=p.hexList.size();cash+=p.money;profit+=p.getProfit();
-            for(Hex h:p.hexList){
-                if(h.objectInside==Obj.FARM)farms++;
-                if(h.containsUnit())army+=h.unit.strength;
-                boolean hostile=false;
-                for(int d=0;d<6;d++){
-                    Hex n=h.getAdjacentHex(d);
-                    if(n!=null&&n.active&&n.fraction!=f&&n.fraction!=GameRules.NEUTRAL_FRACTION){hostile=true;break;}
+            s.provinces++;s.cash+=p.money;int profit=p.getProfit();s.profit+=profit;
+            if((long)p.money+profit<0)s.insolvent++;
+        }
+        if(GameRules.usesNationalEconomy())s.debt=GameRules.countryLedger.debt(f);
+        for(Hex h:gc.fieldManager.activeHexes){
+            if(h.fraction!=f){
+                if(h.fraction!=GameRules.NEUTRAL_FRACTION&&h.fraction>=0){
+                    s.enemyLand++;if(h.containsUnit())s.enemyArmy+=h.unit.strength;
                 }
-                if(hostile){border++;if(h.getDefenseNumber()>=2)protectedBorder++;}
+                continue;
+            }
+            s.land++;
+            if(h.containsUnit())s.army+=h.unit.strength;
+            if(h.objectInside==Obj.FARM)s.farms++;
+            if(h.objectInside==Obj.TOWER||h.objectInside==Obj.STRONG_TOWER)s.towers++;
+            boolean hostile=false;int threat=2,fort=fortStrength(h);
+            for(int d=0;d<6;d++){
+                Hex n=h.getAdjacentHex(d);if(n==null||!n.active)continue;
+                if(n.fraction==f){fort=Math.max(fort,fortStrength(n));continue;}
+                if(n.fraction==GameRules.NEUTRAL_FRACTION||n.fraction<0)continue;
+                hostile=true;if(n.containsUnit())threat=Math.max(threat,Math.min(3,n.unit.strength));
+            }
+            if(hostile){
+                s.borderWeight+=threat;
+                s.fortifiedWeight+=Math.min(fort,threat);
+                s.protectedWeight+=Math.min(h.getDefenseNumber(),threat);
             }
         }
-        if(land==0)return -1;
-        int total=Math.max(1,gc.fieldManager.activeHexes.size());
-        yio.tro.antiyoy.ai.AiPersonality p=yio.tro.antiyoy.ai.AiPersonality.forFaction(GameRules.aiSeed,f,GameRules.aiStyle);
-        long netCash=cash-GameRules.countryLedger.debt(f);
-        double economy=Math.tanh((double)netCash/(land*10+10))*.16+Math.tanh((double)profit/(land+5))*.22;
-        double defense=border==0?0:.10*protectedBorder/(double)border;
-        return 6.0*land/total+economy*p.economy+defense*p.defense+.18*farms/total-.12*GameRules.countryLedger.missed(f);
+        return s;
+    }
+    private static int fortStrength(Hex h){return h.objectInside==Obj.STRONG_TOWER?3:h.objectInside==Obj.TOWER?2:0;}
+    public static double score(GameController gc,int f){
+        return NeuralRuntime.session==null?TrainingReward.balanced().potential(measure(gc,f)):
+            NeuralRuntime.session.reward.potential(measure(gc,f));
     }
 }

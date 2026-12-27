@@ -47,5 +47,8 @@ tasks.register('browserPlay', JavaExec) {
         providers.gradleProperty('playModel').get(),
         providers.gradleProperty('playSize').getOrElse('2'),
         providers.gradleProperty('playBots').getOrElse('1'),
-        providers.gradleProperty('playSeed').getOrElse('12345')
+        providers.gradleProperty('playSeed').getOrElse('12345'),
+        providers.gradleProperty('playRules').getOrElse('classic'),
+        providers.gradleProperty('playDiplomacy').getOrElse('false'),
+        providers.gradleProperty('playFog').getOrElse('false')
 }

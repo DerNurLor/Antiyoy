@@ -40,6 +40,7 @@ public final class NeuralRuntime {
     /** A match's frozen actors; trainable sampled decisions kept separate from teacher/frozen opponents. */
     public static final class Session{
         public final NeuralPolicy main,frozen;
+        public final TrainingReward reward;
         public final int[] seats; // 0 baseline, 1 learner, 2 previous checkpoint, 3 teacher, 4 validation, 5 frozen validation
         private final ArrayList<NeuralPolicy.Step>[] paths;
         private final double[] prior;
@@ -48,14 +49,22 @@ public final class NeuralRuntime {
         public final Random rnd;
         public long decisions;
         @SuppressWarnings("unchecked")
-        public Session(NeuralPolicy main,NeuralPolicy frozen,int[] seats,long seed){
-            this.main=main;this.frozen=frozen;this.seats=seats.clone();rnd=new Random(seed);
+        public Session(NeuralPolicy main,NeuralPolicy frozen,int[] seats,long seed){this(main,frozen,seats,seed,TrainingReward.balanced());}
+        @SuppressWarnings("unchecked")
+        public Session(NeuralPolicy main,NeuralPolicy frozen,int[] seats,long seed,TrainingReward reward){
+            this.reward=reward;this.main=main;this.frozen=frozen;this.seats=seats.clone();rnd=new Random(seed);
             paths=(ArrayList<NeuralPolicy.Step>[])new ArrayList<?>[seats.length];prior=new double[seats.length];
             started=new boolean[seats.length];boundary=new int[seats.length];turnNumber=new int[seats.length];
             for(int i=0;i<seats.length;i++)paths[i]=new ArrayList<>();
         }
         public boolean teacher(int f){return seats[f]==3;}
-        private boolean records(int f){return seats[f]==1||seats[f]==3;}
+        private boolean records(int f){return f>=0&&f<seats.length&&(seats[f]==1||seats[f]==3);}
+        public boolean learning(int f){return records(f);}
+        public void addTurnReward(int f,double value){
+            if(!records(f))return;
+            ArrayList<NeuralPolicy.Step> path=paths[f];
+            if(path.size()>boundary[f])path.get(path.size()-1).reward+=(float)Math.max(-3,Math.min(3,value));
+        }
         public void observe(int f,double score){
             if(!records(f))return;
             ArrayList<NeuralPolicy.Step> path=paths[f];

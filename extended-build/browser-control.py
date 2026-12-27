@@ -119,6 +119,8 @@ class Controller:
     def start(self, options):
         source=options.get("model","champion")
         size=options.get("size",2);bots=options.get("bots",1)
+        rules=options.get("rules","classic");diplomacy=options.get("diplomacy",False);fog=options.get("fog",False)
+        if rules not in ("classic","extended") or type(diplomacy) is not bool or type(fog) is not bool:raise ValueError("Invalid game rules")
         if source not in ("champion","current") or type(size) is not int or size not in (1,2,4,9,16) or type(bots) is not int or not 1<=bots<=5:
             raise ValueError("Invalid match options")
         with self.lock:
@@ -128,9 +130,9 @@ class Controller:
             self.launching=True;self.error=None;self.model=source;self.model_hash=None
             self.session=None
             self.generation+=1;generation=self.generation
-            threading.Thread(target=self.launch,args=(source,size,bots,generation),daemon=True).start()
+            threading.Thread(target=self.launch,args=(source,size,bots,generation,rules,diplomacy,fog),daemon=True).start()
 
-    def launch(self,source,size,bots,generation):
+    def launch(self,source,size,bots,generation,rules,diplomacy,fog):
         try:
             deadline=time.monotonic()+180
             while True:
@@ -152,7 +154,7 @@ class Controller:
                 (session/"input.log").touch();(session/"lease").touch()
                 self.session=session
                 seed=secrets.randbelow(99000000)+1
-                args=[str(session),str(model),str(size),str(bots),str(seed)]
+                args=[str(session),str(model),str(size),str(bots),str(seed),rules,str(diplomacy).lower(),str(fog).lower()]
                 runtime=root/".play-runtime"
                 cp=None;java=None
                 try:
@@ -169,7 +171,7 @@ class Controller:
                     gradle=shutil.which("gradle")
                     if not gradle:raise RuntimeError("Gradle не найден")
                     cmd=[gradle,"--no-daemon","--project-dir",str(HERE/"desktop-build"),"-PantiyoyRoot="+str(REPO),
-                         "-PplayDir="+args[0],"-PplayModel="+args[1],"-PplaySize="+args[2],"-PplayBots="+args[3],"-PplaySeed="+args[4],"browserPlay"]
+                         "-PplayDir="+args[0],"-PplayModel="+args[1],"-PplaySize="+args[2],"-PplayBots="+args[3],"-PplaySeed="+args[4],"-PplayRules="+args[5],"-PplayDiplomacy="+args[6],"-PplayFog="+args[7],"browserPlay"]
                 if not shutil.which("xvfb-run"):raise RuntimeError("Нужен xvfb-run (xorg-server-xvfb)")
                 env=os.environ.copy();env.setdefault("LIBGL_ALWAYS_SOFTWARE","1");env["ALSOFT_DRIVERS"]="null"
                 with (session/"game.log").open("wb") as out:

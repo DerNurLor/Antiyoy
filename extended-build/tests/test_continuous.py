@@ -4,6 +4,7 @@ import pathlib
 import sys
 import tempfile
 import json
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
 spec=importlib.util.spec_from_file_location('trainer',pathlib.Path(__file__).resolve().parents[1]/'train-forever.py')
 t=importlib.util.module_from_spec(spec);spec.loader.exec_module(t)
 source=pathlib.Path(sys.argv[1]).resolve();original_hash=t.model_hash(source)
@@ -13,6 +14,14 @@ report=dict(head_to_head=metric(6,2,.65,.35),heldout_trained=metric(5,3,.6,.4),h
 assert t.promotion(report)[0]
 assert not t.promotion(dict(report,head_to_head=metric(2,6,.35,.65)))[0]
 assert not t.promotion(dict(report,heldout_trained=metric(0,8,.1,.9)))[0]
+# A development gain can pass without an extreme territory advantage, but not with major losses.
+def quality(m,model,base):
+    return dict(m,model_mean_quality=model,baseline_mean_quality=base)
+advanced=dict(report,head_to_head=quality(metric(4,4,.50,.50),.50,.40),
+              heldout_trained=quality(metric(4,4,.50,.50),.50,.40),
+              heldout_reference=quality(metric(4,4,.50,.50),.40,.40))
+assert t.promotion(advanced)[0]
+assert not t.promotion(dict(advanced,head_to_head=quality(metric(2,6,.35,.65),.80,.20)))[0]
 with tempfile.TemporaryDirectory() as d:
     root=pathlib.Path(d);run=root/'runs'/'test';run.mkdir(parents=True)
     t.copy_model(source,root/'champion.bin');t.copy_model(source,root/'working-policy.bin')

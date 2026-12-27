@@ -22,7 +22,7 @@ import javax.imageio.ImageIO;
 public final class BrowserPlayLauncher {
     public static final int WIDTH=540,HEIGHT=900;
     public static void main(String[] args){
-        if(args.length!=5)throw new IllegalArgumentException("session, model, map size, opponents, seed");
+        if(args.length!=5&&args.length!=8)throw new IllegalArgumentException("session, model, map size, opponents, seed");
         File dir=new File(args[0]),model=new File(args[1]);
         int size=Integer.parseInt(args[2]),bots=Integer.parseInt(args[3]),seed=Integer.parseInt(args[4]);
         if(!dir.isDirectory()||!model.isFile()||bots<1||bots>5||!(size==1||size==2||size==4||size==9||size==16))throw new IllegalArgumentException("Invalid match options");
@@ -31,12 +31,13 @@ public final class BrowserPlayLauncher {
         cfg.setTitle("Antiyoy browser match");cfg.setWindowedMode(WIDTH,HEIGHT);cfg.setResizable(false);
         cfg.useVsync(false);cfg.setForegroundFPS(45);
         cfg.setPreferencesConfig(new File(dir,"preferences").getAbsolutePath()+File.separator,Files.FileType.Absolute);
-        new Lwjgl3Application(new PlayGame(dir,model,size,bots,seed),cfg);
+        new Lwjgl3Application(new PlayGame(dir,model,size,bots,seed,args.length==8&&args[5].equals("extended"),args.length==8&&Boolean.parseBoolean(args[6]),args.length==8&&Boolean.parseBoolean(args[7])),cfg);
     }
 
     private static final class PlayGame extends YioGdxGame {
         final File dir,model;
         final int size,bots,seed;
+        final boolean extended,diplomacy,fog;
         final boolean[] pressed=new boolean[8];
         final int[] lastX=new int[8],lastY=new int[8];
         RandomAccessFile input;
@@ -44,7 +45,7 @@ public final class BrowserPlayLauncher {
         long nextFrame;
         int eventCount;
         BufferedImage image;
-        PlayGame(File dir,File model,int size,int bots,int seed){this.dir=dir;this.model=model;this.size=size;this.bots=bots;this.seed=seed;}
+        PlayGame(File dir,File model,int size,int bots,int seed,boolean extended,boolean diplomacy,boolean fog){this.extended=extended;this.diplomacy=diplomacy;this.fog=fog;this.dir=dir;this.model=model;this.size=size;this.bots=bots;this.seed=seed;}
         @Override public void render(){
             if(System.currentTimeMillis()-new File(dir,"lease").lastModified()>25000){Gdx.app.exit();return;}
             if(started)readInput();
@@ -55,8 +56,8 @@ public final class BrowserPlayLauncher {
                 NeuralRuntime.configureImport(model,null,null);
                 if(NeuralRuntime.checkpointSource()!=NeuralRuntime.SOURCE_IMPORTED)throw new IllegalStateException("Selected model was not loaded");
                 LoadingParameters p=LoadingParameters.getInstance();p.loadingType=LoadingType.skirmish;p.playersNumber=1;p.fractionsQuantity=bots+1;
-                p.levelSize=size;p.colorOffset=0;p.difficulty=Difficulty.NEURAL;p.slayRules=false;p.extendedEconomy=true;p.economyRevision=3;
-                p.aiStyle=1;p.campaignLevelIndex=seed;p.diplomacy=bots>1;p.fogOfWar=false;p.treesPercentageIndex=2;p.genProvinces=1;
+                p.levelSize=size;p.colorOffset=0;p.difficulty=Difficulty.NEURAL;p.slayRules=false;p.extendedEconomy=extended;p.economyRevision=extended?3:0;
+                p.aiStyle=1;p.campaignLevelIndex=seed;p.diplomacy=diplomacy&&bots>1;p.fogOfWar=fog;p.treesPercentageIndex=2;p.genProvinces=1;
                 p.terrainSettings=new TerrainSettings(60,55,18,1,55);
                 YioGdxGame.random.setSeed(seed);gameController.random.setSeed(seed);
                 LoadingManager.getInstance().startGame(p);

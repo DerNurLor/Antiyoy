@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 import zlib
+import training_profile as profiles
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -66,8 +67,12 @@ def record(root, value):
     print(json.dumps(value, ensure_ascii=False), flush=True)
 
 
-def objective(m):
+def game_objective(m):
     return m["wins_by_territory"] / m["matches"] + m["model_mean_territory"] - m["baseline_mean_territory"]
+
+
+def objective(m):
+    return game_objective(m) + .65*(m.get("model_mean_quality",0)-m.get("baseline_mean_quality",0))
 
 
 def promotion(report):
@@ -89,7 +94,24 @@ def promotion(report):
     wins_ok = wins >= losses + max(2, math.ceil(.04 * duel["matches"]))
     territory_ok = duel["model_mean_territory"] >= duel["baseline_mean_territory"] + .01
     benchmark_ok = objective(current) >= objective(incumbent) - .05
-    return wins_ok and territory_ok and benchmark_ok, {
+    accepted = wins_ok and territory_ok and benchmark_ok
+    extra = {}
+    if all("model_mean_quality" in m and "baseline_mean_quality" in m for m in (duel,current,incumbent)):
+        q_duel=duel["model_mean_quality"]-duel["baseline_mean_quality"]
+        q_bench=current["model_mean_quality"]-incumbent["model_mean_quality"]
+        territory_delta=duel["model_mean_territory"]-duel["baseline_mean_territory"]
+        competitive=wins>=losses-max(1,math.ceil(.06*duel["matches"])) and territory_delta>=-.035
+        benchmark_ok=game_objective(current)>=game_objective(incumbent)-.08
+        quality_ok=q_bench>=-.05 and q_duel>=-.05
+        development_improved=q_duel>=.04 and q_bench>=.02
+        accepted=competitive and benchmark_ok and quality_ok and ((wins_ok and territory_delta>=-.015) or development_improved)
+        extra=dict(candidate_quality=current["model_mean_quality"],champion_quality=incumbent["model_mean_quality"],
+                   candidate_farm_density=current.get("model_mean_farm_density"),champion_farm_density=incumbent.get("model_mean_farm_density"),
+                   candidate_fortified_border=current.get("model_mean_fortified_border"),champion_fortified_border=incumbent.get("model_mean_fortified_border"),
+                   candidate_economy=current.get("model_mean_economy"),champion_economy=incumbent.get("model_mean_economy"),
+                   candidate_farms_built=current.get("model_farms_built_per_100_rounds"),candidate_towers_built=current.get("model_towers_built_per_100_rounds"),
+                   quality_delta=q_bench,competitive=competitive,development_improved=development_improved,quality_ok=quality_ok)
+    return accepted, {**extra,
         "duel_wins": wins, "duel_losses": losses, "duel_ties": duel["ties"],
         "duel_candidate_territory": duel["model_mean_territory"],
         "duel_champion_territory": duel["baseline_mean_territory"],
@@ -133,7 +155,7 @@ def finish_cycle(root, state, run):
     save_json(root / "state.json", state)
     record(root, dict(event="completed", run=run.name, promoted=accepted, candidate_sha256=candidate_hash,
                       champion_sha256=state["champion_sha256"], total_ppo_games=state["ppo_games"],
-                      total_ppo_samples=state["ppo_samples"], **details))
+                      total_ppo_samples=state["ppo_samples"], profile=meta.get("profile"), **details))
     print("Current champion:", root / "champion.bin", flush=True)
 
 
@@ -231,6 +253,12 @@ def train(args):
             save_json(statefile, state)
             record(root, {"event": "initialized", "champion_sha256": h})
         recover(root, state)
+        settings=profiles.preset(args.profile) if args.profile else profiles.load(root)
+        for key in ("games","rounds","validation","test","teacher_games","rules","diplomacy","fog","opponents"):
+            value=getattr(args,key)
+            if value is not None:settings[key]=value
+        if args.large_maps:settings["maps"]=sorted(set(settings["maps"]+[9,16]))
+        profiles.save(root,settings)
         for tool in (args.gradle, "java"):
             if not shutil.which(tool):
                 raise SystemExit(f"Missing command: {tool}. Install JDK 17 and Gradle 8.7.")
@@ -242,23 +270,24 @@ def train(args):
         completed = 0
         while args.cycles == 0 or completed < args.cycles:
             wait_browser_pause(root)
+            settings=profiles.load(root)
             name = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(4)
             run = root / "runs" / name
             run.mkdir()
             seed = secrets.randbelow(98_999_999) + 1
             copy_model(root / "working-policy.bin", run / "start-policy.bin")
             copy_model(root / "champion.bin", run / "reference-policy.bin")
-            save_json(run / "config.json", {"games": args.games, "seed": seed,
+            save_json(run / "config.json", {"games": settings["games"], "seed": seed,
                 "champion_sha256": model_hash(run / "reference-policy.bin"), "start_sha256": model_hash(run / "start-policy.bin"),
-                "rounds": args.rounds, "validation_games": args.validation, "test_games": args.test,
-                "large_maps": args.large_maps})
+                "rounds": settings["rounds"], "validation_games": settings["validation"], "test_games": settings["test"],
+                "large_maps": any(x>=9 for x in settings["maps"]), "profile": settings})
             state["active"] = name
             save_json(statefile, state)
             env = os.environ.copy()
             env.update(RESUME_MODEL=str(run / "start-policy.bin"), REFERENCE_MODEL=str(run / "reference-policy.bin"),
-                       TEACHER_GAMES="0", PPO_GAMES=str(args.games), TRAIN_SEED=str(seed),
-                       VALIDATION_GAMES=str(args.validation), TEST_GAMES=str(args.test), MAX_MINUTES=str(args.max_minutes),
-                       ROUND_LIMIT=str(args.rounds), LARGE_MAPS="1" if args.large_maps else "0",
+                       TEACHER_GAMES=str(settings["teacher_games"]), NEURAL_TRAIN_PROFILE=json.dumps(settings), PPO_GAMES=str(settings["games"]), TRAIN_SEED=str(seed),
+                       VALIDATION_GAMES=str(settings["validation"]), TEST_GAMES=str(settings["test"]), MAX_MINUTES=str(args.max_minutes),
+                       ROUND_LIMIT=str(settings["rounds"]), LARGE_MAPS="1" if any(x>=9 for x in settings["maps"]) else "0",
                        JAVA_HEAP=args.heap, GRADLE_BIN=args.gradle, ALSOFT_DRIVERS="null",
                        NEURAL_WATCH_FILE=str(root / ".monitor-heartbeat"),
                        NEURAL_PAUSE_REQUEST=str(root / ".play-pause"), NEURAL_PAUSE_ACK=str(root / ".play-pause-ack.json"),
@@ -270,7 +299,7 @@ def train(args):
                 cmd = ["xvfb-run", "-a"] + cmd
             if args.nice:
                 cmd = ["nice", "-n", str(args.nice)] + cmd
-            print(f"\n=== {name} | {args.games} new games | seed {seed} ===", flush=True)
+            print(f"\n=== {name} | {settings['games']} new games | {settings['name']} / {settings['rules']} | seed {seed} ===", flush=True)
             result = execute(cmd, env)
             if result != 0:
                 print(f"Training stopped with status {result}; restart to recover progress from {run}", file=sys.stderr)
@@ -286,10 +315,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=Path.home()/".local/share/antiyoy-training")
     parser.add_argument("--cycles", type=int, default=0, help="0 = unlimited")
-    parser.add_argument("--games", type=int, default=192, help="PPO matches per cycle (multiple of 4)")
-    parser.add_argument("--rounds", type=int, default=96, help="max national rounds per match")
-    parser.add_argument("--validation", type=int, default=24, help="validation matches per checkpoint (even)")
-    parser.add_argument("--test", type=int, default=48, help="new heldout and direct duel matches per series (even)")
+    parser.add_argument("--games", type=int, default=None, help="PPO matches per cycle (multiple of 4)")
+    parser.add_argument("--rounds", type=int, default=None, help="max national rounds per match")
+    parser.add_argument("--validation", type=int, default=None, help="validation matches per checkpoint (even)")
+    parser.add_argument("--test", type=int, default=None, help="new heldout and direct duel matches per series (even)")
+    parser.add_argument("--profile",choices=profiles.WEIGHTS,help="apply a training preset; unspecified options persist between runs")
+    parser.add_argument("--teacher-games",type=int,help="expert demonstration games in each cycle, multiple of 4")
+    parser.add_argument("--rules",choices=("classic","extended","mixed"))
+    parser.add_argument("--diplomacy",action=argparse.BooleanOptionalAction,default=None)
+    parser.add_argument("--fog",action=argparse.BooleanOptionalAction,default=None)
+    parser.add_argument("--opponents",choices=("mixed","self-play","grandmaster"))
     parser.add_argument("--large-maps", action="store_true", help="include occasional HUGE/GRAND training maps")
     parser.add_argument("--heap", default="3g", help="Java heap, e.g. 3g or 6g")
     parser.add_argument("--nice", type=int, default=10, help="CPU niceness 0–19")
@@ -303,10 +338,12 @@ def main():
     if args.check_model:
         print(model_hash(args.check_model))
         return 0
-    if args.cycles < 0 or args.games < 8 or args.games % 4 or args.games > 10000 or not 1 <= args.rounds <= 600 or args.validation < 8 or args.validation % 2 or args.test < 8 or args.test % 2 or not 0 <= args.nice <= 19 or not 0 <= args.max_minutes <= 1440 or args.pause < 0:
+    if args.cycles < 0 or not 0 <= args.nice <= 19 or not 0 <= args.max_minutes <= 1440 or args.pause < 0:
         parser.error("invalid training options")
     try:
         return train(args)
+    except ValueError as exc:
+        parser.error(str(exc))
     except KeyboardInterrupt:
         print("\nTraining stopped. Existing checkpoint and run history retained.", flush=True)
         return 130

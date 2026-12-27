@@ -146,7 +146,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xvfb libgl1-mesa-dri
       - name: Continuous trainer recovery tests
-        run: python3 extended-build/tests/test_continuous.py assets/ai/neural-policy.bin
+        run: |
+          python3 extended-build/tests/test_continuous.py assets/ai/neural-policy.bin
+          python3 extended-build/tests/test_profile.py
+          javac -d "$RUNNER_TEMP/reward-test" core/src/yio/tro/antiyoy/ai/neural/TrainingReward.java extended-build/tests/TrainingRewardTest.java
+          java -cp "$RUNNER_TEMP/reward-test" TrainingRewardTest
       - name: Two real consecutive training cycles and live browser telemetry
         run: |
           python3 extended-build/tests/test_monitor.py --integration "$RUNNER_TEMP/antiyoy-train-smoke"

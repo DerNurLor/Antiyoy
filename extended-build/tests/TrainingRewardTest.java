@@ -1,0 +1,18 @@
+import yio.tro.antiyoy.ai.neural.TrainingReward;
+public class TrainingRewardTest {
+    static void check(boolean v){if(!v)throw new AssertionError();}
+    static TrainingReward.State country(){
+        TrainingReward.State s=new TrainingReward.State(100);s.land=30;s.provinces=1;s.profit=10;s.cash=35;s.borderWeight=20;s.enemyLand=40;s.enemyArmy=10;return s;
+    }
+    public static void main(String[] args){
+        TrainingReward r=TrainingReward.balanced();
+        TrainingReward.State a=country(),b=country();
+        b.farms=5;check(r.potential(b)>r.potential(a));double developed=r.potential(b);b.farms=15;check(r.potential(b)-developed<.2);
+        b=country();b.fortifiedWeight=15;b.protectedWeight=15;check(r.potential(b)>r.potential(a));
+        b=country();b.profit=-30;b.cash=0;b.insolvent=1;b.army=20;check(r.potential(b)<r.potential(a));
+        b=country();b.enemyArmy=5;b.enemyLand=35;check(r.combatReward(a,b)>0);
+        b=country();b.land=20;a.army=5;b.army=1;check(r.combatReward(a,b)<0);
+        check(r.terminal(a,true,2)>r.terminal(a,false,2));
+        System.out.println("TRAINING REWARD TEST PASS");
+    }
+}
