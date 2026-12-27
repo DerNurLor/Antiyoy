@@ -47,6 +47,19 @@ public final class DesktopSmokeLauncher {
                 SettingsManager.musicEnabled = false;
                 SettingsManager.replaysEnabled = false;
                 MusicManager.getInstance().stop();
+                if(mode.equals("neural-world")){
+                    try{
+                        java.io.File f=java.io.File.createTempFile("antiyoy-import", ".bin");
+                        java.nio.file.Files.write(f.toPath(),Gdx.files.internal(yio.tro.antiyoy.ai.neural.NeuralRuntime.ASSET).readBytes());
+                        yio.tro.antiyoy.ai.neural.NeuralRuntime.configureImport(f,null,null);
+                        if(yio.tro.antiyoy.ai.neural.NeuralRuntime.checkpointSource()!=2)throw new AssertionError("Imported model not selected");
+                        java.nio.file.Files.write(f.toPath(),new byte[]{1,2,3});
+                        yio.tro.antiyoy.ai.neural.NeuralRuntime.configureImport(f,null,null);
+                        if(yio.tro.antiyoy.ai.neural.NeuralRuntime.checkpointSource()!=1)throw new AssertionError("Packaged fallback not selected");
+                        f.delete();yio.tro.antiyoy.ai.neural.NeuralRuntime.configureImport(null,null,null);
+                        System.out.println("ENGINE PASS: imported checkpoint and corrupted checkpoint fallback");
+                    }catch(java.io.IOException e){throw new RuntimeException(e);}
+                }
                 LoadingParameters p = LoadingParameters.getInstance();
                 p.loadingType = LoadingType.skirmish;
                 p.levelSize = (mode.equals("league")||mode.equals("doctrine")||mode.equals("easy")) ? LevelSize.SMALL : LevelSize.WORLD;

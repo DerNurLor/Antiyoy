@@ -1,0 +1,34 @@
+"""Pure filesystem and promotion-gate regression checks, independent of graphics."""
+import importlib.util
+import pathlib
+import sys
+import tempfile
+import json
+spec=importlib.util.spec_from_file_location('trainer',pathlib.Path(__file__).resolve().parents[1]/'train-forever.py')
+t=importlib.util.module_from_spec(spec);spec.loader.exec_module(t)
+source=pathlib.Path(sys.argv[1]).resolve();original_hash=t.model_hash(source)
+def metric(w,l,m,b):
+    return dict(matches=8,wins_by_territory=w,opponent_wins=l,ties=8-w-l,model_seats=8,baseline_seats=8,model_mean_territory=m,baseline_mean_territory=b)
+report=dict(head_to_head=metric(6,2,.65,.35),heldout_trained=metric(5,3,.6,.4),heldout_reference=metric(4,4,.5,.5),seed_override=321,ppo_games=8,ppo_samples=1234)
+assert t.promotion(report)[0]
+assert not t.promotion(dict(report,head_to_head=metric(2,6,.35,.65)))[0]
+assert not t.promotion(dict(report,heldout_trained=metric(0,8,.1,.9)))[0]
+with tempfile.TemporaryDirectory() as d:
+    root=pathlib.Path(d);run=root/'runs'/'test';run.mkdir(parents=True)
+    t.copy_model(source,root/'champion.bin');t.copy_model(source,root/'working-policy.bin')
+    t.copy_model(source,run/'progress-policy.bin')
+    t.save_json(run/'progress.json',dict(ppo_games=4,ppo_samples=777))
+    state=dict(active='test',completed_cycles=0,ppo_games=0,ppo_samples=0,rejections=0,champion_sha256=original_hash)
+    t.recover(root,state);assert not state['active'] and state['ppo_games']==4 and state['ppo_samples']==777
+    assert t.model_hash(root/'champion.bin')==original_hash
+    broken=root/'invalid.bin';broken.write_bytes(source.read_bytes()[:-1])
+    try:t.copy_model(broken,root/'champion.bin')
+    except ValueError:pass
+    else:raise AssertionError('Accepted malformed model')
+    assert t.model_hash(root/'champion.bin')==original_hash
+    state['active']='test';t.save_json(run/'config.json',dict(seed=321,games=8,champion_sha256=original_hash))
+    t.copy_model(source,run/'neural-policy.bin')
+    t.save_json(run/'neural-training-report.json',dict(report,head_to_head=metric(2,6,.35,.65)))
+    t.finish_cycle(root,state,run);assert state['completed_cycles']==1 and state['rejections']==1 and state['ppo_games']==12
+    assert t.model_hash(root/'champion.bin')==original_hash
+print('CONTINUOUS RECOVERY AND PROMOTION TEST PASS')

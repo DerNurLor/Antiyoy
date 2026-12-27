@@ -24,9 +24,16 @@ tasks.register('trainNeural', JavaExec) {
     classpath = sourceSets.main.runtimeClasspath
     mainClass = 'yio.tro.antiyoy.NeuralTrainingLauncher'
     workingDir = new File(original, 'assets')
-    jvmArgs '-Xmx2g'
+    jvmArgs('-Xmx' + providers.gradleProperty('neuralHeap').getOrElse('2g'))
     args providers.gradleProperty('neuralOutput').getOrElse(new File(original, 'extended-build/dist').absolutePath),
         providers.gradleProperty('teacherGames').getOrElse('48'),
         providers.gradleProperty('ppoGames').getOrElse('192'),
-        providers.gradleProperty('resumeModel').getOrElse('')
+        providers.gradleProperty('resumeModel').getOrElse(''),
+        providers.gradleProperty('referenceModel').getOrElse(''),
+        providers.gradleProperty('trainingSeed').getOrElse('0'),
+        providers.gradleProperty('validationGames').getOrElse('24'),
+        providers.gradleProperty('testGames').getOrElse('24'),
+        providers.gradleProperty('maxMinutes').getOrElse('20'),
+        providers.gradleProperty('roundLimit').getOrElse('0'),
+        providers.gradleProperty('largeMaps').getOrElse('0')
 }

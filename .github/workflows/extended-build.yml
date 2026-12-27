@@ -145,7 +145,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb libgl1-mesa-dri
+      - name: Continuous trainer recovery tests
+        run: python3 extended-build/tests/test_continuous.py assets/ai/neural-policy.bin
+      - name: Two real consecutive training cycles
+        run: |
+          python3 extended-build/train-forever.py --data-dir "$RUNNER_TEMP/antiyoy-train-smoke" --cycles 2 --games 8 --rounds 12 --validation 8 --test 8 --nice 0 --heap 2g
+          python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); assert s["completed_cycles"]==2 and s["ppo_games"]==16 and s["ppo_samples"]>0; print("CONTINUOUS PASS",s)' "$RUNNER_TEMP/antiyoy-train-smoke/state.json"
+          python3 extended-build/train-forever.py --check-model "$RUNNER_TEMP/antiyoy-train-smoke/champion.bin"
       - name: Neural WORLD actual inference
+        if: always()
         run: xvfb-run -a bash extended-build/run-engine.sh "$GITHUB_WORKSPACE" neural-world
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
@@ -210,8 +218,15 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
-            adb install -r apk/Antiyoy-Extended-v0.6.0-debug.apk
+            adb install -r apk/Antiyoy-Extended-v0.6.1-debug.apk
             adb shell am start -W -n yio.tro.antiyoy.extended.living/yio.tro.antiyoy.extended.AndroidLauncher
             sleep 12
+            adb shell pidof yio.tro.antiyoy.extended.living
+            unzip -p apk/Antiyoy-Extended-v0.6.1-debug.apk assets/ai/neural-policy.bin > /tmp/antiyoy-model.bin
+            adb exec-in "run-as yio.tro.antiyoy.extended.living sh -c 'mkdir -p files/ai && cat > files/ai/neural-policy.bin.tmp && mv files/ai/neural-policy.bin.tmp files/ai/neural-policy.bin'" < /tmp/antiyoy-model.bin
+            test "$(sha256sum /tmp/antiyoy-model.bin | cut -d' ' -f1)" = "$(adb shell 'run-as yio.tro.antiyoy.extended.living sha256sum files/ai/neural-policy.bin' | cut -d' ' -f1 | tr -d '\r')"
+            adb shell am force-stop yio.tro.antiyoy.extended.living
+            adb shell am start -W -n yio.tro.antiyoy.extended.living/yio.tro.antiyoy.extended.AndroidLauncher
+            sleep 5
             adb shell pidof yio.tro.antiyoy.extended.living
             adb logcat -d -t 250 | grep -E 'AndroidRuntime|FATAL EXCEPTION|Antiyoy' || true

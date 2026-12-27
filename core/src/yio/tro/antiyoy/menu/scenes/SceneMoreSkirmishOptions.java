@@ -94,6 +94,22 @@ public class SceneMoreSkirmishOptions extends AbstractScene{
         aiStyleSlider.setLiteralTitle(ModLabels.get("AI personalities","Характеры ИИ"));
         aiStyleSlider.setValueIndex(Math.max(0,Math.min(5,Gdx.app.getPreferences("skirmish").getInteger("ai_style",0))));
         aiStyleSlider.appear();
+        if(yio.tro.antiyoy.ai.neural.NeuralRuntime.canImport()){
+            int source=yio.tro.antiyoy.ai.neural.NeuralRuntime.checkpointSource();
+            String description=source==yio.tro.antiyoy.ai.neural.NeuralRuntime.SOURCE_IMPORTED
+                ?ModLabels.get("Custom neural model","Своя нейросеть")
+                :source==yio.tro.antiyoy.ai.neural.NeuralRuntime.SOURCE_PACKAGED
+                ?ModLabels.get("Built-in neural model","Встроенная нейросеть")
+                :ModLabels.get("Model unavailable","Модель отсутствует");
+            ButtonYio status=buttonFactory.getButton(generateRectangle(.05,.25,.90,.075),73308,description);
+            status.setTouchable(false);status.setAnimation(Animation.up);
+            ButtonYio load=buttonFactory.getButton(generateRectangle(.05,.15,.90,.075),73309,ModLabels.get("Import neural model","Загрузить модель"));
+            load.setAnimation(Animation.up);
+            load.setReaction(new Reaction(){@Override public void perform(ButtonYio b){yio.tro.antiyoy.ai.neural.NeuralRuntime.requestImport();}});
+            ButtonYio reset=buttonFactory.getButton(generateRectangle(.05,.055,.90,.075),73310,ModLabels.get("Restore built-in model","Вернуть встроенную модель"));
+            reset.setAnimation(Animation.up);
+            reset.setReaction(new Reaction(){@Override public void perform(ButtonYio b){yio.tro.antiyoy.ai.neural.NeuralRuntime.requestReset();}});
+        }
         menuControllerYio.endMenuCreation();
     }
 

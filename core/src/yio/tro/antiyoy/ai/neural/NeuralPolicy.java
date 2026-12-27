@@ -11,6 +11,7 @@ public final class NeuralPolicy {
     public static final int BUY_HOLD=0, BUY_FIRST=1, MOVE_HOLD=8, MOVE_FIRST=9, TAX_FIRST=13, BANK_FIRST=16;
     static final int W1=0, B1=INPUTS*HIDDEN, W2=B1+HIDDEN, B2=W2+HIDDEN*OUTPUTS, N=B2+OUTPUTS;
     private static final int MAGIC=0x41594e32;
+    public static final int MODEL_BYTES=16+N*4+8;
     private final float[] weights;
     public NeuralPolicy(long seed){
         weights=new float[N]; Random rnd=new Random(seed);

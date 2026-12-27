@@ -1,20 +1,37 @@
 package yio.tro.antiyoy.ai.neural;
 
 import com.badlogic.gdx.Gdx;
-import java.io.InputStream;
+import java.io.*;
 import java.util.*;
 
-/** Android only reads the packaged model; the desktop training harness explicitly installs a session. */
+/** Verified packaged or privately imported weights. Desktop training installs an explicit session. */
 public final class NeuralRuntime {
     private static NeuralPolicy packaged;
     private static boolean tried;
+    public static final int SOURCE_UNAVAILABLE=0,SOURCE_PACKAGED=1,SOURCE_IMPORTED=2;
+    private static int source=SOURCE_UNAVAILABLE;
+    private static File importedFile;
+    private static Runnable importAction,resetAction;
+    public static synchronized void configureImport(File file,Runnable open,Runnable reset){
+        importedFile=file;importAction=open;resetAction=reset;packaged=null;tried=false;source=SOURCE_UNAVAILABLE;
+    }
+    public static boolean canImport(){return importAction!=null;}
+    public static void requestImport(){if(importAction!=null)importAction.run();}
+    public static void requestReset(){if(resetAction!=null)resetAction.run();}
+    public static synchronized int checkpointSource(){packaged();return source;}
     public static final String ASSET="ai/neural-policy.bin";
     public static Session session;
     private NeuralRuntime(){}
-    public static NeuralPolicy packaged(){
+    public static synchronized NeuralPolicy packaged(){
         if(!tried){
             tried=true;
-            try(InputStream s=Gdx.files.internal(ASSET).read()){packaged=NeuralPolicy.read(s);}
+            if(importedFile!=null&&importedFile.isFile()){
+                try(InputStream s=new FileInputStream(importedFile)){
+                    if(importedFile.length()!=NeuralPolicy.MODEL_BYTES)throw new IOException("Wrong model size");
+                    packaged=NeuralPolicy.read(s);source=SOURCE_IMPORTED;return packaged;
+                }catch(Exception e){System.err.println("Custom neural checkpoint rejected: "+e.getMessage());}
+            }
+            try(InputStream s=Gdx.files.internal(ASSET).read()){packaged=NeuralPolicy.read(s);source=SOURCE_PACKAGED;}
             catch(Exception e){System.err.println("Neural checkpoint is unavailable: "+e.getMessage());}
         }
         return packaged;
@@ -23,7 +40,7 @@ public final class NeuralRuntime {
     /** A match's frozen actors; trainable sampled decisions kept separate from teacher/frozen opponents. */
     public static final class Session{
         public final NeuralPolicy main,frozen;
-        public final int[] seats; // 0 baseline, 1 learner, 2 previous checkpoint, 3 teacher, 4 validation
+        public final int[] seats; // 0 baseline, 1 learner, 2 previous checkpoint, 3 teacher, 4 validation, 5 frozen validation
         private final ArrayList<NeuralPolicy.Step>[] paths;
         private final double[] prior;
         private final boolean[] started;
@@ -46,10 +63,12 @@ public final class NeuralRuntime {
             prior[f]=score;started[f]=true;boundary[f]=path.size();turnNumber[f]++;
         }
         public int decide(int f,float[] x,int mask,int teacherAction){
-            NeuralPolicy p=seats[f]==2&&frozen!=null?frozen:main;
-            double temperature=seats[f]==4?.7:1;
+            if((seats[f]==2||seats[f]==5)&&frozen==null)throw new IllegalStateException("Missing frozen model");
+            NeuralPolicy p=seats[f]==2||seats[f]==5?frozen:main;
+            boolean evaluation=seats[f]==4||seats[f]==5;
+            double temperature=evaluation?.7:1;
             NeuralPolicy.Output o=p.forward(x,mask,temperature);
-            int action=teacher(f)&&teacherAction>=0&&(mask&(1<<teacherAction))!=0?teacherAction:seats[f]==4?NeuralPolicy.greedy(o,mask):NeuralPolicy.sample(o,mask,rnd);
+            int action=teacher(f)&&teacherAction>=0&&(mask&(1<<teacherAction))!=0?teacherAction:evaluation?NeuralPolicy.greedy(o,mask):NeuralPolicy.sample(o,mask,rnd);
             if(records(f)&&Integer.bitCount(mask)>1){
                 NeuralPolicy.Step step=new NeuralPolicy.Step(x,mask,action,o);
                 step.turn=turnNumber[f];step.teacherAction=teacherAction;
