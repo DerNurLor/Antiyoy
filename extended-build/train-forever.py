@@ -241,6 +241,8 @@ def train(args):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise SystemExit("Training is already running in this directory.")
+        # A previous compiled browser runtime may be stale after a git pull.
+        (root / ".play-runtime" / "protocol.txt").unlink(missing_ok=True)
         statefile = root / "state.json"
         if statefile.exists():
             state = read_json(statefile)

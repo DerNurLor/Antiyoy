@@ -157,6 +157,7 @@ public final class NeuralTrainingLauncher {
                 java.nio.file.Files.createDirectories(dir.toPath());
                 java.nio.file.Files.writeString(dir.toPath().resolve("classpath.txt"),System.getProperty("java.class.path"));
                 java.nio.file.Files.writeString(dir.toPath().resolve("java.txt"),System.getProperty("java.home")+File.separator+"bin"+File.separator+"java");
+                java.nio.file.Files.writeString(dir.toPath().resolve("protocol.txt"),Integer.toString(BrowserPlayLauncher.PLAY_PROTOCOL));
             }catch(IOException e){System.err.println("Browser runtime metadata unavailable: "+e);}
         }
         private boolean pauseForBrowser(){

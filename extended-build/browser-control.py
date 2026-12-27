@@ -13,6 +13,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
+PLAY_PROTOCOL = 2
 spec = importlib.util.spec_from_file_location("training_weights", HERE/"train-forever.py")
 weights = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(weights)
@@ -56,6 +57,7 @@ class Controller:
         self.error = None
         self.model = None
         self.model_hash = None
+        self.model_source = None
         self.generation = 0
         self.thread = threading.Thread(target=self.renew, daemon=True)
         self.thread.start()
@@ -98,6 +100,33 @@ class Controller:
             if p.is_file():return p
         return self.root/"working-policy.bin"
 
+    def selected_path(self, source):
+        path = self.root/"champion.bin" if source == "champion" else self.snapshot()
+        if not path.is_file():
+            raise ValueError(f"Выбранная модель отсутствует: {path.name}. Автоматическая подмена отключена.")
+        return path
+
+    def verified_game(self):
+        # The Java process, not the Python copy operation, must attest to loaded weights.
+        if not self.session or not self.process or self.process.poll() is not None:
+            return None
+        game = read(self.session/"game.json")
+        if game is None:
+            return None
+        fields=("policy_decisions","ai_decisions","spatial_decisions","executed_actions","end_turns","invalid_actions")
+        if (not isinstance(game, dict) or game.get("play_protocol") != PLAY_PROTOCOL
+                or game.get("loaded_model_sha256") != self.model_hash
+                or game.get("model_verified") is not True or game.get("policy_format") != "AYN4"
+                or game.get("neural_bots") != game.get("bots")
+                or any(type(game.get(k)) is not int or game[k] < 0 for k in fields)
+                or game["policy_decisions"] != game["ai_decisions"] + game["spatial_decisions"]
+                or game["executed_actions"] + game["end_turns"] > game["ai_decisions"]
+                or game["invalid_actions"] != 0):
+            self.error = "Движок не подтвердил точную модель. Партия остановлена; обнови и перезапусти тренер и монитор."
+            self.stop_game()
+            return None
+        return game
+
     def state(self):
         with self.lock:
             if self.process is not None and self.process.poll() is not None:
@@ -105,11 +134,12 @@ class Controller:
                     code=self.process.returncode
                     self.error=f"Игра завершилась (код {code}). Можно продолжить обучение или начать новую партию."
                 self.process=None
-            game=read(self.session/"game.json") if self.session else None
+            game=self.verified_game()
             return {"requested":bool(self.token),"paused":self.paused(),"launching":self.launching,
                     "playing":bool(self.process),"session":self.session.name if self.session else None,
-                    "frame":bool(self.process and self.session and (self.session/"frame.jpg").is_file()),
-                    "game":game,"model":self.model,"model_sha256":self.model_hash,"error":self.error,
+                    "frame":bool(game and self.session and (self.session/"frame.jpg").is_file()),
+                    "game":game,"model":self.model,"model_sha256":self.model_hash,"model_source":self.model_source,
+                    "model_verified":game is not None,"error":self.error,
                     "control_token":self.control_token}
 
     def pause(self):
@@ -128,7 +158,7 @@ class Controller:
             if self.launching or (self.process and self.process.poll() is None):
                 raise ValueError("A browser match is already active")
             self.request_pause()
-            self.launching=True;self.error=None;self.model=source;self.model_hash=None
+            self.launching=True;self.error=None;self.model=source;self.model_hash=None;self.model_source=None
             self.session=None
             self.generation+=1;generation=self.generation
             threading.Thread(target=self.launch,args=(source,size,bots,generation,rules,diplomacy,fog),daemon=True).start()
@@ -145,13 +175,14 @@ class Controller:
             with self.lock:
                 if generation!=self.generation or self.done.is_set():return
                 root=self.root
-                path=root/"champion.bin" if source=="champion" else self.snapshot()
-                if not path.is_file():
-                    if source=="current":path=root/"champion.bin"
-                    if not path.is_file():path=REPO/"assets/ai/neural-policy.bin"
+                path=self.selected_path(source)
+                expected=weights.model_hash(path)
                 session=root/"play-sessions"/secrets.token_hex(10)
                 session.mkdir(parents=True)
                 model=session/"model.bin";self.model_hash=weights.copy_model(path,model)
+                if self.model_hash != expected:
+                    raise RuntimeError("Выбранная модель изменилась во время копирования")
+                self.model_source=str(path.relative_to(root))
                 (session/"input.log").touch();(session/"lease").touch()
                 self.session=session
                 seed=secrets.randbelow(99000000)+1
@@ -161,13 +192,14 @@ class Controller:
                 try:
                     candidate=(runtime/"classpath.txt").read_text().strip()
                     executable=(runtime/"java.txt").read_text().strip()
-                    if Path(executable).is_file() and any((Path(p)/"yio/tro/antiyoy/BrowserPlayLauncher.class").is_file() for p in candidate.split(os.pathsep)):
+                    protocol=(runtime/"protocol.txt").read_text().strip()
+                    if active_training(root) and protocol==str(PLAY_PROTOCOL) and Path(executable).is_file() and any((Path(p)/"yio/tro/antiyoy/BrowserPlayLauncher.class").is_file() for p in candidate.split(os.pathsep)):
                         cp=candidate;java=executable
                 except OSError:pass
                 if cp:
                     cmd=[java,"-Xmx1g","-Djava.awt.headless=true","-cp",cp,"yio.tro.antiyoy.BrowserPlayLauncher"]+args
                 elif active_training(root):
-                    raise RuntimeError("Тренер запущен без новой версии браузерного движка. Останови его и обнови проект.")
+                    raise RuntimeError("Тренер запущен со старым или неподтверждённым браузерным движком. Останови обучение, обнови ветку и запусти тренер заново.")
                 else:
                     gradle=shutil.which("gradle")
                     if not gradle:raise RuntimeError("Gradle не найден")
@@ -175,6 +207,7 @@ class Controller:
                          "-PplayDir="+args[0],"-PplayModel="+args[1],"-PplaySize="+args[2],"-PplayBots="+args[3],"-PplaySeed="+args[4],"-PplayRules="+args[5],"-PplayDiplomacy="+args[6],"-PplayFog="+args[7],"browserPlay"]
                 if not shutil.which("xvfb-run"):raise RuntimeError("Нужен xvfb-run (xorg-server-xvfb)")
                 env=os.environ.copy();env.setdefault("LIBGL_ALWAYS_SOFTWARE","1");env["ALSOFT_DRIVERS"]="null"
+                env["ANTIYOY_PLAY_MODEL_SHA256"]=self.model_hash
                 with (session/"game.log").open("wb") as out:
                     self.process=subprocess.Popen(["xvfb-run","-a"]+cmd,cwd=REPO/"assets",env=env,stdout=out,stderr=subprocess.STDOUT,start_new_session=True)
                 self.launching=False
@@ -193,12 +226,12 @@ class Controller:
             if not 0<=t<=6 or not 0<=p<=7 or not -1<=x<=539 or not 0<=y<=899:raise ValueError("Invalid input coordinates")
             lines.append(" ".join(str(a) for a in e)+"\n")
         with self.lock:
-            if not self.process or self.process.poll() is not None or not self.session:return
+            if not self.verified_game():return
             with (self.session/"input.log").open("ab") as f:f.write("".join(lines).encode("ascii"))
 
     def frame(self):
         with self.lock:
-            if not self.session or not self.process or self.process.poll() is not None:return None
+            if not self.verified_game():return None
             try:
                 path=self.session/"frame.jpg"
                 if path.stat().st_size>4*1024*1024:return None
@@ -225,7 +258,7 @@ class Controller:
                 try:
                     if self.request.read_text().strip()==self.token:self.request.unlink()
                 except OSError:pass
-            self.token=None;self.error=None;self.session=None
+            self.token=None;self.error=None;self.session=None;self.model=None;self.model_hash=None;self.model_source=None
 
     def close(self):
         self.done.set()

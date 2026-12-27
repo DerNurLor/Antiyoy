@@ -10,6 +10,11 @@ import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration;
 import yio.tro.antiyoy.ai.Difficulty;
 import yio.tro.antiyoy.ai.master.AiNeural;
 import yio.tro.antiyoy.ai.neural.NeuralRuntime;
+import yio.tro.antiyoy.ai.neural.NeuralPolicy;
+import java.security.MessageDigest;
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.nio.charset.StandardCharsets;
 import yio.tro.antiyoy.gameplay.*;
 import yio.tro.antiyoy.gameplay.loading.*;
 import java.awt.image.BufferedImage;
@@ -20,7 +25,7 @@ import javax.imageio.ImageIO;
 
 /** Real desktop Antiyoy, rendered to a private browser session. No separate game simulation. */
 public final class BrowserPlayLauncher {
-    public static final int WIDTH=540,HEIGHT=900;
+    public static final int WIDTH=540,HEIGHT=900,PLAY_PROTOCOL=2;
     public static void main(String[] args){
         if(args.length!=5&&args.length!=8)throw new IllegalArgumentException("session, model, map size, opponents, seed");
         if(args.length==8&&Boolean.parseBoolean(args[6]))throw new IllegalArgumentException("Neural diplomacy is not implemented");
@@ -46,6 +51,38 @@ public final class BrowserPlayLauncher {
         long nextFrame;
         int eventCount;
         BufferedImage image;
+        NeuralPolicy checkedActor;
+        NeuralRuntime.Session playSession;
+        String modelSha256,modelFormat;
+        private void loadExactModel(){
+            try{
+                if(!NeuralPolicy.supportsSize(model.length()))throw new IOException("Wrong model size");
+                byte[] bytes=java.nio.file.Files.readAllBytes(model.toPath());
+                modelSha256=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+                String expected=System.getenv("ANTIYOY_PLAY_MODEL_SHA256");
+                if(expected==null||!expected.equals(modelSha256))throw new IOException("Model SHA-256 mismatch");
+                checkedActor=NeuralPolicy.read(new ByteArrayInputStream(bytes));
+                modelFormat=new String(bytes,0,4,StandardCharsets.US_ASCII);
+                // All bot seats use the *same* immutable, explicitly loaded instance.
+                // Evaluation seats do not record trajectories, update weights or consult the packaged model.
+                int[] seats=new int[bots+1];Arrays.fill(seats,4);seats[0]=0;
+                playSession=new NeuralRuntime.Session(checkedActor,null,seats,seed);
+                NeuralRuntime.session=playSession;
+                System.out.println("BROWSER MODEL VERIFIED: "+modelFormat+" "+modelSha256);
+            }catch(Exception e){throw new IllegalStateException("Selected model cannot be used",e);}
+        }
+        private int verifyActor(){
+            if(NeuralRuntime.session!=playSession||playSession==null||playSession.main!=checkedActor)
+                throw new IllegalStateException("Browser neural actor was changed");
+            int count=0;
+            for(int f=1;f<=bots;f++){
+                if(!(gameController.getAiList().get(f) instanceof AiNeural)||playSession.seats[f]!=4)
+                    throw new IllegalStateException("Non-neural bot in browser match");
+                count++;
+            }
+            return count;
+        }
+
         PlayGame(File dir,File model,int size,int bots,int seed,boolean extended,boolean diplomacy,boolean fog){this.extended=extended;this.diplomacy=diplomacy;this.fog=fog;this.dir=dir;this.model=model;this.size=size;this.bots=bots;this.seed=seed;}
         @Override public void render(){
             if(System.currentTimeMillis()-new File(dir,"lease").lastModified()>25000){Gdx.app.exit();return;}
@@ -54,21 +91,20 @@ public final class BrowserPlayLauncher {
             if(!started&&loadedResources&&gameController!=null&&gameView!=null){
                 SettingsManager.autosave=false;SettingsManager.soundEnabled=false;SettingsManager.musicEnabled=false;SettingsManager.replaysEnabled=false;
                 MusicManager.getInstance().stop();DebugFlags.testMode=false;
-                NeuralRuntime.configureImport(model,null,null);
-                if(NeuralRuntime.checkpointSource()!=NeuralRuntime.SOURCE_IMPORTED)throw new IllegalStateException("Selected model was not loaded");
+                loadExactModel();
                 LoadingParameters p=LoadingParameters.getInstance();p.loadingType=LoadingType.skirmish;p.playersNumber=1;p.fractionsQuantity=bots+1;
                 p.levelSize=size;p.colorOffset=0;p.difficulty=Difficulty.NEURAL;p.slayRules=false;p.extendedEconomy=extended;p.economyRevision=extended?3:0;
                 p.aiStyle=1;p.campaignLevelIndex=seed;p.diplomacy=diplomacy&&bots>1;p.fogOfWar=fog;p.treesPercentageIndex=2;p.genProvinces=1;
                 p.terrainSettings=new TerrainSettings(60,55,18,1,55);
                 YioGdxGame.random.setSeed(seed);gameController.random.setSeed(seed);
                 LoadingManager.getInstance().startGame(p);
-                for(int f=1;f<=bots;f++)if(!(gameController.getAiList().get(f) instanceof AiNeural))throw new AssertionError("Opponent is not neural");
+                verifyActor();
                 started=true;
                 try{input=new RandomAccessFile(new File(dir,"input.log"),"r");}
                 catch(IOException e){throw new RuntimeException(e);}
                 System.out.println("BROWSER PLAY START: human vs "+bots+" neural AI");
             }
-            if(started&&System.nanoTime()>=nextFrame){nextFrame=System.nanoTime()+125_000_000L;writeFrame();}
+            if(started&&System.nanoTime()>=nextFrame){verifyActor();nextFrame=System.nanoTime()+125_000_000L;writeFrame();}
         }
         private void readInput(){
             if(input==null)return;
@@ -106,13 +142,16 @@ public final class BrowserPlayLauncher {
                 if(!ImageIO.write(image,"jpg",tmp))throw new IOException("Missing JPEG encoder");
                 java.nio.file.Files.move(tmp.toPath(),dst.toPath(),StandardCopyOption.REPLACE_EXISTING);
                 long decisions=0;
-                for(int f=1;f<=bots&&f<gameController.getAiList().size();f++)if(gameController.getAiList().get(f) instanceof AiNeural)decisions+=((AiNeural)gameController.getAiList().get(f)).neuralDecisions;
+                for(int f=1;f<=bots;f++)decisions+=((AiNeural)gameController.getAiList().get(f)).neuralDecisions;
                 File meta=new File(dir,"game.json.tmp");
-                java.nio.file.Files.writeString(meta.toPath(),"{\"human\":1,\"bots\":"+bots+",\"seed\":"+seed+",\"tiles\":"+gameController.fieldManager.activeHexes.size()+",\"turn\":"+gameController.turn+",\"events\":"+eventCount+",\"ai_decisions\":"+decisions+",\"timestamp_ms\":"+System.currentTimeMillis()+"}");
+                java.nio.file.Files.writeString(meta.toPath(),"{\"human\":1,\"bots\":"+bots+",\"seed\":"+seed+",\"tiles\":"+gameController.fieldManager.activeHexes.size()+",\"turn\":"+gameController.turn+",\"events\":"+eventCount+",\"ai_decisions\":"+decisions+
+                    ",\"play_protocol\":"+PLAY_PROTOCOL+",\"model_verified\":true,\"loaded_model_sha256\":\""+modelSha256+"\",\"source_format\":\""+modelFormat+"\",\"policy_format\":\"AYN4\",\"neural_bots\":"+bots+
+                    ",\"policy_decisions\":"+playSession.decisions+",\"spatial_decisions\":"+playSession.spatialDecisions+",\"executed_actions\":"+playSession.executedActions+",\"end_turns\":"+playSession.endDecisions+",\"invalid_actions\":"+playSession.invalidActions+
+                    ",\"timestamp_ms\":"+System.currentTimeMillis()+"}");
                 java.nio.file.Files.move(meta.toPath(),new File(dir,"game.json").toPath(),StandardCopyOption.REPLACE_EXISTING);
             }catch(Exception e){System.err.println("Browser frame skipped: "+e.getMessage());}
             finally{if(p!=null)p.dispose();}
         }
-        @Override public void dispose(){try{if(input!=null)input.close();}catch(IOException ignored){}super.dispose();}
+        @Override public void dispose(){try{if(input!=null)input.close();}catch(IOException ignored){}if(NeuralRuntime.session==playSession)NeuralRuntime.session=null;super.dispose();}
     }
 }

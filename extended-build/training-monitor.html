@@ -81,7 +81,7 @@ button.primary:hover{background:#c2f2c5}button:disabled,select:disabled{opacity:
 <button class="primary" type="button" id="startPlay">Играть в браузере</button></div>
 <p id="playmessage">Обучение автоматически встанет на паузу перед началом партии.</p>
 <div id="playarea" hidden><div id="playframe"><img id="gameimage" alt="Игровой экран Antiyoy" draggable="false"><div id="gameempty">Запуск игры…</div></div>
-<div class="play-side"><h2>Управление</h2><p id="gameinfo">Ожидание запуска</p><p>Нажимай на клетки и кнопки игры. Перетаскивание двигает карту, колёсико мыши меняет масштаб. На сенсорном экране доступен жест двумя пальцами.</p><button id="gameback" type="button">Назад в меню (Esc)</button> <button id="endTurn" type="button">Закончить ход (Space)</button><p>Партия использует отдельную копию весов. Результат не изменяет обучаемую модель.</p><button class="primary" id="finishPlay" type="button">Закончить игру и продолжить обучение</button></div></div>
+<div class="play-side"><h2>Управление</h2><p id="gameinfo">Ожидание запуска</p><p id="modelproof" style="overflow-wrap:anywhere;font-size:12px;color:var(--muted)">Проверка модели…</p><p>Нажимай на клетки и кнопки игры. Перетаскивание двигает карту, колёсико мыши меняет масштаб. На сенсорном экране доступен жест двумя пальцами.</p><button id="gameback" type="button">Назад в меню (Esc)</button> <button id="endTurn" type="button">Закончить ход (Space)</button><p>Партия использует отдельную копию весов. Результат не изменяет обучаемую модель.</p><button class="primary" id="finishPlay" type="button">Закончить игру и продолжить обучение</button></div></div>
 </section>
 <details class="panel profile-panel" open><summary>Настройки обучения</summary>
 <small id="activeProfile">Текущий цикл: —</small>
@@ -260,9 +260,12 @@ function renderPlay(p){
  $('playarea').hidden=!active;$('gameempty').hidden=!!p.frame;
  $('playmessage').className=p.error?'error':'';
  set('playstatus',p.playing?'Игровая партия':p.launching?'Подготовка партии':p.paused?'Обучение приостановлено':waiting?'Ожидание безопасной паузы':'Обучение может продолжаться');
- set('playmessage',p.error|| (p.playing?'Обучение на паузе; в игре используется '+(p.model==='current'?'текущая модель':'проверенная лучшая модель')+'.':p.launching?'Ожидание паузы и запуска движка…':p.paused?'Можно начать партию или продолжить обучение.':waiting?'Тренер ждёт безопасной точки остановки…':'Обучение автоматически встанет на паузу перед началом партии.'));
+ set('playmessage',p.error|| (p.playing?(p.model_verified?'Модель подтверждена игровым движком: '+(p.model==='current'?'текущая':'лучшая')+'.':'Ожидание подтверждения весов игровым движком…'):p.launching?'Ожидание паузы и запуска движка…':p.paused?'Можно начать партию или продолжить обучение.':waiting?'Тренер ждёт безопасной точки остановки…':'Обучение автоматически встанет на паузу перед началом партии.'));
  if(p.game)set('gameinfo','Клеток: '+num(p.game.tiles)+' · Ход государства '+(p.game.turn+1)+' · Seed '+p.game.seed);
  else set('gameinfo','Ожидание запуска');
+ if(p.game&&p.model_verified){const g=p.game;
+   set('modelproof','Источник: '+p.model_source+' · '+g.source_format+(g.source_format!==g.policy_format?' → '+g.policy_format:'')+'. SHA-256: '+g.loaded_model_sha256+' · Нейросетевых ботов: '+g.neural_bots+' / '+g.bots+' · решений: '+num(g.policy_decisions)+' (целей: '+num(g.spatial_decisions)+') · действий: '+num(g.executed_actions)+' · ошибок: '+num(g.invalid_actions));
+ }else set('modelproof','Модель ещё не подтверждена игровым движком.');
  if(frameSession!==p.session){frameSession=p.session;if(frameURL)URL.revokeObjectURL(frameURL);frameURL=null;$('gameimage').removeAttribute('src');events=[];pointerSlots.clear()}
 }
 async function frameTick(){

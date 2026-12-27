@@ -1,6 +1,9 @@
 """Loopback HTTP regression, and optional real-engine two-cycle live observation."""
 import argparse
 import fcntl
+import hashlib
+import struct
+import zlib
 import importlib.util
 import json
 from pathlib import Path
@@ -72,6 +75,27 @@ def unit():
             assert request(base)["play"]["paused"] and (root/".play-pause").exists()
             post(base,"resume",token)
             assert not (root/".play-pause").exists()
+            for source in ("champion","current"):
+                post(base,"start",token,{"model":source,"size":1,"bots":1})
+                deadline=time.monotonic()+5
+                while time.monotonic()<deadline:
+                    missing=request(base)["play"]
+                    if missing["error"]:break
+                    time.sleep(.05)
+                else:raise AssertionError("Missing selected model did not fail")
+                assert "Автоматическая подмена отключена" in missing["error"] and not missing["playing"] and not missing["model_verified"]
+                post(base,"resume",token)
+            (root/"working-policy.bin").write_bytes(b"corrupted")
+            post(base,"start",token,{"model":"current","size":1,"bots":1})
+            deadline=time.monotonic()+5
+            while time.monotonic()<deadline:
+                rejected=request(base)["play"]
+                if rejected["error"]:break
+                time.sleep(.05)
+            else:raise AssertionError("Corrupt selected model did not fail")
+            assert "Incorrect AYN" in rejected["error"] and not rejected["playing"] and not rejected["model_verified"]
+            post(base,"resume",token)
+            (root/"working-policy.bin").unlink()
             with (root/".lock").open("w") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX|fcntl.LOCK_NB)
                 d = request(base)
@@ -133,6 +157,10 @@ def integration(root):
                             time.sleep(.25)
                         else:raise AssertionError("Browser match did not start")
                         assert paused["active_run"]==run and paused["running"] and play["game"]["human"]==1 and play["game"]["bots"]==1
+                        expected=hashlib.sha256((root/"runs"/run/"paused-policy.bin").read_bytes()).hexdigest()
+                        assert play["model_verified"] and play["model_source"]==f"runs/{run}/paused-policy.bin"
+                        assert play["game"]["loaded_model_sha256"]==play["model_sha256"]==expected
+                        assert hashlib.sha256((root/"play-sessions"/play["session"]/"model.bin").read_bytes()).hexdigest()==expected
                         frame=request(base,"/api/play/frame")
                         assert frame.startswith(b"\xff\xd8") and len(frame)>1000
                         (HERE/"dist").mkdir(exist_ok=True)
@@ -151,7 +179,9 @@ def integration(root):
                             if game.get("events",0)>=2 and game.get("turn")==0:post(base,"input",token,{"events":[[6,0,0,0]]})
                             time.sleep(.5)
                         else:raise AssertionError("Neural opponent did not respond to a human turn: "+str(game))
-                        print("BROWSER MATCH PASS: AI decisions",game["ai_decisions"],flush=True)
+                        assert game["policy_decisions"]==game["ai_decisions"]+game["spatial_decisions"]>0
+                        assert game["loaded_model_sha256"]==expected and game["invalid_actions"]==0
+                        print("BROWSER CURRENT CHECKPOINT PASS: exact paused SHA-256",expected,"policy decisions",game["policy_decisions"],flush=True)
                         profile=paused["profile"];profile["reward"]["defense"]=2.8;profile["events"]["farm_loss"]=.39;profile["name"]="custom"
                         req=Request(base+"/api/profile",data=json.dumps({"profile":profile}).encode(),headers={"Content-Type":"application/json","X-Antiyoy-Token":token},method="POST")
                         with urlopen(req,timeout=5) as response:assert json.load(response)["ok"]
@@ -197,9 +227,75 @@ def integration(root):
                 process.terminate();process.wait(timeout=45)
             httpd.shutdown();t.join()
 
+def proof_fixture(path, buy):
+    # Synthetic AYN4 test actors (not shipping weights). Hold actor always selects END;
+    # purchase actor prefers legal rank-1 recruit over END. All other weights are zero.
+    inputs,hidden,actions=896,64,19
+    bias=inputs*hidden+hidden+hidden*(actions+1)
+    count=bias+(actions+1)+24*(64+60)+24+24
+    coefficients=[0.0]*count
+    coefficients[bias]=8.0
+    if buy:coefficients[bias+1]=20.0
+    payload=struct.pack(">"+str(count)+"f",*coefficients)
+    path.write_bytes(struct.pack(">4I",0x41594e34,inputs,hidden,actions)+payload+struct.pack(">Q",zlib.crc32(payload)))
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def behavioral_proof(root):
+    root.mkdir(exist_ok=True,parents=True)
+    expected={
+        "champion":proof_fixture(root/"champion.bin",False),
+        "current":proof_fixture(root/"working-policy.bin",True),
+    }
+    # Keep terrain/starting provinces identical in the two matches.
+    original_randbelow=monitor.browser_control.secrets.randbelow
+    monitor.browser_control.secrets.randbelow=lambda n:12344
+    try:
+        with monitor.server(root,0) as httpd:
+            thread=threading.Thread(target=httpd.serve_forever,daemon=True);thread.start()
+            base=f"http://127.0.0.1:{httpd.server_port}"
+            token=request(base)["play"]["control_token"]
+            results={}
+            try:
+                for source in ("champion","current"):
+                    post(base,"start",token,{"model":source,"size":1,"bots":1})
+                    deadline=time.monotonic()+120
+                    while time.monotonic()<deadline:
+                        p=request(base)["play"]
+                        if p["error"]:raise AssertionError(p["error"])
+                        if p["frame"] and p["model_verified"]:break
+                        time.sleep(.25)
+                    else:raise AssertionError("Synthetic policy match failed to start")
+                    assert p["model_sha256"]==p["game"]["loaded_model_sha256"]==expected[source]
+                    assert p["model_source"]==("champion.bin" if source=="champion" else "working-policy.bin")
+                    deadline=time.monotonic()+20
+                    game=p["game"]
+                    while time.monotonic()<deadline:
+                        p=request(base)["play"]
+                        if p["error"]:raise AssertionError(p["error"])
+                        game=p["game"] or {}
+                        if game.get("end_turns",0)>=1 and (source=="champion" or game.get("executed_actions",0)>0):break
+                        if game.get("turn")==0:post(base,"input",token,{"events":[[6,0,0,0]]})
+                        time.sleep(.5)
+                    else:raise AssertionError("Synthetic model did not finish its turn: "+str(game))
+                    assert game["seed"]==12345 and game["loaded_model_sha256"]==expected[source]
+                    assert game["policy_decisions"]==game["ai_decisions"]+game["spatial_decisions"]>0
+                    assert game["invalid_actions"]==0 and game["neural_bots"]==1
+                    results[source]=game
+                    post(base,"resume",token)
+                assert results["champion"]["tiles"]==results["current"]["tiles"]
+                assert results["champion"]["executed_actions"]==0
+                assert results["current"]["executed_actions"]>0
+                print("BROWSER MODEL BEHAVIOR PROOF PASS:",json.dumps({k:{f:v[f] for f in ("loaded_model_sha256","seed","policy_decisions","executed_actions","end_turns")} for k,v in results.items()}),flush=True)
+            finally:
+                httpd.shutdown();thread.join()
+    finally:
+        monitor.browser_control.secrets.randbelow=original_randbelow
+
 
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("--integration",type=Path);args=p.parse_args()
     unit()
     if args.integration:
         integration(args.integration)
+        behavioral_proof(args.integration/"browser-model-proof")
