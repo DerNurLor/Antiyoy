@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 jobs:
-  android:
+  neural:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -25,6 +25,50 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+      - name: Prepare headless graphics
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libgl1-mesa-dri
+      - name: Train actor critic on real engine
+        run: xvfb-run -a bash extended-build/train-neural.sh "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/extended-build/dist/neural"
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          ALSOFT_DRIVERS: 'null'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: neural-training
+          path: extended-build/dist/neural/
+          if-no-files-found: warn
+  android:
+    needs: neural
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/assets/sound/music.ogg
+            !/assets/sound/music.mp3
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - uses: actions/download-artifact@v4
+        with:
+          name: neural-training
+          path: extended-build/trained-model
+      - name: Install learned weights
+        run: |
+          mkdir -p assets/ai
+          cp extended-build/trained-model/neural-policy.bin assets/ai/neural-policy.bin
+          sha256sum assets/ai/neural-policy.bin
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
         with:
@@ -47,6 +91,7 @@ jobs:
           path: extended-build/dist/
           if-no-files-found: warn
   engine:
+    needs: neural
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -65,11 +110,26 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+      - uses: actions/download-artifact@v4
+        with:
+          name: neural-training
+          path: extended-build/trained-model
+      - name: Install learned weights
+        run: |
+          mkdir -p assets/ai
+          cp extended-build/trained-model/neural-policy.bin assets/ai/neural-policy.bin
+          sha256sum assets/ai/neural-policy.bin
       - name: Prepare headless graphics
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb libgl1-mesa-dri
+      - name: Neural WORLD actual inference
+        run: xvfb-run -a bash extended-build/run-engine.sh "$GITHUB_WORKSPACE" neural-world
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          ALSOFT_DRIVERS: 'null'
       - name: Advanced AI gameplay
+        if: always()
         run: xvfb-run -a bash extended-build/run-engine.sh "$GITHUB_WORKSPACE" doctrine
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
@@ -128,7 +188,7 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
-            adb install -r apk/Antiyoy-Extended-v0.5.0-debug.apk
+            adb install -r apk/Antiyoy-Extended-v0.6.0-debug.apk
             adb shell am start -W -n yio.tro.antiyoy.extended.living/yio.tro.antiyoy.extended.AndroidLauncher
             sleep 12
             adb shell pidof yio.tro.antiyoy.extended.living

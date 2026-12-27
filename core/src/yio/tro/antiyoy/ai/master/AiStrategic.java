@@ -11,14 +11,14 @@ import yio.tro.antiyoy.gameplay.Obj;
 import yio.tro.antiyoy.gameplay.rules.GameRules;
 
 /** Strategic profiles use the original MasterAI legal movement and combat machinery. */
-public final class AiStrategic extends AiMaster {
+public class AiStrategic extends AiMaster {
     private final int mode;
-    private final AiDoctrine doctrine;
-    private final AiPersonality personality;
-    private final OpponentForecast forecast;
-    private double danger, exposed, towerScore, fortScore;
-    private int army, towers, farms, maxThreat;
-    private Hex towerSite, fortSite, farmSite, unitSite;
+    final AiDoctrine doctrine;
+    final AiPersonality personality;
+    final OpponentForecast forecast;
+    double danger, exposed, towerScore, fortScore;
+    int army, towers, farms, maxThreat;
+    Hex towerSite, fortSite, farmSite, unitSite;
     public int farmsBuilt, towersBuilt, fortsBuilt, recruitsBuilt, forecasts, plans;
     public AiPersonality getPersonality(){return personality;}
 
@@ -39,7 +39,7 @@ public final class AiStrategic extends AiMaster {
     }
 
     /** One deliberate credit decision per national turn. Never borrow to refinance overdue interest. */
-    private void manageBankLoan() {
+    void manageBankLoan() {
         CountryLedger ledger = GameRules.countryLedger;
         Province biggest = null, richest = null;
         long forecast = 0;
@@ -61,7 +61,7 @@ public final class AiStrategic extends AiMaster {
         }
     }
 
-    private void chooseFiscalPolicy() {
+    void chooseFiscalPolicy() {
         int best = FiscalPolicy.get(GameRules.fiscalPolicyCode, fraction);
         long bestScore = Long.MIN_VALUE;
         long treasury = 0;
@@ -108,7 +108,7 @@ public final class AiStrategic extends AiMaster {
         if (!currentProvince.usesExtendedEconomy()) profit = currentProvince.getProfit();
     }
 
-    private ResourceEconomy.Budget planningBudget;
+    ResourceEconomy.Budget planningBudget;
     private int planningCalls;
 
     @Override
@@ -117,7 +117,7 @@ public final class AiStrategic extends AiMaster {
         super.performForSingleProvince(province);
     }
 
-    private void surveyProvince() {
+    void surveyProvince() {
         forecast.invalidateRisk();
         danger=exposed=towerScore=fortScore=0;army=towers=farms=maxThreat=0;
         towerSite=fortSite=farmSite=unitSite=null;
@@ -160,7 +160,7 @@ public final class AiStrategic extends AiMaster {
                 spending.thirst=0;
                 if(spending.valid)updateSpendingThirst(spending);
             }
-            if(planningCalls++>=doctrine.searches)return;
+            if(!useLookahead() || planningCalls++>=doctrine.searches)return;
             boolean[] legal=new boolean[LookaheadPlanner.ACTIONS];legal[LookaheadPlanner.HOLD]=true;
             for(PossibleSpending spending:possibleSpendings) if(spending.valid && spending.thirst>=1)legal[planningAction(spending.psType)]=true;
             int[] upkeep=new int[4];
@@ -186,6 +186,8 @@ public final class AiStrategic extends AiMaster {
             }
         }finally{planningBudget=null;}
     }
+
+    boolean useLookahead(){return true;}
 
     private int planningAction(PsType type) {
         switch (type) {

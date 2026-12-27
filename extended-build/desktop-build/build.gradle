@@ -18,3 +18,14 @@ application {
 tasks.named('run', JavaExec) {
     workingDir = new File(original, 'assets')
 }
+
+// Same engine as the APK; only the training runner and optimizer are invoked here.
+tasks.register('trainNeural', JavaExec) {
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'yio.tro.antiyoy.NeuralTrainingLauncher'
+    workingDir = new File(original, 'assets')
+    jvmArgs '-Xmx2g'
+    args providers.gradleProperty('neuralOutput').getOrElse(new File(original, 'extended-build/dist').absolutePath),
+        providers.gradleProperty('teacherGames').getOrElse('24'),
+        providers.gradleProperty('ppoGames').getOrElse('96')
+}

@@ -99,6 +99,7 @@ public class Verify {
                         AiDoctrine easy=new AiDoctrine(Difficulty.EASY,AiPersonality.BALANCED);
                         AiDoctrine elite=new AiDoctrine(Difficulty.GRANDMASTER,AiPersonality.BALANCED);
                         check(elite.actions>easy.actions&&elite.radius>easy.radius&&elite.horizon>easy.horizon);
+                        check(AiDoctrine.tier(Difficulty.NEURAL)==AiDoctrine.tier(Difficulty.GRANDMASTER));
                         check(elite.defense>easy.defense&&elite.economy>easy.economy);
                         check(elite.threat(1,4,3,1,3)>easy.threat(1,4,3,1,3));
                         check(elite.threat(2,3,4,.1,3)<elite.threat(2,3,4,1,3));
@@ -330,7 +331,7 @@ public class Verify {
                     }
                 }
                 """);
-            var compileFiles = List.of(stub, tests, root.resolve("stuff/ModLabels.java"),
+            var compileFiles = List.of(stub, tests, Path.of(args[1]).toAbsolutePath().getParent().resolve("NeuralPolicyTest.java"), root.resolve("ai/neural/NeuralPolicy.java"), root.resolve("stuff/ModLabels.java"),
                     root.resolve("ai/Difficulty.java"), root.resolve("ai/AiPersonality.java"), root.resolve("ai/AiDoctrine.java"), root.resolve("gameplay/LevelSize.java"),
                     root.resolve("gameplay/rules/ExtendedEconomy.java"), root.resolve("ai/master/StrategicPolicy.java"),
                     root.resolve("gameplay/rules/GameRules.java"),
@@ -353,6 +354,7 @@ public class Verify {
             int exit = new ProcessBuilder(launcher, "-cp", testDir.toString(),
                     "yio.tro.antiyoy.ai.master.PolicyTest").inheritIO().start().waitFor();
             if (exit != 0) throw new AssertionError("Policy tests failed");
+            if(new ProcessBuilder(launcher,"-cp",testDir.toString(),"NeuralPolicyTest").inheritIO().start().waitFor()!=0)throw new AssertionError("Neural policy tests failed");
         } finally {
             try (var stream = Files.walk(testDir)) {
                 for (Path path : stream.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);

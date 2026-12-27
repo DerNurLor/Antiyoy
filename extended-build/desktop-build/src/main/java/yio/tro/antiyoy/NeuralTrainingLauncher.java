@@ -1,0 +1,200 @@
+package yio.tro.antiyoy;
+
+import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Application;
+import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration;
+import yio.tro.antiyoy.ai.*;
+import yio.tro.antiyoy.ai.master.*;
+import yio.tro.antiyoy.ai.neural.*;
+import yio.tro.antiyoy.gameplay.*;
+import yio.tro.antiyoy.gameplay.loading.*;
+import yio.tro.antiyoy.gameplay.rules.GameRules;
+
+import java.io.*;
+import java.util.*;
+
+/** Fast self-play using the *actual* Antiyoy GameController, not a surrogate simulation.
+ * 24 imitation games -> 96 sampled PPO games, 4 validation checkpoints, independent held-out test.
+ */
+public final class NeuralTrainingLauncher {
+    public static void main(String[] args) {
+        if(args.length<1)throw new IllegalArgumentException("Need output directory");
+        File out=new File(args[0]);if(!out.isDirectory()&&!out.mkdirs())throw new IllegalArgumentException("Cannot create output");
+        int teacher=args.length>1?Integer.parseInt(args[1]):24;
+        int train=args.length>2?Integer.parseInt(args[2]):96;
+        if(teacher<4||train<8||teacher%4!=0||train%4!=0)throw new IllegalArgumentException("Training games must be multiples of four");
+        YioGdxGame.platformType=PlatformType.pc;
+        Lwjgl3ApplicationConfiguration cfg=new Lwjgl3ApplicationConfiguration();
+        cfg.setTitle("Antiyoy self-play");cfg.setWindowedMode(480,800);cfg.useVsync(false);cfg.setForegroundFPS(0);
+        new Lwjgl3Application(new TrainingGame(out,teacher,train),cfg);
+    }
+
+    private static final class Metrics{
+        int matches,wins,modelSeats,baselineSeats,modelSurvivors,actualWins,actualGames,rounds;
+        double modelShare,baselineShare,modelProfit,baseProfit;
+        long decisions;
+        void add(GameController gc,int[] seats,int winner,int round,boolean actual,long choices){
+            int n=seats.length;int[] land=new int[n];double[] profit=new double[n];
+            for(Province p:gc.fieldManager.provinces){
+                int f=p.getFraction();if(f>=0&&f<n){land[f]+=p.hexList.size();profit[f]+=p.getProfit();}
+            }
+            int total=Math.max(1,gc.fieldManager.activeHexes.size());
+            matches++;rounds+=round;decisions+=choices;
+            if(winner>=0&&seats[winner]!=0)wins++;
+            if(actual){actualGames++;if(winner>=0&&seats[winner]!=0)actualWins++;}
+            for(int f=0;f<n;f++){
+                if(seats[f]!=0){modelSeats++;modelShare+=(double)land[f]/total;modelProfit+=profit[f];if(land[f]>0)modelSurvivors++;}
+                else{baselineSeats++;baselineShare+=(double)land[f]/total;baseProfit+=profit[f];}
+            }
+        }
+        double meanModel(){return modelShare/Math.max(1,modelSeats);}
+        double meanBase(){return baselineShare/Math.max(1,baselineSeats);}
+        double objective(){return (double)wins/Math.max(1,matches)+meanModel()-meanBase();}
+        String json(){
+            return String.format(Locale.ROOT,"{\"matches\":%d,\"wins_by_territory\":%d,\"actual_wins\":%d,\"actual_finishes\":%d,\"model_seats\":%d,\"baseline_seats\":%d,\"model_mean_territory\":%.6f,\"baseline_mean_territory\":%.6f,\"model_mean_profit\":%.4f,\"baseline_mean_profit\":%.4f,\"model_survivors\":%d,\"rounds\":%d,\"decisions\":%d}",
+                matches,wins,actualWins,actualGames,modelSeats,baselineSeats,meanModel(),meanBase(),modelProfit/Math.max(1,modelSeats),baseProfit/Math.max(1,baselineSeats),modelSurvivors,rounds,decisions);
+        }
+    }
+
+    private static final class TrainingGame extends YioGdxGame{
+        final File out;final int teacherGames,trainGames;
+        final NeuralPolicy initial=new NeuralPolicy(81278123),model=initial.copy();
+        final NeuralPolicy.Trainer trainer=new NeuralPolicy.Trainer(model,719323);
+        NeuralPolicy frozen=initial.copy(),selectedModel,imitation;
+        final ArrayList<NeuralPolicy.Step> batch=new ArrayList<>();
+        final ArrayList<String> validations=new ArrayList<>();
+        final long deadline=System.nanoTime()+1_200_000_000_000L;
+        double best=-Double.MAX_VALUE,selectedDistance;
+        int completedTeacher,completedTrain,validationAt,selectedAt,stage,index,checkpointEvery;
+        int rounds,turns,startTurn,loops,cap;
+        boolean ready,match;
+        Metrics metrics,heldout,randomResult,imitationResult;
+        int[] seats;long totalChoices,trainingTurns,teacherTurns;
+        TrainingGame(File out,int teacher,int train){this.out=out;teacherGames=teacher;trainGames=train;checkpointEvery=Math.max(8,train/4/4*4);}
+        @Override public void render(){
+            if(System.nanoTime()>deadline)throw new IllegalStateException("Training deadline exceeded");
+            if(!ready){
+                super.render();if(!loadedResources||gameController==null||gameView==null)return;
+                DebugFlags.testMode=true;SettingsManager.autosave=false;SettingsManager.soundEnabled=false;
+                SettingsManager.musicEnabled=false;SettingsManager.replaysEnabled=false;MusicManager.getInstance().stop();
+                ready=true;System.out.println("NEURAL TRAIN START teacher="+teacherGames+" PPO="+trainGames);
+                return;
+            }
+            if(stage==6){finish();Gdx.app.exit();return;}
+            if(!match){createMatch();return;}
+            // Batch thousands of real game turns quickly without rendering game graphics.
+            for(int i=0;i<64;i++){
+                int old=gameController.turn;gameController.move();loops++;
+                if(gameController.turn!=old){
+                    turns++;if(gameController.turn<old)rounds++;
+                }
+                if(loops>30000)throw new AssertionError("Training match stalled");
+                if(gameController.fieldManager.activeHexes.isEmpty())throw new AssertionError("Missing training world");
+                if(gameController.turn!=old||loops%16==0){
+                    int alive=0;
+                    boolean[] living=new boolean[seats.length];
+                    for(Province p:gameController.fieldManager.provinces)if(p.getFraction()<seats.length&&p.getFraction()>=0)living[p.getFraction()]=true;
+                    for(boolean b:living)if(b)alive++;
+                    if(alive<=1||rounds>=cap){completeMatch(alive<=1);return;}
+                }
+            }
+        }
+        private void createMatch(){
+            LoadingParameters p=LoadingParameters.getInstance();p.loadingType=LoadingType.skirmish;p.playersNumber=0;
+            int k=stage==0?completedTeacher:stage==1?completedTrain:index;
+            boolean evaluating=stage>=2;
+            int seed=evaluating?(stage==2?443100:902300)+k/2*7919:(stage==0?100300:200700)+k*7919;
+            int size=evaluating?(k/2%4==0?LevelSize.MEDIUM:LevelSize.SMALL):(k%6==0?LevelSize.BIG:k%3==0?LevelSize.MEDIUM:LevelSize.SMALL);
+            int n=evaluating?(k/2%3==0?4:2):k%4==0?6:4;
+            int configIndex=evaluating?k/2:k;
+            p.levelSize=size;p.fractionsQuantity=n;p.difficulty=Difficulty.NEURAL;p.colorOffset=0;p.slayRules=false;
+            p.aiStyle=configIndex%3==0?1:0;p.extendedEconomy=configIndex%4!=1;p.economyRevision=p.extendedEconomy?3:0;
+            p.campaignLevelIndex=seed;p.diplomacy=configIndex%4==0&&n>2;p.fogOfWar=configIndex%6==2;
+            p.terrainSettings=new TerrainSettings(60+(seed%11),40+(seed%40),15+seed%22,seed%3,40+seed%50);
+            p.treesPercentageIndex=configIndex%4;p.genProvinces=1;
+            seats=new int[n];
+            if(stage==0)Arrays.fill(seats,3);
+            else if(stage==1){
+                for(int f=0;f<n;f++){
+                    // Some games train against baseline, some against frozen previous policy, others pure self-play.
+                    if(k%4==0)seats[f]=(f+k/4)%2==0?1:0;
+                    else if(k%4==1)seats[f]=(f+k/4)%2==0?1:2;
+                    else if(k%4==2)seats[f]=1;
+                    else seats[f]=(f+k/4)%3==0?0:1;
+                }
+            }else for(int f=0;f<n;f++)seats[f]=(f+k)%2==0?4:0;
+            NeuralPolicy actor=stage==3?selectedModel:stage==4?initial:stage==5?imitation:model;
+            NeuralRuntime.session=new NeuralRuntime.Session(actor,frozen,seats,seed^0x6A50^(k%2));
+            YioGdxGame.random.setSeed(seed);gameController.random.setSeed(seed);
+            LoadingManager.getInstance().startGame(p);
+            for(int f=0;f<n;f++){
+                if(seats[f]==0)gameController.getAiList().set(f,new AiStrategic(gameController,f,Difficulty.GRANDMASTER));
+                else if(!(gameController.getAiList().get(f) instanceof AiNeural))throw new AssertionError("Neural factory not active");
+            }
+            rounds=turns=loops=0;startTurn=gameController.turn;cap=size==LevelSize.BIG?38:48;match=true;
+        }
+        private void completeMatch(boolean realFinish){
+            int n=seats.length;int[] lands=new int[n];int total=0,max=-1,winner=-1;
+            for(Province p:gameController.fieldManager.provinces)if(p.getFraction()>=0&&p.getFraction()<n)lands[p.getFraction()]+=p.hexList.size();
+            for(int f=0;f<n;f++){total+=lands[f];if(lands[f]>max){max=lands[f];winner=f;}else if(lands[f]==max)winner=-1;}
+            if(max<=0)winner=-1;
+            double[] score=new double[n],terminal=new double[n];
+            for(int f=0;f<n;f++){
+                score[f]=AiNeural.score(gameController,f);
+                terminal[f]=lands[f]==0?-1.5:(winner==f?1.5:-.4)+.5*(lands[f]/(double)Math.max(1,total)-1.0/n);
+            }
+            long choices=NeuralRuntime.session.decisions;totalChoices+=choices;
+            if(stage<2){
+                batch.addAll(NeuralRuntime.session.finish(score,terminal));
+                if(stage==0){completedTeacher++;teacherTurns+=turns;}
+                else{completedTrain++;trainingTurns+=turns;}
+                int count=stage==0?completedTeacher:completedTrain;
+                if(count%4==0){
+                    trainer.train(batch,stage==0,stage==0?3:2);batch.clear();
+                    System.out.printf(Locale.ROOT,"NEURAL %s game=%d samples=%d loss=%.6f distance=%.6f%n",stage==0?"IMITATION":"PPO",count,trainer.samples,trainer.lastLoss,model.distance(initial));
+                    if(stage==1&&completedTrain%8==0)frozen=model.copy();
+                }
+                if(stage==0&&completedTeacher==teacherGames){
+                    imitation=model.copy();frozen=model.copy();stage=1;
+                }else if(stage==1&&(completedTrain%checkpointEvery==0||completedTrain==trainGames)){
+                    stage=2;index=0;validationAt=completedTrain;metrics=new Metrics();
+                }
+            }else{
+                metrics.add(gameController,seats,winner,rounds,realFinish,choices);
+                index++;
+                int need=stage==2?12:24;
+                if(index>=need){
+                    if(stage==2){
+                        validations.add("{\"ppo_games\":"+validationAt+",\"metrics\":"+metrics.json()+"}");
+                        System.out.println("NEURAL VALIDATION "+validationAt+" "+metrics.json());
+                        if(metrics.objective()>best){
+                            best=metrics.objective();selectedModel=model.copy();selectedAt=validationAt;selectedDistance=selectedModel.distance(imitation);
+                        }
+                        if(completedTrain==trainGames){stage=3;index=0;metrics=new Metrics();}
+                        else stage=1;
+                    }else if(stage==3){
+                        heldout=metrics;System.out.println("NEURAL HELDOUT TRAINED "+metrics.json());stage=4;index=0;metrics=new Metrics();
+                    }else if(stage==4){
+                        randomResult=metrics;System.out.println("NEURAL HELDOUT RANDOM "+metrics.json());stage=5;index=0;metrics=new Metrics();
+                    }else{
+                        imitationResult=metrics;System.out.println("NEURAL HELDOUT IMITATION "+metrics.json());stage=6;
+                    }
+                }
+            }
+            NeuralRuntime.session=null;match=false;
+        }
+        private void finish(){
+            if(selectedModel==null||heldout==null||randomResult==null||imitationResult==null||trainer.policySteps<100||selectedDistance<=1e-5)throw new AssertionError("No learned PPO checkpoint");
+            try{
+                File ckpt=new File(out,"neural-policy.bin");
+                try(OutputStream s=new FileOutputStream(ckpt)){selectedModel.write(s);}
+                try(InputStream s=new FileInputStream(ckpt)){if(NeuralPolicy.read(s).distance(selectedModel)!=0)throw new AssertionError("Checkpoint changed on disk");}
+                String summary=String.format(Locale.ROOT,"{\"format\":1,\"seed\":81278123,\"teacher_games\":%d,\"ppo_games\":%d,\"teacher_turns\":%d,\"ppo_turns\":%d,\"teacher_samples\":%d,\"ppo_samples\":%d,\"all_decisions\":%d,\"selected_after_ppo_games\":%d,\"selected_distance_from_imitation\":%.8f,\"validation\":[%s],\"heldout_trained\":%s,\"heldout_random\":%s,\"heldout_imitation\":%s}",
+                    completedTeacher,completedTrain,teacherTurns,trainingTurns,trainer.teacherSteps,trainer.policySteps,totalChoices,selectedAt,selectedDistance,String.join(",",validations),heldout.json(),randomResult.json(),imitationResult.json());
+                java.nio.file.Files.write(new File(out,"neural-training-report.json").toPath(),summary.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                System.out.println("NEURAL TRAIN PASS "+summary);
+                ready=false;NeuralRuntime.session=null;
+            }catch(IOException e){throw new RuntimeException(e);}
+        }
+    }
+}

@@ -44,6 +44,13 @@ public class AiFactory {
     private void addAiToList(int difficulty, int fraction) {
         if (difficulty == Difficulty.LEAGUE) difficulty = GameRules.leagueMode ?
                 LeaguePolicy.profile(fraction, GameRules.NEUTRAL_FRACTION, GameRules.leagueMatchIndex) : Difficulty.ADAPTIVE;
+        if (difficulty==Difficulty.NEURAL) {
+            if(!GameRules.slayRules && yio.tro.antiyoy.ai.neural.NeuralRuntime.available()) {
+                aiList.add(new yio.tro.antiyoy.ai.master.AiNeural(gameController,fraction));
+                return;
+            }
+            difficulty=Difficulty.GRANDMASTER;
+        }
         if (!GameRules.slayRules && GameRules.aiStyle >= 0) {
             aiList.add(new yio.tro.antiyoy.ai.master.AiStrategic(gameController,fraction,difficulty));
             return;

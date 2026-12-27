@@ -19,7 +19,7 @@ public final class AiDoctrine {
     public static int tier(int d) {
         switch(d){case Difficulty.EASY:return 0;case Difficulty.NORMAL:return 1;case Difficulty.HARD:return 2;
             case Difficulty.EXPERT:case Difficulty.BALANCER:return 3;case Difficulty.ADAPTIVE:return 5;
-            case Difficulty.GRANDMASTER:return 6;default:return 4;}
+            case Difficulty.NEURAL:case Difficulty.GRANDMASTER:return 6;default:return 4;}
     }
     public double threat(int immediate,int distant,int recruit,double tension,double growth) {
         return tension*(immediate+.09*tier*distant+.07*tier*recruit+Math.max(0,growth)*.05*tier);

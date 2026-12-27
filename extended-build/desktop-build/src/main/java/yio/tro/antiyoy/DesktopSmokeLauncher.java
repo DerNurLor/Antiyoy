@@ -17,7 +17,7 @@ import yio.tro.antiyoy.gameplay.rules.GameRules;
 public final class DesktopSmokeLauncher {
     public static void main(String[] args) {
         String mode = args.length == 0 ? "league" : args[0];
-        if (!mode.equals("league") && !mode.equals("world") && !mode.equals("normal") && !mode.equals("graphics") && !mode.equals("doctrine") && !mode.equals("easy"))
+        if (!mode.equals("league") && !mode.equals("world") && !mode.equals("normal") && !mode.equals("graphics") && !mode.equals("doctrine") && !mode.equals("easy") && !mode.equals("neural-world"))
             throw new IllegalArgumentException("Expected league, world, graphics or normal");
         YioGdxGame.platformType = PlatformType.pc;
         Lwjgl3ApplicationConfiguration config = new Lwjgl3ApplicationConfiguration();
@@ -53,7 +53,7 @@ public final class DesktopSmokeLauncher {
                 p.playersNumber = mode.equals("graphics") ? 1 : 0;
                 p.fractionsQuantity = (mode.equals("league")||mode.equals("doctrine")||mode.equals("easy")) ? 6 : 17;
                 p.terrainSettings = new TerrainSettings(60,70,30,2,70);
-                p.difficulty = mode.equals("league") ? Difficulty.LEAGUE : mode.equals("easy") ? Difficulty.EASY : mode.equals("doctrine") ? Difficulty.GRANDMASTER : Difficulty.STRATEGIST;
+                p.difficulty = mode.equals("league") ? Difficulty.LEAGUE : mode.equals("easy") ? Difficulty.EASY : mode.equals("doctrine") ? Difficulty.GRANDMASTER : mode.equals("neural-world") ? Difficulty.NEURAL : Difficulty.STRATEGIST;
                 p.colorOffset = 0;
                 p.slayRules = false;
                 p.extendedEconomy = true;
@@ -103,6 +103,16 @@ public final class DesktopSmokeLauncher {
                     if(mode.equals("doctrine")&&plans<1)throw new AssertionError("No strategic planning");
                     if(mode.equals("easy")&&plans!=0)throw new AssertionError("Easy should not run beam planning");
                     System.out.println("ENGINE PASS: "+mode+" farms="+farms+" towers="+towers+" forts="+forts+" recruits="+recruits+" forecasts="+forecast+" plans="+plans);
+                    Gdx.app.exit();return;
+                }
+                if (mode.equals("neural-world")&&turns>=32){
+                    long choices=0;
+                    for(yio.tro.antiyoy.ai.AbstractAi a:gameController.getAiList()){
+                        if(!(a instanceof yio.tro.antiyoy.ai.master.AiNeural))throw new AssertionError("Trained checkpoint not loaded on WORLD");
+                        choices+=((yio.tro.antiyoy.ai.master.AiNeural)a).neuralDecisions;
+                    }
+                    if(choices<1)throw new AssertionError("No neural inference");
+                    System.out.println("ENGINE PASS: neural-world, tiles="+tiles+", turns="+turns+", decisions="+choices);
                     Gdx.app.exit();return;
                 }
                 if (mode.equals("world") && turns >= 32) {

@@ -7,6 +7,7 @@ core/src/yio/tro/antiyoy/ai/Difficulty.java
 core/src/yio/tro/antiyoy/ai/LeaguePolicy.java
 core/src/yio/tro/antiyoy/ai/master/AiData.java
 core/src/yio/tro/antiyoy/ai/master/AiMaster.java
+core/src/yio/tro/antiyoy/ai/master/AiNeural.java
 core/src/yio/tro/antiyoy/ai/master/AiStrategic.java
 core/src/yio/tro/antiyoy/ai/master/AttackManager.java
 core/src/yio/tro/antiyoy/ai/master/CutAnalyzer.java
@@ -14,6 +15,8 @@ core/src/yio/tro/antiyoy/ai/master/LookaheadPlanner.java
 core/src/yio/tro/antiyoy/ai/master/OpponentForecast.java
 core/src/yio/tro/antiyoy/ai/master/PropagationCaster.java
 core/src/yio/tro/antiyoy/ai/master/StrategicPolicy.java
+core/src/yio/tro/antiyoy/ai/neural/NeuralPolicy.java
+core/src/yio/tro/antiyoy/ai/neural/NeuralRuntime.java
 core/src/yio/tro/antiyoy/gameplay/CameraController.java
 core/src/yio/tro/antiyoy/gameplay/CameraGeometry.java
 core/src/yio/tro/antiyoy/gameplay/ClickDetector.java
