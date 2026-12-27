@@ -87,6 +87,21 @@ public final class NeuralTrainingLauncher {
         double meanModel(){return modelShare/Math.max(1,modelSeats);}
         double meanBase(){return baselineShare/Math.max(1,baselineSeats);}
         double objective(){return (double)wins/Math.max(1,matches)+meanModel()-meanBase()+.65*(modelQuality/Math.max(1,modelSeats)-baseQuality/Math.max(1,baselineSeats));}
+        // Exact additive statistics for parallel workers. Round only after combining all matches.
+        String rawJson(){
+            return "{\"matches\":"+matches+",\"wins\":"+wins+",\"baselineWins\":"+baselineWins+
+                ",\"ties\":"+ties+",\"modelSeats\":"+modelSeats+",\"baselineSeats\":"+baselineSeats+
+                ",\"modelSurvivors\":"+modelSurvivors+",\"baselineSurvivors\":"+baselineSurvivors+
+                ",\"actualWins\":"+actualWins+",\"actualGames\":"+actualGames+",\"rounds\":"+rounds+
+                ",\"modelShare\":"+modelShare+",\"baselineShare\":"+baselineShare+
+                ",\"modelProfit\":"+modelProfit+",\"baseProfit\":"+baseProfit+
+                ",\"modelQuality\":"+modelQuality+",\"baseQuality\":"+baseQuality+
+                ",\"modelStats\":"+Arrays.toString(modelStats)+",\"baseStats\":"+Arrays.toString(baseStats)+
+                ",\"modelSurvivorStats\":"+Arrays.toString(modelSurvivorStats)+",\"baseSurvivorStats\":"+Arrays.toString(baseSurvivorStats)+
+                ",\"modelFarms\":"+modelFarms+",\"baseFarms\":"+baseFarms+",\"modelTowers\":"+modelTowers+
+                ",\"baseTowers\":"+baseTowers+",\"modelRounds\":"+modelRounds+",\"baseRounds\":"+baseRounds+
+                ",\"decisions\":"+decisions+",\"modelEvents\":"+eventJson(modelEvents)+",\"baselineEvents\":"+eventJson(baseEvents)+"}";
+        }
         String json(){
             StringBuilder b=new StringBuilder(String.format(Locale.ROOT,"{\"matches\":%d,\"wins_by_territory\":%d,\"opponent_wins\":%d,\"ties\":%d,\"actual_wins\":%d,\"actual_finishes\":%d,\"model_seats\":%d,\"baseline_seats\":%d,\"model_mean_territory\":%.6f,\"baseline_mean_territory\":%.6f,\"model_mean_profit\":%.4f,\"baseline_mean_profit\":%.4f,\"model_survivors\":%d,\"rounds\":%d,\"decisions\":%d",
                 matches,wins,baselineWins,ties,actualWins,actualGames,modelSeats,baselineSeats,meanModel(),meanBase(),modelProfit/Math.max(1,modelSeats),baseProfit/Math.max(1,baselineSeats),modelSurvivors,rounds,decisions));
@@ -107,6 +122,10 @@ public final class NeuralTrainingLauncher {
     }
 
     private static final class TrainingGame extends YioGdxGame{
+        // A persistent worker owns exactly one real engine, isolated in its own JVM.
+        final boolean workerMode="1".equals(System.getenv("NEURAL_ROLLOUT_WORKER"));
+        String jobId;
+        NeuralPolicy jobActor,jobFrozen;
         final File out;final int teacherGames,trainGames,trainingSeedOffset,seedOverride,validationGames,testGames,roundLimit;
         final int benchmarkGames,benchmarkRounds;final String benchmarkId;
         final ArrayList<NeuralPolicy> archivedPolicies=new ArrayList<>();
@@ -235,7 +254,17 @@ public final class NeuralTrainingLauncher {
                 DebugFlags.testMode=true;SettingsManager.autosave=false;SettingsManager.soundEnabled=false;
                 SettingsManager.musicEnabled=false;SettingsManager.replaysEnabled=false;MusicManager.getInstance().stop();
                 ready=true;System.out.println("NEURAL TRAIN START teacher="+teacherGames+" PPO="+trainGames);
+                if(workerMode){
+                    writeCheckpoint(model,"start-ayn4.bin");
+                    writeCheckpoint(reference==null?model:reference,"reference-ayn4.bin");
+                    writeCheckpoint(initial,"initial-ayn4.bin");
+                    writeText("ready.json","{\"protocol\":1}");
+                }
                 return;
+            }
+            if(workerMode&&!match){
+                if(new File(out,"stop").isFile()){Gdx.app.exit();return;}
+                if(!receiveJob()){try{Thread.sleep(12);}catch(InterruptedException e){Thread.currentThread().interrupt();}return;}
             }
             if(stage==10){finish();Gdx.app.exit();return;}
             if(!match){createMatch();publishLive();return;}
@@ -287,8 +316,9 @@ public final class NeuralTrainingLauncher {
                     else seats[f]=(f+k/4)%3==0?0:1;
                 }
             }else for(int f=0;f<n;f++)seats[f]=(f+k)%2==0?4:stage==6?5:0;
-            NeuralPolicy actor=stage==9?archivedPolicies.get(archiveAt):stage==3||stage==6||stage==7?selectedModel:stage==4?initial:stage==5||stage==8?(reference!=null?reference:imitation):model;
-            NeuralRuntime.session=new NeuralRuntime.Session(actor,stage==6?reference:frozen,seats,seed^0x6A50^(k%2),settings.reward,settings.eventWeights);
+            NeuralPolicy actor=workerMode?jobActor:stage==9?archivedPolicies.get(archiveAt):stage==3||stage==6||stage==7?selectedModel:stage==4?initial:stage==5||stage==8?(reference!=null?reference:imitation):model;
+            if(workerMode)actor=jobActor;
+            NeuralRuntime.session=new NeuralRuntime.Session(actor,workerMode?jobFrozen:stage==6?reference:frozen,seats,seed^0x6A50^(k%2),settings.reward,settings.eventWeights);
             YioGdxGame.random.setSeed(seed);gameController.random.setSeed(seed);
             LoadingManager.getInstance().startGame(p);
             for(int f=0;f<n;f++){
@@ -386,6 +416,10 @@ public final class NeuralTrainingLauncher {
             long choices=NeuralRuntime.session.decisions;totalChoices+=choices;
             totalSpatial+=NeuralRuntime.session.spatialDecisions;totalExecuted+=NeuralRuntime.session.executedActions;
             totalInvalid+=NeuralRuntime.session.invalidActions;totalEnds+=NeuralRuntime.session.endDecisions;totalStops+=NeuralRuntime.session.safetyStops;
+            if(workerMode){
+                workerResult(score,terminal,winner,realFinish,choices);
+                NeuralRuntime.session=null;match=false;return;
+            }
             if(stage<2){
                 batch.addAll(NeuralRuntime.session.finish(score,terminal));
                 for(int f=0;f<n;f++)if(NeuralRuntime.session.learning(f))for(TrainingEvents.Kind k:TrainingEvents.KINDS)trainingEvents[k.ordinal()]+=NeuralRuntime.session.events.count(f,k);
@@ -432,6 +466,66 @@ public final class NeuralTrainingLauncher {
                 }
             }
             NeuralRuntime.session=null;match=false;
+        }
+        private void writeText(String name,String value){
+            try{
+                java.nio.file.Path tmp=new File(out,name+".tmp").toPath();
+                java.nio.file.Files.writeString(tmp,value);
+                java.nio.file.Files.move(tmp,new File(out,name).toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }catch(IOException e){throw new RuntimeException(e);}
+        }
+        private NeuralPolicy readJobModel(String path)throws IOException{
+            try(InputStream in=new FileInputStream(path)){return NeuralPolicy.read(in);}
+        }
+        private boolean receiveJob(){
+            File request=new File(out,"request.json");
+            if(!request.isFile())return false;
+            try{
+                com.badlogic.gdx.utils.JsonValue job=new com.badlogic.gdx.utils.JsonReader().parse(java.nio.file.Files.readString(request.toPath()));
+                String id=job.getString("id");
+                if(!id.matches("[0-9]+"))throw new IOException("Invalid job id");
+                if(id.equals(jobId))return false;
+                int phase=job.getInt("stage"),k=job.getInt("index");
+                if(phase<0||phase>9||k<0)throw new IOException("Invalid worker task");
+                jobActor=readJobModel(job.getString("actor"));
+                jobFrozen=readJobModel(job.getString("frozen"));
+                jobId=id;stage=phase;index=k;
+                completedTeacher=stage==0?k:teacherGames;
+                completedTrain=stage==1?k:job.getInt("ppo_games",0);
+                return true;
+            }catch(Exception e){throw new IllegalArgumentException("Invalid parallel rollout task",e);}
+        }
+        // Fixed-width little-endian records, grouped by decision head. Only spatial records
+        // carry padded candidate rows. The coordinator memory-maps samples and reads minibatches.
+        private static void writeFloat(DataOutputStream s,float x)throws IOException{s.writeInt(Integer.reverseBytes(Float.floatToIntBits(x)));}
+        private void writeSteps(List<NeuralPolicy.Step> steps)throws IOException{
+            try(DataOutputStream family=new DataOutputStream(new BufferedOutputStream(new FileOutputStream(new File(out,jobId+"-family.bin"))));
+                DataOutputStream spatial=new DataOutputStream(new BufferedOutputStream(new FileOutputStream(new File(out,jobId+"-spatial.bin"))))){
+                for(NeuralPolicy.Step step:steps){
+                    DataOutputStream target=step.candidates==null?family:spatial;
+                    for(float v:step.x)writeFloat(target,v);
+                    writeFloat(target,step.mask);writeFloat(target,step.action);
+                    writeFloat(target,step.oldProbability);writeFloat(target,step.advantage);writeFloat(target,step.target);writeFloat(target,step.teacherAction);
+                    if(step.candidates!=null)for(int a=0;a<NeuralPolicy.POINTER_WIDTH;a++)
+                        for(int i=0;i<NeuralPolicy.CANDIDATE_FEATURES;i++)writeFloat(target,a<step.candidates.length?step.candidates[a][i]:0);
+                }
+            }
+        }
+        private void workerResult(double[] score,double[] terminal,int winner,boolean realFinish,long choices){
+            long[] events=new long[TrainingEvents.KINDS.length];int samples=0;String raw="null";
+            NeuralRuntime.Session ses=NeuralRuntime.session;
+            try{
+                if(stage<2){
+                    List<NeuralPolicy.Step> steps=ses.finish(score,terminal);
+                    samples=steps.size();writeSteps(steps);
+                    for(int f=0;f<seats.length;f++)if(ses.learning(f))for(TrainingEvents.Kind k:TrainingEvents.KINDS)events[k.ordinal()]+=ses.events.count(f,k);
+                }else{Metrics one=new Metrics();one.add(gameController,seats,winner,rounds,realFinish,choices);raw=one.rawJson();}
+                writeText("result.json","{\"id\":\""+jobId+"\",\"stage\":"+stage+",\"samples\":"+samples+
+                    ",\"turns\":"+turns+",\"decisions\":"+choices+",\"spatial_decisions\":"+ses.spatialDecisions+
+                    ",\"executed_actions\":"+ses.executedActions+",\"invalid_actions\":"+ses.invalidActions+
+                    ",\"neural_end_turns\":"+ses.endDecisions+",\"safety_stops\":"+ses.safetyStops+
+                    ",\"events\":"+eventJson(events)+",\"metrics\":"+raw+"}");
+            }catch(IOException e){throw new RuntimeException("Cannot export real rollout",e);}
         }
         private void finish(){
             if(selectedModel==null||heldout==null||randomResult==null||imitationResult==null||fixedCandidate==null||fixedReference==null||trainer.policySteps<100||selectedDistance<=1e-5||totalSpatial==0||totalExecuted==0||totalInvalid!=0)throw new AssertionError("No learned PPO checkpoint");

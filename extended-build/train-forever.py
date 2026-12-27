@@ -174,6 +174,25 @@ def archive_file(root,suite,path,sha):
         if model_hash(dest)!=sha:raise ValueError("Corrupt benchmark archive")
     elif copy_model(path,dest)!=sha:raise ValueError("Wrong benchmark archive")
 
+def preserve_optimizer(root, run):
+    """Adam checkpoint follows exactly the selected/working AYN4 hash, not the latest attempt."""
+    active=root/"working-policy.bin"
+    sha=model_hash(active)
+    for model_name,opt_name in (("neural-policy.bin","selected-optimizer.pt"),("progress-policy.bin","progress-optimizer.pt")):
+        model=run/model_name;opt=run/opt_name
+        if model.is_file() and opt.is_file() and model_hash(model)==sha:
+            atomic_write(root/"torch-optimizer.pt",opt.read_bytes())
+            save_json(root/"torch-optimizer.json",{"model_sha256":sha})
+            return
+    # Rollback / Java training: an optimizer for unrelated weights must never be attached.
+    marker=root/"torch-optimizer.json"
+    try:
+        if read_json(marker).get("model_sha256")==sha:return
+    except (OSError,ValueError):pass
+    (root/"torch-optimizer.pt").unlink(missing_ok=True)
+    marker.unlink(missing_ok=True)
+
+
 def finish_cycle(root, state, run):
     report = read_json(run / "neural-training-report.json")
     meta = read_json(run / "config.json")
@@ -239,6 +258,9 @@ def finish_cycle(root, state, run):
                 details["restarted_from_champion"]=True
                 state["rejections"]=0;state["degradation_streak"]=0
         else:copy_model(candidate,root/"working-policy.bin")
+        preserve_optimizer(root,run)
+    details["backend"]=report.get("backend","java")
+    if "parallel_workers" in report:details["parallel_workers"]=report["parallel_workers"]
     # Experiments never write champion.bin or working-policy.bin, even when they pass all gates.
     state["completed_cycles"] += 1
     state["ppo_games"] += report["ppo_games"]
@@ -268,7 +290,9 @@ def recover(root, state):
         try:
             config=read_json(run/"config.json") if (run/"config.json").is_file() else {}
             if config.get("experiment"):model_hash(progress)
-            else:copy_model(progress, root / "working-policy.bin")
+            else:
+                copy_model(progress, root / "working-policy.bin")
+                preserve_optimizer(root,run)
             recovered = True
         except ValueError as exc:
             print(f"Skipped damaged progress; saved working model retained: {exc}", file=sys.stderr)
@@ -385,7 +409,8 @@ def train(args):
                 "champion_sha256": model_hash(run / "reference-policy.bin"), "start_sha256": model_hash(run / "start-policy.bin"),
                 "rounds": settings["rounds"], "validation_games": settings["validation"], "test_games": settings["test"],
                 "large_maps": any(x>=9 for x in settings["maps"]), "profile": settings,
-                "benchmark_id":suite,"benchmark_archive":archives,"experiment":experiment,"experiment_focus":focus})
+                "benchmark_id":suite,"benchmark_archive":archives,"experiment":experiment,"experiment_focus":focus,
+                "backend":args.backend,"workers":args.workers,"minibatch":args.minibatch,"epochs":args.epochs,"worker_heap":args.worker_heap})
             state["active"] = name
             save_json(statefile, state)
             env = os.environ.copy()
@@ -400,7 +425,13 @@ def train(args):
                        NEURAL_BENCHMARK_ROUNDS=str(args.benchmark_rounds), NEURAL_BENCHMARK_ARCHIVE=json.dumps([dict(a,path=str(root/a["path"])) for a in archives]))
             if not args.display:
                 env.setdefault("LIBGL_ALWAYS_SOFTWARE", "1")
-            cmd = ["bash", str(HERE / "train-neural.sh"), str(REPO), str(run)]
+            if args.backend=="java":
+                cmd = ["bash", str(HERE / "train-neural.sh"), str(REPO), str(run)]
+            else:
+                cmd=[sys.executable,str(HERE/"parallel-trainer.py"),"--run",str(run),"--backend",args.backend,
+                     "--workers",str(args.workers),"--worker-heap",args.worker_heap,"--rollout-games",str(args.rollout_games),
+                     "--minibatch",str(args.minibatch),"--epochs",str(args.epochs),"--gradle",args.gradle,"--max-minutes",str(args.max_minutes)]
+                if args.amp:cmd.append("--amp")
             if not args.display:
                 cmd = ["xvfb-run", "-a"] + cmd
             if args.nice:
@@ -435,6 +466,13 @@ def main():
     parser.add_argument("--benchmark-rounds",type=int,default=120,help="fixed historical benchmark round limit")
     parser.add_argument("--auto-experiments",action=argparse.BooleanOptionalAction,default=None,help="isolated reward tuning every fourth cycle")
     parser.add_argument("--large-maps", action="store_true", help="include occasional HUGE/GRAND training maps")
+    parser.add_argument("--backend",choices=("java","auto","cuda","cpu"),default="java",help="legacy Java or parallel PyTorch (auto selects CUDA if available)")
+    parser.add_argument("--workers",type=int,default=0,help="parallel game JVMs; 0 = automatic CPU/RAM sizing")
+    parser.add_argument("--worker-heap",default="768m",help="per-worker JVM heap, e.g. 768m")
+    parser.add_argument("--rollout-games",type=int,choices=(4,8),default=8,help="games per frozen-policy PPO update")
+    parser.add_argument("--minibatch",type=int,default=512,help="PyTorch PPO minibatch")
+    parser.add_argument("--epochs",type=int,default=2,help="PPO passes per rollout")
+    parser.add_argument("--amp",action="store_true",help="opt-in CUDA FP16 mixed precision")
     parser.add_argument("--heap", default="3g", help="Java heap, e.g. 3g or 6g")
     parser.add_argument("--nice", type=int, default=10, help="CPU niceness 0–19")
     parser.add_argument("--max-minutes", type=int, default=0, help="max minutes per cycle; 0=unlimited")
@@ -447,6 +485,15 @@ def main():
     if args.check_model:
         print(model_hash(args.check_model))
         return 0
+    import re
+    match=re.fullmatch(r"(\d+)([mMgG])",args.worker_heap)
+    worker_mib=int(match[1])*(1024 if match[2].lower()=="g" else 1) if match else 0
+    if not 0<=args.workers<=16 or not 256<=worker_mib<=4096 or not 32<=args.minibatch<=8192 or not 1<=args.epochs<=10:
+        parser.error("invalid parallel worker or optimizer settings")
+    if args.backend!="java":
+        import importlib.util
+        if importlib.util.find_spec("torch") is None or importlib.util.find_spec("numpy") is None:
+            parser.error("PyTorch and NumPy required; run in your training virtualenv.")
     try:benchmark.suite_id(args.benchmark_games,args.benchmark_rounds)
     except ValueError as exc:parser.error(str(exc))
     if args.cycles < 0 or not 0 <= args.nice <= 19 or not 0 <= args.max_minutes <= 1440 or args.pause < 0:

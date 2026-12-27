@@ -108,6 +108,12 @@ button.primary:hover{background:#c2f2c5}button:disabled,select:disabled{opacity:
 <div class="stat"><label>Завершённые циклы</label><strong id="cycles">—</strong><small id="accepted">Принято моделей: —</small></div>
 <div class="stat"><label>Текущая модель</label><strong id="loss">—</strong><small id="lossdetail">Значение функции потерь</small></div>
 </section>
+<section id="parallelPanel" class="panel" style="margin-bottom:16px" hidden>
+<div class="panelhead"><h2>Параллельное обучение</h2><small id="parallelMode">—</small></div>
+<div class="meta"><span id="parallelWorkers">—</span><span id="parallelPhase">—</span><span id="parallelRate">—</span><span id="parallelSamples">—</span><span id="parallelRam">—</span></div>
+<div class="meta"><span id="parallelGPU">—</span><span id="parallelVram">—</span><span id="parallelGpuLoad">—</span><span id="parallelAdam">—</span></div>
+<div class="profile-actions"><label>Наблюдаемая партия <select id="workerSelect" aria-label="Игровой процесс"><option value="0">Процесс 1</option></select></label><small id="workerInfo">—</small></div>
+</section>
 <section class="top">
 <div class="panel">
 <div class="panelhead"><h2>Текущая партия</h2><div><button id="freeze" type="button" aria-pressed="false">Пауза просмотра</button> <button id="reset" type="button" aria-label="Сброс масштаба карты">Сброс вида</button></div></div>
@@ -228,8 +234,28 @@ function renderIntel(intel){
 $('intelPanel').addEventListener('toggle',()=>{if($('intelPanel').open)renderIntel(data?.live?.intelligence)});
 function history(rows){const el=$('history');el.replaceChildren();if(!rows.length){let r=el.insertRow(),c=r.insertCell();c.colSpan=9;c.className='muted';c.textContent='Завершённых циклов пока нет.';return}
  for(const h of rows.slice(-12).reverse()){const row=el.insertRow();const cells=[new Date(h.time).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}),num(h.total_ppo_games),[h.duel_wins,h.duel_losses,h.duel_ties].map(num).join(' / '),pct(h.duel_candidate_territory),pct(h.candidate_quality),pct(h.candidate_farm_density),pct(h.candidate_fortified_border),num(h.candidate_farms_built)+' / '+num(h.candidate_towers_built),h.experiment?(h.candidate_passed?'Эксперимент прошёл':'Эксперимент отклонён'):h.promoted?'Новая лучшая модель':h.rollback_sha256?'Откат рабочей модели':h.fixed_pass===false?'Не прошла контроль':'Оставлена прежняя'];cells.forEach((v,i)=>{const c=row.insertCell();c.textContent=v;if(i===8)c.className=h.promoted?'ok':'no'})}}
+function renderParallel(d){
+ const p=d.parallel||{},visible=!!p.backend;
+ $('parallelPanel').hidden=!visible;if(!visible)return;
+ const phases={startup:'Инициализация',rollout:'Сбор партий',optimization:'Обновление PPO',evaluation:'Контрольные матчи',paused:'Пауза',complete:'Завершено'};
+ set('parallelMode','PyTorch · '+p.backend.toUpperCase()+(p.amp?' · AMP':' · FP32'));
+ set('parallelWorkers','Активны '+num(p.busy)+' / '+num(p.active_workers||p.workers)+' из '+num(p.workers)+' процессов');
+ set('parallelPhase',phases[p.phase]||p.phase);
+ set('parallelRate',num(p.games_per_hour)+' обучающих партий/ч');
+ set('parallelSamples',num(p.samples_per_second)+' примеров PPO/с');
+ set('parallelRam','Доступно RAM: '+num(p.available_ram_mib)+' МиБ');
+ const g=p.gpu||{};
+ set('parallelGPU',g.name||'Вычисления на CPU');
+ set('parallelVram',g.vram_total_mib?'VRAM '+num(g.vram_used_mib)+' / '+num(g.vram_total_mib)+' МиБ':'');
+ set('parallelGpuLoad',g.utilization!=null?'GPU '+num(g.utilization)+'% · '+num(g.temperature)+'°C':'');
+ set('parallelAdam',p.optimizer_restored?'Adam восстановлен':'Adam: новая сессия');
+ const select=$('workerSelect'),old=Number(select.value)||0;
+ if(select.options.length!==p.workers&&p.workers>0){select.replaceChildren();for(let i=0;i<p.workers;i++){const o=document.createElement('option');o.value=i;o.textContent='Процесс '+(i+1);select.append(o)}select.value=Math.min(old,p.workers-1)}
+ const job=p.worker_states?.find(w=>w.id===Number(select.value))?.job;
+ set('workerInfo',job?(stages[job.stage]||'Этап '+job.stage)+' · партия '+(job.index+1):'Последний снимок процесса');
+}
 function render(d){
- data=d;const s=d.state||{},v=d.live,p=d.progress||{},active=!!d.active_run;
+ data=d;renderParallel(d);const s=d.state||{},v=d.live,p=d.progress||{},active=!!d.active_run;
  const live=d.live_fresh&&active&&!d.play?.paused, status=d.play?.paused&&d.running?'Обучение на паузе':live?'В эфире':d.running?'Ожидание снимка':'Обучение не запущено';
  $('status').className='status '+(live?'live':d.running?'wait':'');set('statuslabel',status);
  set('statusdetail',d.running?(d.active_run?'Цикл '+(Number(s.completed_cycles||0)+1)+' · '+d.active_run:'Пауза между циклами'):'Последние сохранённые результаты');
@@ -252,7 +278,8 @@ function render(d){
  const total=d.config?.games||v?.ppo_total;set('cycleprog','PPO в цикле '+num(active?currentGames:v?.ppo_games)+' / '+num(total));bar('gamebar',total?100*(active?currentGames:(v?.ppo_games||0))/total:0);
  history(d.history);renderBenchmark(d);charts();renderPlay(d.play||{});renderProfile(d);
 }
-async function refresh(){if(document.hidden||requesting)return;requesting=true;try{const r=await fetch('/api/status',{cache:'no-store',signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error('HTTP '+r.status);render(await r.json())}catch(e){$('status').className='status wait';set('statuslabel','Нет связи');set('statusdetail','Локальный монитор недоступен. Последние данные сохранены на экране.')}finally{requesting=false}}
+async function refresh(){if(document.hidden||requesting)return;requesting=true;try{const r=await fetch('/api/status?worker='+encodeURIComponent($('workerSelect').value),{cache:'no-store',signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error('HTTP '+r.status);render(await r.json())}catch(e){$('status').className='status wait';set('statuslabel','Нет связи');set('statusdetail','Локальный монитор недоступен. Последние данные сохранены на экране.')}finally{requesting=false}}
+$('workerSelect').onchange=()=>refresh();
 $('freeze').onclick=()=>{paused=!paused;$('freeze').textContent=paused?'Продолжить просмотр':'Пауза просмотра';$('freeze').setAttribute('aria-pressed',String(paused));if(!paused&&data)render(data)};
 $('reset').onclick=()=>{zoom=1;pan={x:0,y:0};drawMap()};
 const map=$('map');map.addEventListener('wheel',e=>{e.preventDefault();zoom=Math.max(.75,Math.min(8,zoom*Math.exp(-e.deltaY*.0015)));drawMap()},{passive:false});

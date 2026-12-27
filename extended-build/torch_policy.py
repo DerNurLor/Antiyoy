@@ -1,0 +1,232 @@
+"""AYN4-compatible actor/critic, masked PPO, disk-backed rollout minibatches."""
+import hashlib
+import math
+import os
+from pathlib import Path
+import struct
+import zlib
+
+import numpy as np
+import torch
+from torch import nn
+from torch.nn import functional as F
+
+INPUTS, HIDDEN, ACTIONS, CANDIDATES, FEATURES, SPATIAL = 896, 64, 19, 16, 60, 24
+FIELDS = INPUTS + 6
+SIZES = (FIELDS, FIELDS + CANDIDATES * FEATURES)
+WEIGHTS = 61732
+HEADER = struct.pack(">4I", 0x41594e34, INPUTS, HIDDEN, ACTIONS)
+
+
+def atomic(path, data):
+    path = Path(path)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with tmp.open("wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def digest(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def read_ayn4(path):
+    data = Path(path).read_bytes()
+    if (len(data) != 24 + WEIGHTS * 4 or data[:16] != HEADER or
+            zlib.crc32(data[16:-8]) != struct.unpack(">Q", data[-8:])[0]):
+        raise ValueError(f"Invalid AYN4 checkpoint: {path}")
+    values = np.frombuffer(data[16:-8], dtype=">f4").astype(np.float32)
+    if not np.isfinite(values).all():
+        raise ValueError("Nonfinite AYN4 weights")
+    return values
+
+
+def encode_ayn4(values):
+    if values.shape != (WEIGHTS,) or not np.isfinite(values).all():
+        raise ValueError("Invalid AYN4 weights")
+    payload = values.astype(">f4").tobytes()
+    return HEADER + payload + struct.pack(">Q", zlib.crc32(payload))
+
+
+class Policy(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.hidden = nn.Linear(INPUTS, HIDDEN)
+        self.head = nn.Linear(HIDDEN, ACTIONS + 1)
+        self.pointer = nn.Linear(HIDDEN + FEATURES, SPATIAL)
+        self.spatial_score = nn.Linear(SPATIAL, 1, bias=False)
+
+    def components(self):
+        return (self.hidden.weight, self.hidden.bias, self.head.weight, self.head.bias,
+                self.pointer.weight, self.pointer.bias, self.spatial_score.weight)
+
+    def import_weights(self, path):
+        flat = read_ayn4(path)
+        offset = 0
+        with torch.no_grad():
+            for parameter in self.components():
+                n = parameter.numel()
+                parameter.copy_(torch.from_numpy(flat[offset:offset+n].reshape(tuple(parameter.shape))))
+                offset += n
+        assert offset == WEIGHTS
+
+    def export(self, path):
+        flat = np.concatenate([p.detach().cpu().numpy().reshape(-1) for p in self.components()])
+        atomic(path, encode_ayn4(flat))
+        return digest(path)
+
+    def forward(self, x, mask, candidates=None):
+        h = torch.tanh(self.hidden(x))
+        y = self.head(h)
+        if candidates is None:
+            logits = y[:, :ACTIONS]
+        else:
+            # Algebraically identical to Java's shared context + candidate scorer.
+            context = F.linear(h, self.pointer.weight[:, :HIDDEN], self.pointer.bias)
+            features = F.linear(candidates, self.pointer.weight[:, HIDDEN:])
+            logits = self.spatial_score(torch.tanh(context[:, None, :] + features)).squeeze(-1)
+        logits = logits.float()
+        allowed = (mask[:, None] & (1 << torch.arange(logits.shape[1], device=x.device))) != 0
+        return logits.masked_fill(~allowed, -1e9), y[:, ACTIONS].float()
+
+
+class Rollouts:
+    """Only minibatches in RAM/VRAM; each immutable match file stays memory-mapped."""
+    def __init__(self, paths):
+        self.groups = [[], []]
+        self.counts = [0, 0]
+        self.paths = []
+        sum_adv = sq_adv = 0.0
+        for path, kind in paths:
+            path = Path(path)
+            width = SIZES[kind]
+            length = path.stat().st_size
+            if length % (width * 4):
+                raise ValueError(f"Truncated rollout {path}")
+            self.paths.append(path)
+            n = length // (width * 4)
+            if not n:
+                continue
+            data = np.memmap(path, dtype="<f4", mode="r", shape=(n, width))
+            # Validate compact decision metadata in chunks, without copying observations.
+            for off in range(0, n, 8192):
+                meta = np.asarray(data[off:off+8192, INPUTS:FIELDS])
+                if not np.isfinite(meta).all():
+                    raise ValueError("Nonfinite rollout metadata")
+                mask, action = meta[:,0].astype(np.int64), meta[:,1].astype(np.int64)
+                max_actions = ACTIONS if kind == 0 else CANDIDATES
+                if (np.any(mask <= 0) or np.any(mask >= 1 << max_actions) or
+                        np.any(action < 0) or np.any(action >= max_actions) or
+                        np.any((mask & (1 << action)) == 0) or np.any(meta[:,2] <= 0) or np.any(meta[:,2] > 1.00001)):
+                    raise ValueError("Illegal policy sample")
+                advantage = meta[:,3].astype(np.float64)
+                sum_adv += advantage.sum()
+                sq_adv += np.dot(advantage, advantage)
+            self.groups[kind].append((self.counts[kind], self.counts[kind]+n, data))
+            self.counts[kind] += n
+        self.total = sum(self.counts)
+        self.mean = sum_adv / max(1, self.total)
+        self.sd = math.sqrt(max(1e-5, sq_adv / max(1, self.total) - self.mean**2))
+
+    def batches(self, size, rng):
+        # Shuffle all samples, then divide each optimizer step into homogeneous heads.
+        order = rng.permutation(self.total)
+        for start in range(0, self.total, size):
+            idx = order[start:start+size]
+            heads = []
+            for kind, selection in enumerate((idx[idx < self.counts[0]], idx[idx >= self.counts[0]]-self.counts[0])):
+                if not len(selection):
+                    continue
+                batch = np.empty((len(selection), SIZES[kind]), dtype=np.float32)
+                for lo, hi, data in self.groups[kind]:
+                    take = (selection >= lo) & (selection < hi)
+                    if take.any():
+                        batch[take] = data[selection[take]-lo]
+                if not np.isfinite(batch).all():
+                    raise ValueError("Nonfinite rollout input")
+                heads.append((kind, batch))
+            yield len(idx), heads
+
+    def close(self):
+        self.groups = [[], []]
+        for path in self.paths:
+            path.unlink(missing_ok=True)
+
+
+class Optimizer:
+    def __init__(self, path, device, minibatch=512, epochs=2, amp=False, seed=0):
+        self.device = torch.device(device)
+        if self.device.type == "cuda" and not torch.cuda.is_available():
+            raise RuntimeError("CUDA unavailable in this PyTorch installation; install CUDA PyTorch or choose CPU.")
+        self.model = Policy().to(self.device)
+        self.model.import_weights(path)
+        self.adam = torch.optim.Adam(self.model.parameters(), lr=.00030, betas=(.9,.999), eps=1e-8)
+        self.rng = np.random.default_rng(seed)
+        self.minibatch, self.epochs = minibatch, epochs
+        self.amp = bool(amp and self.device.type == "cuda")
+        self.scaler = torch.amp.GradScaler("cuda", enabled=self.amp)
+        self.last_loss = None
+
+    def restore(self, path, model_sha):
+        if not Path(path).is_file():
+            return False
+        state = torch.load(path, map_location=self.device, weights_only=True)
+        if state.get("format") != 1 or state.get("model_sha256") != model_sha:
+            return False
+        self.adam.load_state_dict(state["adam"])
+        if self.amp and state.get("scaler"):
+            self.scaler.load_state_dict(state["scaler"])
+        return True
+
+    def save(self, path, model_sha):
+        path = Path(path)
+        tmp = path.with_suffix(path.suffix+".tmp")
+        with tmp.open("wb") as f:
+            torch.save(dict(format=1, model_sha256=model_sha, adam=self.adam.state_dict(),
+                            scaler=self.scaler.state_dict()), f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+
+    def train(self, data, on_step=lambda: None):
+        if not data.total:
+            return 0
+        total_loss, seen = 0.0, 0
+        for _ in range(self.epochs):
+            for count, heads in data.batches(self.minibatch, self.rng):
+                on_step()
+                self.adam.zero_grad(set_to_none=True)
+                for kind, array in heads:
+                    t = torch.from_numpy(array).to(self.device)
+                    x, meta = t[:, :INPUTS], t[:, INPUTS:FIELDS]
+                    mask, action, old, advantage, target, teaching = (meta[:,0].long(), meta[:,1].long(),
+                        meta[:,2].clamp_min(1e-8), ((meta[:,3]-data.mean)/data.sd).clamp(-4,4),
+                        meta[:,4], meta[:,5].long())
+                    candidates = t[:, FIELDS:].reshape(-1,CANDIDATES,FEATURES) if kind else None
+                    with torch.autocast(self.device.type, dtype=torch.float16, enabled=self.amp):
+                        logits, value = self.model(x, mask, candidates)
+                    logp = F.log_softmax(logits, dim=-1)
+                    prob = logp.exp()
+                    selected = logp.gather(1, action[:,None]).squeeze(1)
+                    ratio = (selected - old.log()).clamp(-30,20).exp()
+                    policy_loss = -torch.minimum(ratio*advantage, ratio.clamp(.8,1.2)*advantage)
+                    entropy = -(prob*logp).sum(-1)
+                    critic = .35*F.huber_loss(value,target,reduction="none",delta=4.)
+                    loss = policy_loss + critic - .006*entropy
+                    if not kind:
+                        label = teaching.clamp(0,ACTIONS-1)
+                        valid = (teaching>=0)&(teaching<ACTIONS)&((mask & (1 << label))!=0)
+                        loss = loss - .16*torch.where(valid,logp.gather(1,label[:,None]).squeeze(1),0.)
+                    self.scaler.scale(loss.sum()/count).backward()
+                    total_loss += float(policy_loss.detach().sum().cpu())
+                    seen += len(array)
+                self.scaler.unscale_(self.adam)
+                torch.nn.utils.clip_grad_value_(self.model.parameters(), 2.)
+                if not self.amp and not all(p.grad is None or torch.isfinite(p.grad).all() for p in self.model.parameters()):
+                    raise FloatingPointError("Nonfinite PPO gradient")
+                self.scaler.step(self.adam)
+                self.scaler.update()
+        self.last_loss = total_loss/max(1,seen)
+        return data.total

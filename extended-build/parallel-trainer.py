@@ -1,0 +1,426 @@
+#!/usr/bin/env python3
+"""Persistent real-engine workers + PyTorch PPO. Invoked by train-forever.py."""
+import argparse
+import collections
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+import training_profile as profiles
+import benchmark
+
+def save(path, data):
+    from torch_policy import atomic
+    atomic(path, (json.dumps(data, ensure_ascii=False, allow_nan=False)+"\n").encode())
+
+def read(path, default=None):
+    try:
+        return json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return default
+
+def memory_mib():
+    try:
+        stats = {line.split(":")[0]: int(line.split()[1])//1024 for line in Path("/proc/meminfo").read_text().splitlines() if len(line.split()) >= 2}
+        return stats["MemAvailable"]
+    except (OSError, ValueError, KeyError):
+        return 4096
+
+def heap_mib(value):
+    v=value.lower()
+    if v.endswith("g"):return int(float(v[:-1])*1024)
+    if v.endswith("m"):return int(float(v[:-1]))
+    raise ValueError("Worker heap: use e.g. 768m or 1g")
+
+def choose_workers(request, heap):
+    cores=len(os.sched_getaffinity(0)) if hasattr(os,"sched_getaffinity") else (os.cpu_count() or 2)
+    # Reserve room for PyTorch and desktop; allow native JVM/GL memory on top of Xmx.
+    ram=max(1,(memory_mib()-1536)//(heap_mib(heap)+320))
+    return request or max(1,min(6, max(1,cores//2),ram))
+
+def merge_metrics(parts):
+    """Exact sums before division, equivalent to Java Metrics.json across matches."""
+    if not parts:raise ValueError("Empty evaluation")
+    sums = {}
+    for part in parts:
+        if part["matches"]!=1:raise ValueError("Expected one real match")
+        for key,value in part.items():
+            if isinstance(value,list):
+                dst=sums.setdefault(key,[0]*len(value))
+                for i,x in enumerate(value):dst[i]+=x
+            elif isinstance(value,dict):
+                dst=sums.setdefault(key,collections.Counter());dst.update(value)
+            else:sums[key]=sums.get(key,0)+value
+    s=sums
+    out={dst:s[src] for dst,src in (("matches","matches"),("wins_by_territory","wins"),
+        ("opponent_wins","baselineWins"),("ties","ties"),("actual_wins","actualWins"),
+        ("actual_finishes","actualGames"),("model_seats","modelSeats"),("baseline_seats","baselineSeats"),
+        ("model_survivors","modelSurvivors"),("baseline_survivors","baselineSurvivors"),("rounds","rounds"),
+        ("decisions","decisions"),("model_events","modelEvents"),("baseline_events","baselineEvents"))}
+    for side,letter,seats,survivors in (("model","model",s["modelSeats"],s["modelSurvivors"]),
+                                        ("baseline","base",s["baselineSeats"],s["baselineSurvivors"])):
+        prefix=side+"_"
+        out[prefix+"mean_territory"]=round(s["modelShare" if letter=="model" else "baselineShare"]/max(1,seats),6)
+        for key,item,digits in (("quality","Quality",6),("profit","Profit",4)):
+            out[prefix+"mean_"+key]=round(s[letter+item]/max(1,seats),digits)
+        for i,key in enumerate(("farm_density","fortified_border","economy","army_ready","quality","profit")):
+            if i<4:out[prefix+"mean_"+key]=round(s[letter+"Stats"][i]/max(1,seats),6)
+            out[prefix+"survivor_mean_"+key]=round(s[letter+"SurvivorStats"][i]/survivors,6) if survivors else None
+        for key,item in (("farms","Farms"),("towers","Towers")):
+            out[prefix+key+"_built_per_100_rounds"]=round(100*s[letter+item]/max(1,s[letter+"Rounds"]),4)
+    return out
+
+def objective(m):
+    return m["wins_by_territory"]/m["matches"]+m["model_mean_territory"]-m["baseline_mean_territory"]+.65*(m["model_mean_quality"]-m["baseline_mean_quality"])
+
+class Worker:
+    def __init__(self,index,run,classpath,config,heap,env):
+        self.index=index
+        self.path=run/"workers"/str(index)
+        self.path.mkdir(parents=True)
+        env=dict(env)
+        for name in ("NEURAL_PAUSE_REQUEST","NEURAL_PAUSE_ACK","NEURAL_BENCHMARK_ARCHIVE"):
+            env.pop(name,None)
+        if index:env.pop("NEURAL_PLAY_RUNTIME",None)
+        env.update(NEURAL_ROLLOUT_WORKER="1",LP_NUM_THREADS="1",MESA_GLTHREAD="false")
+        self.log=(self.path/"engine.log").open("wb")
+        java=os.path.join(os.environ["JAVA_HOME"],"bin","java") if os.environ.get("JAVA_HOME") else shutil.which("java")
+        self.process=subprocess.Popen([java,"-Xmx"+heap,"-XX:ActiveProcessorCount=2","-XX:+UseSerialGC",
+            "-cp",classpath,"yio.tro.antiyoy.NeuralTrainingLauncher",str(self.path),str(config["teacher_games"]),
+            str(config["games"]),str(run/"start-policy.bin"),str(run/"reference-policy.bin"),
+            str(config["seed"]),str(config["validation"]),str(config["test"]),"0",str(config["rounds"]),
+            "1" if config["large_maps"] else "0"],cwd=REPO/"assets",env=env,stdout=self.log,stderr=subprocess.STDOUT)
+        self.job=None
+        self.stopped=False
+
+    def check(self):
+        code=self.process.poll()
+        if code is not None:
+            tail=(self.path/"engine.log").read_bytes()[-5000:].decode(errors="replace")
+            raise RuntimeError(f"Worker {self.index} exited ({code}):\n{tail}")
+
+    def dispatch(self, job):
+        if self.job is not None:raise RuntimeError("Busy worker")
+        self.job=job
+        save(self.path/"request.json",job)
+
+    def poll(self):
+        self.check()
+        if self.job is None:return None
+        result=read(self.path/"result.json")
+        if not result or result.get("id")!=self.job["id"]:return None
+        if result.get("stage")!=self.job["stage"]:raise ValueError("Worker phase mismatch")
+        if result.get("invalid_actions")!=0:raise ValueError("Illegal neural action in rollout")
+        job=self.job;self.job=None
+        result["index"]=job["index"]
+        result["worker"]=self.index
+        result["paths"]=[(self.path/(job["id"]+"-"+head+".bin"),i) for i,head in enumerate(("family","spatial"))] if job["stage"]<2 else []
+        return result
+
+    def pause(self):
+        self.check()
+        if not self.stopped:self.process.send_signal(signal.SIGSTOP);self.stopped=True
+
+    def resume(self):
+        if self.stopped and self.process.poll() is None:self.process.send_signal(signal.SIGCONT)
+        self.stopped=False
+
+    def close(self):
+        self.resume()
+        if self.process.poll() is None:
+            (self.path/"stop").touch()
+            try:self.process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self.process.terminate()
+                try:self.process.wait(timeout=6)
+                except subprocess.TimeoutExpired:self.process.kill();self.process.wait()
+        self.log.close()
+
+class Coordinator:
+    def __init__(self,args):
+        import torch
+        from torch_policy import Optimizer,digest
+        self.args=args;self.run=args.run;self.root=self.run.parent.parent
+        self.config=read(self.run/"config.json")
+        self.settings=profiles.validate(self.config["profile"])
+        self.config.update(self.settings)
+        self.config["large_maps"]=any(x>=9 for x in self.settings["maps"])
+        self.max_workers=choose_workers(args.workers,args.worker_heap)
+        if args.workers and self.max_workers*(heap_mib(args.worker_heap)+320)+1536>memory_mib():
+            print("Warning: requested workers may exceed available RAM; use --workers 0 for automatic limit",flush=True)
+        self.device=("cuda" if torch.cuda.is_available() else "cpu") if args.backend=="auto" else args.backend
+        if self.device=="cuda" and not torch.cuda.is_available():raise RuntimeError("CUDA unavailable: check torch.cuda.is_available() in your virtualenv.")
+        torch.set_num_threads(1 if self.device=="cuda" else max(1,min(3,(os.cpu_count() or 2)//2)))
+        self.workers=[];self.serial=0
+        self.started=time.monotonic();self.deadline=self.started+args.max_minutes*60 if args.max_minutes else math.inf
+        self.paused_time=0;self.games=0;self.warmup=0;self.samples=0;self.total_samples=0
+        self.last_model=self.run/"start-policy.bin"
+        self.last_loss=None;self.phase="startup"
+        self.completed_evals=0;self.n_results=0;self.last_telemetry=0;self.last_gpu=0;self.gpu={}
+        self.totals=collections.Counter();self.events=collections.Counter()
+        self.optimizer=None
+        self.peak_workers=0
+        self.active_workers=self.max_workers
+        # Compare actual rollout throughput at bounded concurrency levels. All games are used
+        # for PPO; no artificial benchmark or extra training samples are added.
+        self.tune_levels=sorted(set([max(1,self.max_workers//2),self.max_workers])) if args.workers==0 else []
+        self.tune_rates={}
+        self.optimizer_restored=False
+        self.opt_cls=Optimizer;self.digest=digest
+
+    def check_deadline(self):
+        if time.monotonic()>self.deadline:raise TimeoutError("Parallel training deadline exceeded")
+
+    def telemetry(self,force=False):
+        now=time.monotonic()
+        if not force and now-self.last_telemetry<.75:return
+        self.last_telemetry=now
+        if now-self.last_gpu>2:
+            self.last_gpu=now
+            if self.device=="cuda":
+                try:
+                    import torch
+                    free,total=torch.cuda.mem_get_info()
+                    self.gpu=dict(name=torch.cuda.get_device_name(),vram_used_mib=round((total-free)/1048576),vram_total_mib=round(total/1048576),
+                                  torch_reserved_mib=round(torch.cuda.memory_reserved()/1048576))
+                    if shutil.which("nvidia-smi"):
+                        r=subprocess.run(["nvidia-smi","--query-gpu=utilization.gpu,temperature.gpu","--format=csv,noheader,nounits"],
+                                         capture_output=True,text=True,timeout=1,check=True)
+                        first=r.stdout.splitlines()[0].split(",")
+                        self.gpu.update(utilization=int(first[0]),temperature=int(first[1]))
+                except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):pass
+        elapsed=max(.1,now-self.started-self.paused_time)
+        save(self.run/"parallel.json",dict(backend=self.device,phase=self.phase,workers=len(self.workers),active_workers=self.active_workers,autotune=self.tune_rates,busy=sum(w.job is not None for w in self.workers),
+             games=self.games,samples=self.samples,warmup_games=self.warmup,evaluation_games=self.completed_evals,rollout_results=self.n_results,
+             games_per_hour=round((self.games+self.warmup)*3600/elapsed,1),samples_per_second=round(self.samples/elapsed,1),
+             available_ram_mib=memory_mib(),gpu=self.gpu,minibatch=self.args.minibatch,epochs=self.args.epochs,amp=self.args.amp and self.device=="cuda",
+             loss=self.last_loss,optimizer_restored=self.optimizer_restored,worker_states=[dict(id=w.index,job=w.job and {k:w.job[k] for k in ("stage","index")}) for w in self.workers]))
+        # Compatibility: default live.json shows a worker snapshot rather than a synthetic game.
+        for w in self.workers:
+            live=read(w.path/"live.json")
+            if live and live.get("cells"):
+                live.update(ppo_games=self.games,ppo_samples=self.samples,loss=self.last_loss,worker=w.index)
+                save(self.run/"live.json",live);break
+
+    def pause_if_needed(self):
+        self.check_deadline()
+        request=self.root/".play-pause"
+        token=None
+        try:
+            t=request.read_text().strip()
+            if time.time()-request.stat().st_mtime<15 and len(t)==32 and all(c in "0123456789abcdef" for c in t):token=t
+        except OSError:pass
+        if token is None:
+            self.telemetry()
+            return
+        started=time.monotonic()
+        for w in self.workers:w.pause()
+        old_phase=self.phase;self.phase="paused"
+        try:
+            from torch_policy import atomic
+            # Snapshot of the last fully committed optimizer update, not half-computed gradients.
+            atomic(self.run/"paused-policy.bin",self.last_model.read_bytes())
+            save(self.root/".play-pause-ack.json",dict(token=token,run=self.run.name,phase="parallel",ppo_games=self.games))
+            self.telemetry(True)
+            while True:
+                try:
+                    if request.read_text().strip()!=token or time.time()-request.stat().st_mtime>=15:break
+                except OSError:break
+                time.sleep(.15)
+        finally:
+            delta=time.monotonic()-started;self.paused_time+=delta;self.deadline+=delta
+            for w in self.workers:w.resume()
+            self.phase=old_phase
+            self.telemetry(True)
+
+    def setup(self):
+        classpath_file=self.run/"classpath.txt"
+        subprocess.run([self.args.gradle,"--no-daemon","--project-dir",str(HERE/"desktop-build"),
+            "-PantiyoyRoot="+str(REPO),"-PworkerClasspathFile="+str(classpath_file),"writeNeuralClasspath"],check=True,cwd=REPO)
+        cp=classpath_file.read_text().strip()
+        env=os.environ.copy()
+        # Browser control lease is handled by this coordinator rather than each isolated JVM.
+        print(f"PARALLEL TRAIN device={self.device} workers={self.max_workers} heap={self.args.worker_heap}",flush=True)
+        for i in range(self.max_workers):
+            self.workers.append(Worker(i,self.run,cp,self.config,self.args.worker_heap,env))
+        deadline=time.monotonic()+120
+        while not all((w.path/"ready.json").is_file() for w in self.workers):
+            for w in self.workers:w.check()
+            if time.monotonic()>deadline:raise TimeoutError("Game workers did not initialize")
+            self.pause_if_needed();time.sleep(.12)
+        for w in self.workers:
+            if read(w.path/"ready.json",{}).get("protocol")!=1:raise ValueError("Worker protocol mismatch")
+        self.last_model=self.run/"workers/0/start-ayn4.bin"
+        self.reference=self.run/"workers/0/reference-ayn4.bin"
+        self.initial=self.run/"workers/0/initial-ayn4.bin"
+        self.optimizer=self.opt_cls(self.last_model,self.device,self.args.minibatch,self.args.epochs,self.args.amp,self.config["seed"])
+        # Experiments never inherit another lineage's Adam state.
+        if not self.config.get("experiment"):
+            try:self.optimizer_restored=self.optimizer.restore(self.root/"torch-optimizer.pt",self.digest(self.last_model))
+            except Exception as exc:print("Ignoring incompatible optimizer state:",exc,flush=True)
+        self.frozen=self.run/"frozen-ayn4.bin";shutil.copyfile(self.last_model,self.frozen)
+        self.progress()
+        self.telemetry(True)
+
+    def progress(self):
+        sha=self.optimizer.model.export(self.run/"progress-policy.bin")
+        self.optimizer.save(self.run/"progress-optimizer.pt",sha)
+        self.last_model=self.run/"progress-policy.bin"
+        save(self.run/"progress.json",dict(teacher_games=self.warmup,ppo_games=self.games,teacher_samples=0,
+                 ppo_samples=self.total_samples,seed=self.config["seed"],model_sha256=sha,backend=self.device))
+
+    def matches(self,stage,indices,actor,frozen):
+        self.phase="rollout" if stage<2 else "evaluation"
+        jobs=collections.deque(indices);results=[]
+        while jobs or any(w.job is not None for w in self.workers):
+            self.pause_if_needed()
+            # Persistent workers; don't change the policy until all sampled trajectories arrive.
+            for w in self.workers:
+                result=w.poll()
+                if result:
+                    results.append(result);self.n_results+=1
+                    for k in ("decisions","spatial_decisions","executed_actions","invalid_actions","neural_end_turns","safety_stops"):
+                        self.totals[k]+=result[k]
+                    if stage<2:
+                        self.events.update(result["events"])
+                        self.totals["teacher_turns" if stage==0 else "ppo_turns"]+=result["turns"]
+                    else:self.completed_evals+=1
+                if w.job is None and jobs and sum(x.job is not None for x in self.workers)<self.active_workers:
+                    # If the system starts running out of RAM, drain to one game rather than
+                    # launch more heavy maps. Never stop an already running game mid-turn.
+                    if memory_mib()<768 and any(x.job is not None for x in self.workers):continue
+                    self.serial+=1
+                    w.dispatch(dict(id=str(self.serial),stage=stage,index=jobs.popleft(),actor=str(actor),frozen=str(frozen),ppo_games=self.games))
+            self.peak_workers=max(self.peak_workers,sum(w.job is not None for w in self.workers))
+            self.telemetry();time.sleep(.025)
+        return sorted(results,key=lambda r:r["index"])
+
+    def update(self,stage,start,count):
+        from torch_policy import Rollouts
+        tune=stage==1 and bool(self.tune_levels) and count>=self.max_workers
+        if tune:self.active_workers=self.tune_levels[0]
+        began=time.monotonic();paused_before=self.paused_time
+        results=self.matches(stage,range(start,start+count),self.last_model,self.frozen)
+        if tune:
+            elapsed=max(.001,time.monotonic()-began-(self.paused_time-paused_before))
+            # Normalize by completed neural decisions, not game count (maps vary).
+            self.tune_rates[str(self.active_workers)]=round(sum(x["decisions"] for x in results)/elapsed,2)
+            self.tune_levels.pop(0)
+            if not self.tune_levels:
+                self.active_workers=int(max(self.tune_rates,key=self.tune_rates.get))
+                print("AUTOTUNE",self.tune_rates,"selected",self.active_workers,flush=True)
+        paths=[p for result in results for p in result["paths"]]
+        data=Rollouts(paths)
+        if data.total!=sum(result["samples"] for result in results):raise ValueError("Rollout sample count mismatch")
+        self.phase="optimization";self.telemetry(True)
+        try:
+            samples=self.optimizer.train(data,self.pause_if_needed)
+        finally:
+            data.close()
+        if stage==0:self.warmup+=count
+        else:self.games+=count
+        self.samples+=samples;self.total_samples+=samples;self.last_loss=self.optimizer.last_loss
+        self.progress()
+        if stage==1 and self.games%8==0:shutil.copyfile(self.last_model,self.frozen)
+        self.telemetry(True)
+        print(f"PARALLEL PPO games={self.games} warmup={self.warmup} samples={self.samples} loss={self.last_loss}",flush=True)
+
+    def evaluate(self,stage,count,actor,frozen=None):
+        return merge_metrics([r["metrics"] for r in self.matches(stage,range(count),actor,frozen or self.frozen)])
+
+    def run_cycle(self):
+        from torch_policy import read_ayn4
+        import numpy as np
+        self.setup()
+        # Preserve the old stages, paired seed schedule, and frozen opponent refresh every 8 games.
+        while self.warmup<self.settings["teacher_games"]:
+            self.update(0,self.warmup,min(self.args.rollout_games,self.settings["teacher_games"]-self.warmup))
+        imitation=self.run/"imitation-ayn4.bin";shutil.copyfile(self.last_model,imitation);shutil.copyfile(self.last_model,self.frozen)
+        total=self.settings["games"];checkpoint=max(8,total//16*4)
+        validations=[];best=-math.inf;selected_at=0;selected=self.run/"neural-policy.bin"
+        while self.games<total:
+            boundary=min(total,((self.games//checkpoint)+1)*checkpoint,((self.games//8)+1)*8)
+            self.update(1,self.games,min(self.args.rollout_games,boundary-self.games))
+            if self.games%checkpoint==0 or self.games==total:
+                m=self.evaluate(2,self.settings["validation"],self.last_model)
+                validations.append(dict(ppo_games=self.games,metrics=m))
+                score=objective(m)
+                if score>best:
+                    best=score;selected_at=self.games
+                    shutil.copyfile(self.last_model,selected)
+                    self.optimizer.save(self.run/"selected-optimizer.pt",self.digest(selected))
+        test=self.settings["test"]
+        heldout=self.evaluate(3,test,selected);random=self.evaluate(4,test,self.initial)
+        ref=self.evaluate(5,test,self.reference);duel=self.evaluate(6,test,selected,self.reference)
+        suite=self.config["benchmark_id"]
+        count=int(suite.split("-p")[1].split("-r")[0])
+        fixed_c=self.evaluate(7,count,selected);fixed_r=self.evaluate(8,count,self.reference)
+        archives=[]
+        for a in self.config.get("benchmark_archive",[]):
+            path=self.root/a["path"]
+            if self.digest(path)!=a["sha256"]:raise ValueError("Historical checkpoint changed")
+            archives.append(dict(sha256=a["sha256"],metrics=self.evaluate(9,count,path)))
+        distance=float(np.linalg.norm(read_ayn4(selected)-read_ayn4(imitation)))
+        if self.total_samples<100 or distance<=1e-5 or self.totals["spatial_decisions"]<=0 or self.totals["executed_actions"]<=0 or self.totals["invalid_actions"]:
+            raise ValueError("No verified learned PPO checkpoint")
+        report=dict(format=6,model_format=4,inputs=896,backend=self.device,parallel_workers=len(self.workers),
+            peak_parallel_workers=self.peak_workers,optimizer_restored=self.optimizer_restored,training_events=dict(self.events),
+            profile_name=self.settings["name"],rules=self.settings["rules"],diplomacy=self.settings["diplomacy"],fog=self.settings["fog"],
+            seed=81278123,teacher_games=self.warmup,ppo_games=self.games,teacher_turns=self.totals["teacher_turns"],ppo_turns=self.totals["ppo_turns"],
+            teacher_samples=0,ppo_samples=self.total_samples,all_decisions=self.totals["decisions"],
+            **{k:self.totals[k] for k in ("spatial_decisions","executed_actions","invalid_actions","neural_end_turns","safety_stops")},
+            selected_after_ppo_games=selected_at,selected_distance_from_imitation=distance,validation=validations,
+            heldout_trained=heldout,heldout_random=random,heldout_imitation=ref,heldout_reference=ref,head_to_head=duel,
+            benchmark_id=suite,fixed_candidate=fixed_c,fixed_reference=fixed_r,fixed_archive=archives,
+            seed_override=self.config["seed"],round_limit=self.settings["rounds"],large_maps=self.config["large_maps"])
+        save(self.run/"neural-training-report.json",report)
+        self.phase="complete";self.telemetry(True)
+        print("PARALLEL TRAIN PASS",json.dumps({k:report[k] for k in ("backend","parallel_workers","peak_parallel_workers","ppo_games","ppo_samples","optimizer_restored")}),flush=True)
+
+    def close(self):
+        for w in self.workers:
+            w.resume()
+        # Stop together; then reap. No JVM remains writing into the next cycle.
+        for w in self.workers:
+            (w.path/"stop").touch()
+        for w in self.workers:
+            w.close()
+        for w in self.workers:
+            for path in w.path.glob("*-family.bin"):path.unlink(missing_ok=True)
+            for path in w.path.glob("*-spatial.bin"):path.unlink(missing_ok=True)
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run",type=Path,required=True)
+    parser.add_argument("--backend",choices=("cpu","cuda","auto"),required=True)
+    parser.add_argument("--workers",type=int,default=0)
+    parser.add_argument("--worker-heap",default="768m")
+    parser.add_argument("--rollout-games",type=int,default=8)
+    parser.add_argument("--minibatch",type=int,default=512)
+    parser.add_argument("--epochs",type=int,default=2)
+    parser.add_argument("--amp",action="store_true")
+    parser.add_argument("--gradle",default="gradle")
+    parser.add_argument("--max-minutes",type=int,default=0)
+    args=parser.parse_args()
+    args.run=args.run.resolve()
+    try:
+        c=Coordinator(args)
+        try:c.run_cycle()
+        finally:c.close()
+    except KeyboardInterrupt:return 130
+    except Exception as exc:
+        print("Parallel trainer failed:",exc,file=sys.stderr,flush=True)
+        raise
+    return 0
+
+if __name__=="__main__":
+    signal.signal(signal.SIGTERM,lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
+    sys.exit(main())

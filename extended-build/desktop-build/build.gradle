@@ -52,3 +52,13 @@ tasks.register('browserPlay', JavaExec) {
         providers.gradleProperty('playDiplomacy').getOrElse('false'),
         providers.gradleProperty('playFog').getOrElse('false')
 }
+
+// Compile once, then launch isolated persistent workers without one Gradle process per match.
+tasks.register('writeNeuralClasspath') {
+    dependsOn tasks.named('classes')
+    doLast {
+        def path = file(providers.gradleProperty('workerClasspathFile').get())
+        path.parentFile.mkdirs()
+        path.text = sourceSets.main.runtimeClasspath.asPath
+    }
+}

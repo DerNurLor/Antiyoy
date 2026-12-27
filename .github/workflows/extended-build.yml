@@ -157,6 +157,14 @@ jobs:
           python3 extended-build/tests/test_monitor.py --integration "$RUNNER_TEMP/antiyoy-train-smoke"
           python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); assert s["completed_cycles"]==2 and s["ppo_games"]==16 and s["ppo_samples"]>0; print("CONTINUOUS PASS",s)' "$RUNNER_TEMP/antiyoy-train-smoke/state.json"
           python3 extended-build/train-forever.py --check-model "$RUNNER_TEMP/antiyoy-train-smoke/champion.bin"
+      - name: Install CPU PyTorch in isolated virtualenv
+        run: |
+          python3 -m venv "$RUNNER_TEMP/torch-env"
+          "$RUNNER_TEMP/torch-env/bin/python" -m pip install numpy
+          "$RUNNER_TEMP/torch-env/bin/python" -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Parallel real-engine PPO, AYN4 parity and Adam resume
+        run: |
+          "$RUNNER_TEMP/torch-env/bin/python" extended-build/tests/test_parallel.py --integration "$RUNNER_TEMP/antiyoy-parallel-smoke"
       - name: Neural WORLD actual inference
         if: always()
         run: xvfb-run -a bash extended-build/run-engine.sh "$GITHUB_WORKSPACE" neural-world

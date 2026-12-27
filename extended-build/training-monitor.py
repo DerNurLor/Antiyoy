@@ -9,7 +9,7 @@ import benchmark
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 
 HERE = Path(__file__).resolve().parent
 LIMIT = 2 * 1024 * 1024
@@ -76,7 +76,7 @@ def safe_run(root, name):
     return child if child.parent == runs and child.is_dir() else None
 
 
-def status(root):
+def status(root, worker=None):
     try:
         # A visible browser tab renews this lease; Java reads only while the lease is fresh.
         (root / ".monitor-heartbeat").touch()
@@ -92,13 +92,18 @@ def status(root):
     live = read_json(run / "live.json") if run else None
     progress = read_json(run / "progress.json", {}) if run else {}
     config = read_json(run / "config.json", {}) if run else {}
+    parallel=read_json(run/"parallel.json",{}) if run else {}
+    if parallel and worker is not None and type(worker) is int and 0<=worker<min(16,parallel.get("workers",0)):
+        selected=read_json(run/"workers"/str(worker)/"live.json")
+        if selected and selected.get("cells"):
+            live=dict(selected,worker=worker,ppo_games=parallel.get("games",0),ppo_samples=parallel.get("samples",0),loss=parallel.get("loss"))
     actual_live = bool(running and active and live and isinstance(live.get("timestamp_ms"), int)
                        and -1000 <= now - live["timestamp_ms"] <= 5000)
     try: profile=profiles.load(root);profile_error=None
     except (ValueError,OSError) as exc:profile=profiles.preset();profile_error=str(exc)
     suite=state.get("benchmark_id")
     bench=read_json(root/"benchmarks"/suite/"index.json",{}) if benchmark.valid_id(suite) else {}
-    return dict(benchmark=bench,profile=profile,profile_error=profile_error,presets={name:profiles.preset(name) for name in profiles.WEIGHTS},now_ms=now, running=running, live_fresh=actual_live, state=state,
+    return dict(parallel=parallel,benchmark=bench,profile=profile,profile_error=profile_error,presets={name:profiles.preset(name) for name in profiles.WEIGHTS},now_ms=now, running=running, live_fresh=actual_live, state=state,
                 active_run=active, viewed_run=name, config=config, progress=progress,
                 live=live, history=history)
 
@@ -131,11 +136,13 @@ def server(root, port):
 
         def do_GET(self):
             if not self.allowed():self.send_error(403);return
-            path=urlsplit(self.path).path
+            url=urlsplit(self.path);path=url.path
             if path=="/":
                 self.reply(html,"text/html; charset=utf-8")
             elif path=="/api/status":
-                d=status(root);d["play"]=ctl.state();self.json_reply(d)
+                try:worker=int(parse_qs(url.query).get("worker",["0"])[0])
+                except ValueError:worker=0
+                d=status(root,worker);d["play"]=ctl.state();self.json_reply(d)
             elif path=="/api/play/frame":
                 frame=ctl.frame()
                 if frame:self.reply(frame,"image/jpeg")
