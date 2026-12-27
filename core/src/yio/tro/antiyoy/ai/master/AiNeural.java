@@ -56,9 +56,10 @@ public final class AiNeural extends AiStrategic {
     private float[] observation(int phase,Province p,long[] projected){
         float[] x=new float[NeuralPolicy.INPUTS];x[phase]=1;
         int n=Math.max(1,p==null?nationalLands:p.hexList.size()), total=Math.max(1,fieldManager.activeHexes.size());
-        int pa=0,pt=0,pf=0,ready=0,readyStrength=0,units=0,maxUnit=0,near=0,owned=0;
+        int pa=0,pt=0,pf=0,ready=0,readyStrength=0,units=0,maxUnit=0,near=0,owned=0,empty=0;
         double pressure=0,gap=0;
         if(p!=null)for(Hex h:p.hexList){
+            if(h.isEmpty())empty++;
             if(h.containsUnit()){
                 units++;pa+=h.unit.strength;maxUnit=Math.max(maxUnit,h.unit.strength);
                 if(h.unit.isReadyToMove()){ready++;readyStrength+=h.unit.strength;}
@@ -92,6 +93,12 @@ public final class AiNeural extends AiStrategic {
         x[40]=(float)(personality.diplomacy-1);x[41]=(float)(personality.opportunism-1);
         x[42]=norm(units,n);x[43]=norm(maxUnit,4);x[44]=norm(readyStrength,n*2);
         x[45]=norm(owned,n);x[46]=norm(nationalProvinces,10);x[47]=norm(selected,24);
+        // Candidate features approximate tactical opportunity and resource cost; the model
+        // (not the expert scores) decides the action, trained on observed outcomes.
+        if(phase==0)for(int i=0;i<7;i++)x[48+i]=log(candidateEstimates[i],3.5);
+        if(phase==1)for(int i=0;i<4;i++)x[55+i]=actions[i].valid?log(actions[i].thirst,3.5):-1;
+        x[59]=norm((double)cash/n,10);x[60]=norm(FiscalPolicy.get(GameRules.fiscalPolicyCode,fraction),2);
+        x[61]=norm(army,Math.max(1,n*2));x[62]=norm(empty,n);x[63]=norm(GameRules.countryLedger.interest(fraction),Math.max(1,n));
         return x;
     }
     private int choose(int phase,Province p,int mask,int target,long[] projected){
@@ -101,7 +108,7 @@ public final class AiNeural extends AiStrategic {
         if(s!=null)return s.decide(fraction,obs,mask,target);
         NeuralPolicy model=NeuralRuntime.packaged();
         if(model==null)return target>=0&&(mask&(1<<target))!=0?target:Integer.numberOfTrailingZeros(mask);
-        return NeuralPolicy.sample(model.forward(obs,mask,.7),mask,rng);
+        return NeuralPolicy.greedy(model.forward(obs,mask,.7),mask);
     }
     @Override PossibleSpending getBestPossibleSpending(){
         int mask=1, target=0;

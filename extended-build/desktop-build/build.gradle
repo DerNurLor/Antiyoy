@@ -26,6 +26,6 @@ tasks.register('trainNeural', JavaExec) {
     workingDir = new File(original, 'assets')
     jvmArgs '-Xmx2g'
     args providers.gradleProperty('neuralOutput').getOrElse(new File(original, 'extended-build/dist').absolutePath),
-        providers.gradleProperty('teacherGames').getOrElse('24'),
-        providers.gradleProperty('ppoGames').getOrElse('96')
+        providers.gradleProperty('teacherGames').getOrElse('48'),
+        providers.gradleProperty('ppoGames').getOrElse('192')
 }

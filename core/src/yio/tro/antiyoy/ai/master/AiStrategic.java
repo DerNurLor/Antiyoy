@@ -109,6 +109,7 @@ public class AiStrategic extends AiMaster {
     }
 
     ResourceEconomy.Budget planningBudget;
+    final double[] candidateEstimates=new double[PsType.values().length];
     private int planningCalls;
 
     @Override
@@ -159,6 +160,7 @@ public class AiStrategic extends AiMaster {
                 spending.valid=isSpendingValid(spending.psType);
                 spending.thirst=0;
                 if(spending.valid)updateSpendingThirst(spending);
+                candidateEstimates[spending.psType.ordinal()]=spending.thirst;
             }
             if(!useLookahead() || planningCalls++>=doctrine.searches)return;
             boolean[] legal=new boolean[LookaheadPlanner.ACTIONS];legal[LookaheadPlanner.HOLD]=true;

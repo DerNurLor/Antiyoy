@@ -14,14 +14,14 @@ import java.io.*;
 import java.util.*;
 
 /** Fast self-play using the *actual* Antiyoy GameController, not a surrogate simulation.
- * 24 imitation games -> 96 sampled PPO games, 4 validation checkpoints, independent held-out test.
+ * 48 imitation games -> 192 sampled PPO games, 4 validation checkpoints, independent held-out test.
  */
 public final class NeuralTrainingLauncher {
     public static void main(String[] args) {
         if(args.length<1)throw new IllegalArgumentException("Need output directory");
         File out=new File(args[0]);if(!out.isDirectory()&&!out.mkdirs())throw new IllegalArgumentException("Cannot create output");
-        int teacher=args.length>1?Integer.parseInt(args[1]):24;
-        int train=args.length>2?Integer.parseInt(args[2]):96;
+        int teacher=args.length>1?Integer.parseInt(args[1]):48;
+        int train=args.length>2?Integer.parseInt(args[2]):192;
         if(teacher<4||train<8||teacher%4!=0||train%4!=0)throw new IllegalArgumentException("Training games must be multiples of four");
         YioGdxGame.platformType=PlatformType.pc;
         Lwjgl3ApplicationConfiguration cfg=new Lwjgl3ApplicationConfiguration();
@@ -103,7 +103,7 @@ public final class NeuralTrainingLauncher {
             LoadingParameters p=LoadingParameters.getInstance();p.loadingType=LoadingType.skirmish;p.playersNumber=0;
             int k=stage==0?completedTeacher:stage==1?completedTrain:index;
             boolean evaluating=stage>=2;
-            int seed=evaluating?(stage==2?443100:902300)+k/2*7919:(stage==0?100300:200700)+k*7919;
+            int seed=evaluating?(stage==2?663100:1302300)+k/2*7919:(stage==0?100300:200700)+k*7919;
             int size=evaluating?(k/2%4==0?LevelSize.MEDIUM:LevelSize.SMALL):(k%6==0?LevelSize.BIG:k%3==0?LevelSize.MEDIUM:LevelSize.SMALL);
             int n=evaluating?(k/2%3==0?4:2):k%4==0?6:4;
             int configIndex=evaluating?k/2:k;
@@ -162,7 +162,7 @@ public final class NeuralTrainingLauncher {
             }else{
                 metrics.add(gameController,seats,winner,rounds,realFinish,choices);
                 index++;
-                int need=stage==2?12:24;
+                int need=24;
                 if(index>=need){
                     if(stage==2){
                         validations.add("{\"ppo_games\":"+validationAt+",\"metrics\":"+metrics.json()+"}");
@@ -189,7 +189,7 @@ public final class NeuralTrainingLauncher {
                 File ckpt=new File(out,"neural-policy.bin");
                 try(OutputStream s=new FileOutputStream(ckpt)){selectedModel.write(s);}
                 try(InputStream s=new FileInputStream(ckpt)){if(NeuralPolicy.read(s).distance(selectedModel)!=0)throw new AssertionError("Checkpoint changed on disk");}
-                String summary=String.format(Locale.ROOT,"{\"format\":1,\"seed\":81278123,\"teacher_games\":%d,\"ppo_games\":%d,\"teacher_turns\":%d,\"ppo_turns\":%d,\"teacher_samples\":%d,\"ppo_samples\":%d,\"all_decisions\":%d,\"selected_after_ppo_games\":%d,\"selected_distance_from_imitation\":%.8f,\"validation\":[%s],\"heldout_trained\":%s,\"heldout_random\":%s,\"heldout_imitation\":%s}",
+                String summary=String.format(Locale.ROOT,"{\"format\":2,\"seed\":81278123,\"teacher_games\":%d,\"ppo_games\":%d,\"teacher_turns\":%d,\"ppo_turns\":%d,\"teacher_samples\":%d,\"ppo_samples\":%d,\"all_decisions\":%d,\"selected_after_ppo_games\":%d,\"selected_distance_from_imitation\":%.8f,\"validation\":[%s],\"heldout_trained\":%s,\"heldout_random\":%s,\"heldout_imitation\":%s}",
                     completedTeacher,completedTrain,teacherTurns,trainingTurns,trainer.teacherSteps,trainer.policySteps,totalChoices,selectedAt,selectedDistance,String.join(",",validations),heldout.json(),randomResult.json(),imitationResult.json());
                 java.nio.file.Files.write(new File(out,"neural-training-report.json").toPath(),summary.getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 System.out.println("NEURAL TRAIN PASS "+summary);

@@ -7,10 +7,10 @@ import java.util.*;
  * No generated decisions or rules in the neural output. All weights learned in desktop self-play.
  */
 public final class NeuralPolicy {
-    public static final int INPUTS=48, HIDDEN=48, ACTIONS=19, OUTPUTS=ACTIONS+1;
+    public static final int INPUTS=64, HIDDEN=64, ACTIONS=19, OUTPUTS=ACTIONS+1;
     public static final int BUY_HOLD=0, BUY_FIRST=1, MOVE_HOLD=8, MOVE_FIRST=9, TAX_FIRST=13, BANK_FIRST=16;
     static final int W1=0, B1=INPUTS*HIDDEN, W2=B1+HIDDEN, B2=W2+HIDDEN*OUTPUTS, N=B2+OUTPUTS;
-    private static final int MAGIC=0x41594e31;
+    private static final int MAGIC=0x41594e32;
     private final float[] weights;
     public NeuralPolicy(long seed){
         weights=new float[N]; Random rnd=new Random(seed);
@@ -80,6 +80,7 @@ public final class NeuralPolicy {
     /** Immutable observation, sampled action and old policy likelihood. Returns are assigned after real turns. */
     public static final class Step {
         public final float[] x; public final int mask,action;
+        public int turn,teacherAction=-1;
         public final float oldProbability,value; public float reward,advantage,target;
         public Step(float[] x,int mask,int action,Output p){
             if((mask&(1<<action))==0)throw new IllegalArgumentException("Illegal action");
@@ -87,10 +88,18 @@ public final class NeuralPolicy {
         }
     }
     public static void finishTrajectory(List<Step> path){
+        // National-turn GAE: the whole set of decisions before the next economic/military
+        // outcome gets the same return target. Avoid bias toward the last action in long turns.
         float gae=0,next=0;
-        for(int i=path.size()-1;i>=0;i--){
-            Step s=path.get(i);float delta=s.reward+.985f*next-s.value;
-            gae=delta+.985f*.94f*gae;s.advantage=gae;s.target=s.value+gae;next=s.value;
+        for(int end=path.size();end>0;){
+            int start=end-1;int turn=path.get(start).turn;
+            while(start>0&&path.get(start-1).turn==turn)start--;
+            float reward=0;for(int i=start;i<end;i++)reward+=path.get(i).reward;
+            float baseline=path.get(start).value;
+            float delta=reward+.975f*next-baseline;
+            gae=delta+.975f*.94f*gae;float target=baseline+gae;next=baseline;
+            for(int i=start;i<end;i++){Step s=path.get(i);s.target=target;s.advantage=target-s.value;}
+            end=start;
         }
     }
     /** Mini-batch Adam with clipped PPO likelihood ratios, learned critic, and entropy regularization.
@@ -126,7 +135,11 @@ public final class NeuralPolicy {
                             if(a==ACTIONS)d=.35*Math.max(-4,Math.min(4,s.target-o.value));
                             else {
                                 float pa=o.probabilities[a];if(pa<=0)continue;
-                                d=coef*((a==s.action?1:0)-pa)-.008*pa*(Math.log(pa)+entropy);
+                                d=coef*((a==s.action?1:0)-pa)-.006*pa*(Math.log(pa)+entropy);
+                                // A small expert-anchor on visited states prevents catastrophic forgetting.
+                                // The sampled action and real match return still drive the PPO gradient.
+                                if(!teacher&&s.teacherAction>=0&&(s.mask&(1<<s.teacherAction))!=0)
+                                    d+=.16*((a==s.teacherAction?1:0)-pa);
                             }
                             d=Math.max(-5,Math.min(5,d));
                             g[B2+a]+=(float)d;
@@ -139,7 +152,7 @@ public final class NeuralPolicy {
                         }
                     }
                     updates++;
-                    double lr=teacher?.0014:.00055, rate=lr*Math.sqrt(1-Math.pow(.999,updates))/(1-Math.pow(.9,updates));
+                    double lr=teacher?.0012:.00030, rate=lr*Math.sqrt(1-Math.pow(.999,updates))/(1-Math.pow(.9,updates));
                     for(int i=0;i<N;i++){
                         float grad=g[i]/(end-start);grad=Math.max(-2,Math.min(2,grad));
                         m[i]=.9f*m[i]+.1f*grad;v[i]=.999f*v[i]+.001f*grad*grad;

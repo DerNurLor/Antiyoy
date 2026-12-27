@@ -27,14 +27,14 @@ public final class NeuralRuntime {
         private final ArrayList<NeuralPolicy.Step>[] paths;
         private final double[] prior;
         private final boolean[] started;
-        private final int[] boundary;
+        private final int[] boundary,turnNumber;
         public final Random rnd;
         public long decisions;
         @SuppressWarnings("unchecked")
         public Session(NeuralPolicy main,NeuralPolicy frozen,int[] seats,long seed){
             this.main=main;this.frozen=frozen;this.seats=seats.clone();rnd=new Random(seed);
             paths=(ArrayList<NeuralPolicy.Step>[])new ArrayList<?>[seats.length];prior=new double[seats.length];
-            started=new boolean[seats.length];boundary=new int[seats.length];
+            started=new boolean[seats.length];boundary=new int[seats.length];turnNumber=new int[seats.length];
             for(int i=0;i<seats.length;i++)paths[i]=new ArrayList<>();
         }
         public boolean teacher(int f){return seats[f]==3;}
@@ -43,14 +43,18 @@ public final class NeuralRuntime {
             if(!records(f))return;
             ArrayList<NeuralPolicy.Step> path=paths[f];
             if(started[f]&&path.size()>boundary[f])path.get(path.size()-1).reward+=(float)Math.max(-3,Math.min(3,score-prior[f]));
-            prior[f]=score;started[f]=true;boundary[f]=path.size();
+            prior[f]=score;started[f]=true;boundary[f]=path.size();turnNumber[f]++;
         }
         public int decide(int f,float[] x,int mask,int teacherAction){
             NeuralPolicy p=seats[f]==2&&frozen!=null?frozen:main;
             double temperature=seats[f]==4?.7:1;
             NeuralPolicy.Output o=p.forward(x,mask,temperature);
-            int action=teacher(f)&&teacherAction>=0&&(mask&(1<<teacherAction))!=0?teacherAction:NeuralPolicy.sample(o,mask,rnd);
-            if(records(f)&&Integer.bitCount(mask)>1)paths[f].add(new NeuralPolicy.Step(x,mask,action,o));
+            int action=teacher(f)&&teacherAction>=0&&(mask&(1<<teacherAction))!=0?teacherAction:seats[f]==4?NeuralPolicy.greedy(o,mask):NeuralPolicy.sample(o,mask,rnd);
+            if(records(f)&&Integer.bitCount(mask)>1){
+                NeuralPolicy.Step step=new NeuralPolicy.Step(x,mask,action,o);
+                step.turn=turnNumber[f];step.teacherAction=teacherAction;
+                paths[f].add(step);
+            }
             decisions++;return action;
         }
         public List<NeuralPolicy.Step> finish(double[] finalScore,double[] terminal){
