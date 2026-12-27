@@ -17,6 +17,7 @@ import sys
 import time
 import zlib
 import training_profile as profiles
+import benchmark
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -124,6 +125,55 @@ def promotion(report):
     }
 
 
+def benchmark_dir(root,suite):
+    if not benchmark.valid_id(suite):raise ValueError("Invalid benchmark directory")
+    return root/"benchmarks"/suite
+
+def benchmark_index(root,suite):
+    path=benchmark_dir(root,suite)/"index.json"
+    return read_json(path) if path.is_file() else None
+
+def archive_candidates(root,suite,champion_sha):
+    # Bootstrap the first stable suite with up to three prior AYN4 champions.
+    # Previous scores only nominate candidates; actual ranking uses the new fixed test.
+    if benchmark_index(root,suite) is not None:return []
+    from collections import deque
+    try:
+        with (root/"history.jsonl").open(encoding="utf-8") as f:lines=deque(f,maxlen=500)
+    except FileNotFoundError:return []
+    rows=[]
+    for line in lines:
+        try:
+            row=json.loads(line)
+            if row.get("event")=="completed" and row.get("promoted") is True:rows.append(row)
+        except (ValueError,AttributeError):continue
+    def number(row,key):
+        x=row.get(key);return x if isinstance(x,(int,float)) and math.isfinite(x) else -1e9
+    # Pick quality leader, game leader, most recent distinct model in round-robin order.
+    lists=[sorted(rows,key=lambda h:number(h,"candidate_quality"),reverse=True),sorted(rows,key=lambda h:number(h,"candidate_vs_grandmaster"),reverse=True),list(reversed(rows))]
+    picked=[];seen={champion_sha}
+    for group in lists:
+        for row in group:
+            run=row.get("run")
+            if not isinstance(run,str) or Path(run).name!=run or run in (".",".."):continue
+            f=root/"runs"/run/"neural-policy.bin"
+            try:
+                if f.stat().st_size!=MODEL_SIZE:continue
+                sha=model_hash(f)
+            except (OSError,ValueError):continue
+            if sha in seen or sha!=row.get("candidate_sha256"):continue
+            seen.add(sha);picked.append({"sha256":sha,"path":str(f.relative_to(root))});break
+    return picked
+
+def archive_file(root,suite,path,sha):
+    store=benchmark_dir(root,suite)/"models"
+    store.mkdir(parents=True,exist_ok=True)
+    if model_hash(path)!=sha:raise ValueError("Archived model checksum changed")
+    dest=store/(sha+".bin")
+    if dest.exists():
+        if model_hash(dest)!=sha:raise ValueError("Corrupt benchmark archive")
+    elif copy_model(path,dest)!=sha:raise ValueError("Wrong benchmark archive")
+
 def finish_cycle(root, state, run):
     report = read_json(run / "neural-training-report.json")
     meta = read_json(run / "config.json")
@@ -131,36 +181,75 @@ def finish_cycle(root, state, run):
         raise ValueError("Report does not belong to this cycle")
     candidate = run / "neural-policy.bin"
     candidate_hash = model_hash(candidate)
-    accepted, details = promotion(report)
-    # Champion only changes after the direct duel and benchmark gate. All candidates remain archived.
-    if model_hash(root / "champion.bin") != meta["champion_sha256"]:
-        # A previous attempt may have completed the atomic promotion before the state update.
-        if not (accepted and model_hash(root / "champion.bin") == candidate_hash):
-            raise ValueError("Champion changed during this cycle; refuse to overwrite")
-    if accepted:
-        copy_model(candidate, root / "champion.bin")
-        save_json(root / "champion-report.json", report)
-        state["rejections"] = 0
+    current_champion=model_hash(root/"champion.bin")
+    reference_hash=meta["champion_sha256"]
+    suite=meta.get("benchmark_id")
+    experiment=bool(meta.get("experiment"))
+    journal=run/"selection.json"
+    if journal.exists():
+        choice=read_json(journal)
+        if choice["candidate_sha256"]!=candidate_hash or choice["reference_sha256"]!=reference_hash:raise ValueError("Selection journal mismatch")
+        accepted,details,index=choice["accepted"],choice["details"],choice["index"]
     else:
-        state["rejections"] += 1
-    # Keep a training lineage even if promotion was declined, but periodically return to champion.
-    if accepted or (state["rejections"] >= 3 and not (candidate.stat().st_size == MODEL_SIZE and (root/"champion.bin").stat().st_size != MODEL_SIZE)):
-        copy_model(root / "champion.bin", root / "working-policy.bin")
-        if state["rejections"] >= 3:
-            state["rejections"] = 0
-            details["restarted_from_champion"] = True
-    else:
-        copy_model(candidate, root / "working-policy.bin")
+        fresh_ok,details=promotion(report)
+        index=None
+        if suite:
+            archives=meta.get("benchmark_archive",[])
+            passed,index,fixed=benchmark.evaluate(report,benchmark_index(root,suite),suite,candidate_hash,reference_hash,run.name,fresh_ok,experiment,[a["sha256"] for a in archives])
+            details.update(fixed);accepted=passed and not experiment
+        else:
+            # Completed old runs remain usable for learning, but cannot bypass a fixed benchmark.
+            accepted=current_champion==candidate_hash and fresh_ok and current_champion!=reference_hash
+            details.update(legacy_unverified=True,experiment=experiment)
+        if experiment:details["experiment_focus"]=meta.get("experiment_focus")
+        save_json(journal,dict(candidate_sha256=candidate_hash,reference_sha256=reference_hash,accepted=accepted,details=details,index=index))
+    if current_champion!=reference_hash and not (accepted and current_champion==candidate_hash):
+        raise ValueError("Champion changed during this cycle; refuse to overwrite")
+    if suite:
+        archive_file(root,suite,candidate,candidate_hash)
+        archive_file(root,suite,run/"reference-policy.bin",reference_hash)
+        for a in meta.get("benchmark_archive",[]):
+            path=root/a["path"]
+            if not path.resolve().is_relative_to((root/"runs").resolve()):raise ValueError("Unsafe historical archive path")
+            archive_file(root,suite,path,a["sha256"])
+        save_json(benchmark_dir(root,suite)/"index.json",index)
+        if state.get("benchmark_id")!=suite:state["degradation_streak"]=0
+        state["benchmark_id"]=suite
+    if not experiment:
+        if accepted:
+            copy_model(candidate,root/"champion.bin")
+            save_json(root/"champion-report.json",report)
+            state["rejections"]=0
+        else:state["rejections"]+=1
+        if suite:
+            state["degradation_streak"]=0 if details["fixed_pass"] else state.get("degradation_streak",0)+1
+        rollback=state["rejections"]>=3 or state.get("degradation_streak",0)>=2
+        if accepted:
+            copy_model(root/"champion.bin",root/"working-policy.bin")
+        elif rollback:
+            source=root/"champion.bin"
+            if index and index["records"].get("overall"):
+                sha=index["records"]["overall"]["sha256"]
+                source=benchmark_dir(root,suite)/"models"/(sha+".bin")
+                if model_hash(source)!=sha:raise ValueError("Rollback archive damaged")
+            if candidate.stat().st_size==MODEL_SIZE and source.stat().st_size!=MODEL_SIZE:
+                copy_model(candidate,root/"working-policy.bin")
+            else:
+                details["rollback_sha256"]=copy_model(source,root/"working-policy.bin")
+                details["restarted_from_champion"]=True
+                state["rejections"]=0;state["degradation_streak"]=0
+        else:copy_model(candidate,root/"working-policy.bin")
+    # Experiments never write champion.bin or working-policy.bin, even when they pass all gates.
     state["completed_cycles"] += 1
     state["ppo_games"] += report["ppo_games"]
     state["ppo_samples"] += report["ppo_samples"]
     state["active"] = None
     state["champion_sha256"] = model_hash(root / "champion.bin")
     save_json(root / "state.json", state)
-    record(root, dict(event="completed", run=run.name, promoted=accepted, candidate_sha256=candidate_hash,
-                      champion_sha256=state["champion_sha256"], total_ppo_games=state["ppo_games"],
-                      total_ppo_samples=state["ppo_samples"], profile=meta.get("profile"), training_events=report.get("training_events"), **details))
-    print("Current champion:", root / "champion.bin", flush=True)
+    record(root, dict(event="completed",run=run.name,promoted=accepted,candidate_sha256=candidate_hash,
+                      champion_sha256=state["champion_sha256"],total_ppo_games=state["ppo_games"],
+                      total_ppo_samples=state["ppo_samples"],profile=meta.get("profile"),training_events=report.get("training_events"),**details))
+    print("Current champion:",root/"champion.bin",flush=True)
 
 
 def recover(root, state):
@@ -177,7 +266,9 @@ def recover(root, state):
     recovered = False
     if progress.is_file():
         try:
-            copy_model(progress, root / "working-policy.bin")
+            config=read_json(run/"config.json") if (run/"config.json").is_file() else {}
+            if config.get("experiment"):model_hash(progress)
+            else:copy_model(progress, root / "working-policy.bin")
             recovered = True
         except ValueError as exc:
             print(f"Skipped damaged progress; saved working model retained: {exc}", file=sys.stderr)
@@ -260,7 +351,7 @@ def train(args):
             record(root, {"event": "initialized", "champion_sha256": h})
         recover(root, state)
         settings=profiles.preset(args.profile) if args.profile else profiles.load(root)
-        for key in ("games","rounds","validation","test","teacher_games","rules","diplomacy","fog","opponents"):
+        for key in ("games","rounds","validation","test","teacher_games","rules","diplomacy","fog","opponents","auto_experiments"):
             value=getattr(args,key)
             if value is not None:settings[key]=value
         if args.large_maps:settings["maps"]=sorted(set(settings["maps"]+[9,16]))
@@ -277,16 +368,24 @@ def train(args):
         while args.cycles == 0 or completed < args.cycles:
             wait_browser_pause(root)
             settings=profiles.load(root)
+            suite=benchmark.suite_id(args.benchmark_games,args.benchmark_rounds)
+            experiment=settings["auto_experiments"] and (state["completed_cycles"]+1)%4==0
+            focus=None
+            if experiment:
+                settings,focus=benchmark.experiment_profile(settings,benchmark_index(root,suite),state["completed_cycles"]+1)
+                settings=profiles.validate(settings)
+            archives=archive_candidates(root,suite,model_hash(root/"champion.bin"))
             name = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(4)
             run = root / "runs" / name
             run.mkdir()
             seed = secrets.randbelow(98_999_999) + 1
-            copy_model(root / "working-policy.bin", run / "start-policy.bin")
+            copy_model(root / ("champion.bin" if experiment else "working-policy.bin"), run / "start-policy.bin")
             copy_model(root / "champion.bin", run / "reference-policy.bin")
             save_json(run / "config.json", {"games": settings["games"], "seed": seed,
                 "champion_sha256": model_hash(run / "reference-policy.bin"), "start_sha256": model_hash(run / "start-policy.bin"),
                 "rounds": settings["rounds"], "validation_games": settings["validation"], "test_games": settings["test"],
-                "large_maps": any(x>=9 for x in settings["maps"]), "profile": settings})
+                "large_maps": any(x>=9 for x in settings["maps"]), "profile": settings,
+                "benchmark_id":suite,"benchmark_archive":archives,"experiment":experiment,"experiment_focus":focus})
             state["active"] = name
             save_json(statefile, state)
             env = os.environ.copy()
@@ -297,7 +396,8 @@ def train(args):
                        JAVA_HEAP=args.heap, GRADLE_BIN=args.gradle, ALSOFT_DRIVERS="null",
                        NEURAL_WATCH_FILE=str(root / ".monitor-heartbeat"),
                        NEURAL_PAUSE_REQUEST=str(root / ".play-pause"), NEURAL_PAUSE_ACK=str(root / ".play-pause-ack.json"),
-                       NEURAL_PLAY_RUNTIME=str(root / ".play-runtime"))
+                       NEURAL_PLAY_RUNTIME=str(root / ".play-runtime"), NEURAL_BENCHMARK_GAMES=str(args.benchmark_games),
+                       NEURAL_BENCHMARK_ROUNDS=str(args.benchmark_rounds), NEURAL_BENCHMARK_ARCHIVE=json.dumps([dict(a,path=str(root/a["path"])) for a in archives]))
             if not args.display:
                 env.setdefault("LIBGL_ALWAYS_SOFTWARE", "1")
             cmd = ["bash", str(HERE / "train-neural.sh"), str(REPO), str(run)]
@@ -331,6 +431,9 @@ def main():
     parser.add_argument("--diplomacy",action=argparse.BooleanOptionalAction,default=None)
     parser.add_argument("--fog",action=argparse.BooleanOptionalAction,default=None)
     parser.add_argument("--opponents",choices=("mixed","self-play","grandmaster"))
+    parser.add_argument("--benchmark-games",type=int,default=48,help="fixed benchmark matches per actor (even; separate suite if changed)")
+    parser.add_argument("--benchmark-rounds",type=int,default=120,help="fixed historical benchmark round limit")
+    parser.add_argument("--auto-experiments",action=argparse.BooleanOptionalAction,default=None,help="isolated reward tuning every fourth cycle")
     parser.add_argument("--large-maps", action="store_true", help="include occasional HUGE/GRAND training maps")
     parser.add_argument("--heap", default="3g", help="Java heap, e.g. 3g or 6g")
     parser.add_argument("--nice", type=int, default=10, help="CPU niceness 0–19")
@@ -344,6 +447,8 @@ def main():
     if args.check_model:
         print(model_hash(args.check_model))
         return 0
+    try:benchmark.suite_id(args.benchmark_games,args.benchmark_rounds)
+    except ValueError as exc:parser.error(str(exc))
     if args.cycles < 0 or not 0 <= args.nice <= 19 or not 0 <= args.max_minutes <= 1440 or args.pause < 0:
         parser.error("invalid training options")
     try:

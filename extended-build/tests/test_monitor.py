@@ -122,11 +122,14 @@ def unit():
 
 def integration(root):
     root.mkdir(parents=True, exist_ok=True)
+    historic=root/"runs"/"historical-fixture";historic.mkdir(parents=True,exist_ok=True)
+    archived_hash=proof_fixture(historic/"neural-policy.bin",False)
+    (root/"history.jsonl").write_text(json.dumps({"event":"completed","run":"historical-fixture","promoted":True,"candidate_sha256":archived_hash,"candidate_quality":.3,"candidate_vs_grandmaster":.2,"total_ppo_games":0,"time":"2026-01-01T00:00:00Z"})+"\n")
     with monitor.server(root, 0) as httpd:
         t=threading.Thread(target=httpd.serve_forever,daemon=True);t.start()
         base=f"http://127.0.0.1:{httpd.server_port}"
         process=subprocess.Popen([sys.executable,str(HERE/"train-forever.py"),"--data-dir",str(root),"--cycles","2",
-            "--games","8","--teacher-games","4","--rounds","12","--validation","8","--test","8","--nice","0","--heap","2g"])
+            "--games","8","--teacher-games","4","--rounds","12","--validation","8","--test","8","--benchmark-games","8","--benchmark-rounds","12","--nice","0","--heap","2g"])
         seen=set();stages=set();max_decisions=0;last=0;played=False;seen_intel=False
         try:
             while process.poll() is None:
@@ -196,16 +199,27 @@ def integration(root):
             final=request(base)
             s=final["state"]
             assert s["completed_cycles"]==2 and s["ppo_games"]==16 and s["ppo_samples"]>0
-            for h in final["history"]:
+            actual_history=[h for h in final["history"] if h["run"]!="historical-fixture"]
+            for i,h in enumerate(actual_history):
                 report=json.loads((root/"runs"/h["run"]/"neural-training-report.json").read_text())
-                assert report["format"]==5 and report["model_format"]==4 and report["inputs"]==896 and report["rules"]=="classic" and not report["diplomacy"] and report["teacher_games"]==4
+                assert report["format"]==6 and report["model_format"]==4 and report["inputs"]==896 and report["rules"]=="classic" and not report["diplomacy"] and report["teacher_games"]==4
+                assert report["benchmark_id"]=="classic-v1-p8-r12" and report["fixed_candidate"]["matches"]==8 and report["fixed_reference"]["matches"]==8
+                assert len(report["fixed_archive"])==(1 if i==0 else 0)
+                if i==0:assert report["fixed_archive"][0]["sha256"]==archived_hash
+                m=report["fixed_candidate"]
+                assert 0<=m["baseline_survivors"]<=m["baseline_seats"] and 0<=m["model_survivors"]<=m["model_seats"]
+                assert (m["model_survivor_mean_quality"] is None)==(m["model_survivors"]==0)
+                assert h["benchmark_id"]==report["benchmark_id"] and "fixed_gate" in h and "fixed_floors" in h
                 assert report["spatial_decisions"]>0 and report["executed_actions"]>0 and report["invalid_actions"]==0 and report["teacher_samples"]==0
                 assert report["training_events"]["neutral_capture"]+report["training_events"]["enemy_capture"]>0
                 assert (root/"runs"/h["run"]/"neural-policy.bin").read_bytes()[:4]==b"AYN4"
                 for m in (report["heldout_trained"],report["head_to_head"]):
                     assert 0<=m["model_mean_farm_density"]<=1 and 0<=m["model_mean_fortified_border"]<=1 and m["model_farms_built_per_100_rounds"]>=0
             assert final["history"][-1]["profile"]["reward"]["defense"]==2.8 and final["history"][-1]["profile"]["events"]["farm_loss"]==.39
-            assert played and seen_intel and len(seen)==2 and max_decisions>0 and last and len(final["history"])==2 and not final["running"]
+            assert played and seen_intel and len(seen)==2 and max_decisions>0 and last and len(actual_history)==2 and not final["running"]
+            assert final["benchmark"]["id"]=="classic-v1-p8-r12" and set(final["benchmark"]["records"])=={"overall","economy","defense","war"}
+            for rec in final["benchmark"]["records"].values():assert hashlib.sha256((root/"benchmarks"/final["benchmark"]["id"]/"models"/(rec["sha256"]+".bin")).read_bytes()).hexdigest()==rec["sha256"]
+            print("FIXED BENCHMARK & HISTORICAL RETEST PASS",json.dumps({"suite":final["benchmark"]["id"],"records":list(final["benchmark"]["records"]),"high_water":final["benchmark"]["high_water"]}),flush=True)
             print("LIVE ENGINE MONITOR PASS:",json.dumps({"runs":len(seen),"stages":sorted(stages),"decisions_seen":max_decisions,"ppo_samples":s["ppo_samples"]}),flush=True)
             # Exercise the actual browser page when the CI runner has Chrome.
             browser=shutil.which("google-chrome") or shutil.which("chromium-browser") or shutil.which("chromium")

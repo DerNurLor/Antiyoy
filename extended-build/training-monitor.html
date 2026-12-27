@@ -73,7 +73,7 @@ button.primary:hover{background:#c2f2c5}button:disabled,select:disabled{opacity:
 <div class="play-head"><div><h2>Сыграть против модели</h2><small id="playstatus">Обучение продолжает работать</small></div>
 <div><button id="pauseTraining" type="button">Приостановить обучение</button> <button id="resumeTraining" type="button" disabled>Продолжить обучение</button></div></div>
 <div class="play-form">
-<label>Противник <select id="playmodel"><option value="champion">Лучшая проверенная модель</option><option value="current">Текущая обучаемая модель</option></select></label>
+<label>Противник <select id="playmodel"><option value="champion">Лучшая проверенная модель</option><option value="current">Текущая обучаемая модель</option><option value="overall" disabled>Рекорд фиксированного теста</option><option value="economy" disabled>Лучшая экономика</option><option value="defense" disabled>Лучшая оборона</option><option value="war" disabled>Лучшая военная эффективность</option></select></label>
 <label>Карта <select id="playsize"><option value="1">Small</option><option value="2" selected>Medium</option><option value="4">Big</option><option value="9">Huge</option><option value="16">Grand</option></select></label>
 <label>Соперников <select id="playbots"><option value="1" selected>1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select></label>
 <label>Экономика <select id="playrules"><option value="classic">Обычная</option><option value="extended">Расширенная</option></select></label>
@@ -95,7 +95,7 @@ button.primary:hover{background:#c2f2c5}button:disabled,select:disabled{opacity:
 <label>Партий валидации <input id="pValidation" type="number" min="8" max="10000" step="2"></label>
 <label>Партий на проверку <input id="pTest" type="number" min="8" max="10000" step="2"></label>
 </div>
-<div class="profile-checks"><label><input id="profileDip" disabled type="checkbox"> Дипломатия (пока недоступна)</label><label><input id="profileFog" type="checkbox"> Туман войны</label></div>
+<div class="profile-checks"><label><input id="profileDip" disabled type="checkbox"> Дипломатия (пока недоступна)</label><label><input id="profileFog" type="checkbox"> Туман войны</label><label><input id="profileExperiments" type="checkbox"> Автоэксперимент с наградами каждый 4-й цикл (отдельно)</label></div>
 <small>Размеры карт</small><div class="profile-checks" id="profileMaps"></div>
 <small>Число государств</small><div class="profile-checks" id="profileFactions"></div>
 <small>Стратегические веса: 0–10; целевая доля ферм 0,05–0,5</small><div id="rewardFields" class="profile-grid"></div>
@@ -123,6 +123,13 @@ button.primary:hover{background:#c2f2c5}button:disabled,select:disabled{opacity:
 <div class="panel"><h2>Дуэли с лучшей моделью</h2><div class="chart-legend"><span style="--color:#9ee3a8">Победы кандидата, %</span><span style="--color:#e3ba70">Доля территории кандидата, %</span></div><div class="chart"><canvas id="duelchart" aria-label="Победы и доля территории по циклам"></canvas></div></div>
 <div class="panel"><h2>Оценка игры против Grandmaster</h2><div class="chart-legend"><span style="--color:#9ee3a8">Кандидат</span><span style="--color:#76bbd2">Лучшая модель</span></div><div class="chart"><canvas id="scorechart" aria-label="Сравнение моделей по оценке против Grandmaster"></canvas></div></div>
 </section>
+<section class="panel" style="margin-bottom:16px"><div class="panelhead"><h2>Постоянный контрольный тест</h2><small id="benchId">Ожидание первой проверки</small></div>
+<p class="muted" id="benchVerdict">Одни и те же карты против Grandmaster; отдельный тест от новых проверочных карт.</p>
+<div class="lower" style="margin-bottom:10px">
+<div><h3>Сила против Grandmaster</h3><div class="chart-legend"><span style="--color:#9ee3a8">Оценка игры</span><span style="--color:#e3ba70">Исторический минимум</span></div><div class="chart"><canvas id="benchGameChart"></canvas></div></div>
+<div><h3>Качество развития</h3><div class="chart-legend"><span style="--color:#9ee3a8">Все государства</span><span style="--color:#76bbd2">Выжившие</span><span style="--color:#e3ba70">Исторический минимум</span></div><div class="chart"><canvas id="benchQualityChart"></canvas></div></div>
+</div><div class="tablewrap"><table><thead><tr><th>Метрика</th><th>Общая</th><th>Выжившие</th><th>Исторический рекорд</th><th>Допустимый минимум</th></tr></thead><tbody id="benchMetrics"></tbody></table></div>
+<h3 style="margin-top:16px">Отдельные лучшие модели</h3><div class="tablewrap"><table><thead><tr><th>Категория</th><th>Оценка</th><th>Выживаемость</th><th>Качество</th><th>Хеш модели</th><th>Играть</th></tr></thead><tbody id="benchRecords"></tbody></table></div></section>
 <section class="panel history"><div class="panelhead"><h2>Последние циклы</h2><small id="champion">Лучшая модель: —</small></div><div class="tablewrap"><table><thead><tr><th>Завершение</th><th>Партий всего</th><th>Победы / поражения / ничьи</th><th>Территория кандидата</th><th>Качество развития</th><th>Фермы / земля</th><th>Укреплённая граница</th><th>Ферм / башен за 100 раундов</th><th>Результат</th></tr></thead><tbody id="history"><tr><td colspan="9" class="muted">Завершённых циклов пока нет.</td></tr></tbody></table></div></section>
 <footer><span>Локальный монитор · пауза просмотра карты не останавливает обучение.</span><span id="lastupdate">Ожидание данных</span></footer>
 </main>
@@ -136,7 +143,7 @@ const time=t=>new Date(t).toLocaleTimeString('ru-RU',{hour12:false});
 const palette=['#d9aa67','#6bc6ab','#8ca9df','#d6869d','#b2a1e5','#dce38b','#e6ac8b','#75d2e0','#b3c9a1','#c597db'];
 const color=i=>i>=0&&i<palette.length?palette[i]:'#82908c';
 const roles=['Grandmaster','Обучаемая сеть','Замороженная сеть','Учитель','Кандидат','Лучшая сеть'];
-const stages=['Разогрев PPO против Grandmaster','PPO · самообучение','Валидация','Проверка кандидата','Случайная сеть','Проверка лучшей сети','Прямая дуэль'];
+const stages=['Разогрев PPO против Grandmaster','PPO · самообучение','Валидация','Проверка кандидата','Случайная сеть','Проверка лучшей сети','Прямая дуэль','Контрольный тест кандидата','Контрольный тест чемпиона','Повторная проверка архивной модели'];
 let view=null,data=null,paused=false,zoom=1,pan={x:0,y:0},mapKey='',geometry=null,drag=null,requesting=false;
 function set(id,v){$(id).textContent=v}
 function bar(id,n){const p=Math.max(0,Math.min(100,Number(n)||0));$(id).firstElementChild.style.width=p+'%';$(id).setAttribute('aria-valuenow',String(Math.round(p)))}
@@ -174,7 +181,24 @@ function drawChart(id,rows,series,percent){
  c.textAlign='center';for(let i=0;i<rows.length;i++){if(i!==0&&i!==rows.length-1&&i%Math.max(1,Math.ceil(rows.length/5))!==0)continue;const text=rows[i].total_ppo_games; c.fillText(num(text),px(i),h-9)}
  for(const s of series){c.strokeStyle=s.color;c.fillStyle=s.color;c.lineWidth=2;c.beginPath();let started=false;rows.forEach((row,i)=>{const v=s.get(row);if(!Number.isFinite(v)){started=false;return}const x=px(i),y=py(v);started?c.lineTo(x,y):c.moveTo(x,y);started=true});c.stroke();rows.forEach((row,i)=>{const v=s.get(row);if(!Number.isFinite(v))return;c.beginPath();c.arc(px(i),py(v),rows.length>30?1.7:3,0,Math.PI*2);c.fill()})}
 }
-function charts(){const rows=data?.history||[];drawChart('duelchart',rows,[{color:'#9ee3a8',get:r=>r.duel_wins/(r.duel_wins+r.duel_losses+r.duel_ties)*100},{color:'#e3ba70',get:r=>r.duel_candidate_territory*100}],true);drawChart('scorechart',rows,[{color:'#9ee3a8',get:r=>r.candidate_vs_grandmaster},{color:'#76bbd2',get:r=>r.champion_vs_grandmaster}],false)}
+function charts(){const rows=data?.history||[];drawChart('duelchart',rows,[{color:'#9ee3a8',get:r=>r.duel_wins/(r.duel_wins+r.duel_losses+r.duel_ties)*100},{color:'#e3ba70',get:r=>r.duel_candidate_territory*100}],true);drawChart('scorechart',rows,[{color:'#9ee3a8',get:r=>r.candidate_vs_grandmaster},{color:'#76bbd2',get:r=>r.champion_vs_grandmaster}],false);const fixed=rows.filter(r=>r.benchmark_id===data?.benchmark?.id&&r.fixed_candidate);drawChart('benchGameChart',fixed,[{color:'#9ee3a8',get:r=>r.fixed_candidate.game},{color:'#e3ba70',get:r=>r.fixed_floors?.game}],false);drawChart('benchQualityChart',fixed,[{color:'#9ee3a8',get:r=>r.fixed_candidate.quality*100},{color:'#76bbd2',get:r=>r.fixed_candidate.survivor_quality==null?NaN:r.fixed_candidate.survivor_quality*100},{color:'#e3ba70',get:r=>r.fixed_floors?.quality*100}],true)}
+const benchNames={overall:'Общий рекорд',economy:'Экономика',defense:'Оборона',war:'Военная эффективность'};
+function renderBenchmark(d){
+ const b=d.benchmark||{},r=(d.history||[]).filter(h=>h.benchmark_id===b.id&&h.fixed_candidate).at(-1);
+ set('benchId',b.id||'Ожидание первой проверки');
+ const c=r?.fixed_candidate,f=r?.fixed_floors||{},w=b.high_water||{};
+ set('benchVerdict',r?(r.experiment?'Изолированный эксперимент: '+(r.experiment_focus||'')+' · ':'')+(r.fixed_pass?'Контрольный тест пройден':'Контрольный тест не пройден: '+Object.entries(r.fixed_gate||{}).filter(x=>!x[1]).map(x=>({game:'игра',quality:'развитие',survival:'выживаемость',farms:'фермы',defense:'граница',economy:'экономика',overall:'общая оценка'}[x[0]]||x[0])).join(', '))+(r.rollback_sha256?' · рабочая модель восстановлена из архива':'')+' · выжившие '+num(c.survivors)+' / '+num(c.seats):'Исторические пороги появятся после первой проверки.');
+ const tb=$('benchMetrics');tb.replaceChildren();
+ const fmt=(v,k)=>v==null?'—':['game','economy','profit'].includes(k)?Number(v).toFixed(3):pct(v);
+ for(const [k,label,alive] of [['game','Сила игры',null],['quality','Развитие','survivor_quality'],['survival','Выживаемость',null],['farms','Фермы','survivor_farms'],['defense','Укреплённая граница','survivor_defense'],['economy','Экономика','survivor_economy'],['army','Армия','survivor_army'],['profit','Чистая прибыль','survivor_profit']]){
+  const row=tb.insertRow();for(const val of [label,fmt(c?.[k],k),fmt(c?.[alive],k),fmt(w[k],k),fmt(f[k],k)])row.insertCell().textContent=val;
+ }
+ const list=$('benchRecords');list.replaceChildren();for(const [kind,label] of Object.entries(benchNames)){
+  const rec=b.records?.[kind],row=list.insertRow(),option=$('playmodel').querySelector('option[value="'+kind+'"]');if(option)option.disabled=!rec;
+  for(const val of [label,rec?Number(rec.score).toFixed(3):'—',pct(rec?.metrics?.survival),pct(rec?.metrics?.quality),rec?.sha256?.slice(0,12)||'—'])row.insertCell().textContent=val;
+  const btn=document.createElement('button');btn.textContent='Выбрать';btn.disabled=!rec||!!d.play?.playing||!!d.play?.launching;btn.onclick=()=>{$('playmodel').value=kind;$('startPlay').scrollIntoView({behavior:'smooth',block:'center'})};row.insertCell().append(btn);
+ }
+}
 function nations(v){
  const openEvents=new Set([...$('nations').querySelectorAll('details[open]')].map(e=>e.dataset.nation));
  const el=$('nations');el.replaceChildren();if(!v?.nations?.length){set('landcount','—');el.textContent='Данные появятся вместе с картой.';return}
@@ -203,7 +227,7 @@ function renderIntel(intel){
 }
 $('intelPanel').addEventListener('toggle',()=>{if($('intelPanel').open)renderIntel(data?.live?.intelligence)});
 function history(rows){const el=$('history');el.replaceChildren();if(!rows.length){let r=el.insertRow(),c=r.insertCell();c.colSpan=9;c.className='muted';c.textContent='Завершённых циклов пока нет.';return}
- for(const h of rows.slice(-12).reverse()){const row=el.insertRow();const cells=[new Date(h.time).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}),num(h.total_ppo_games),[h.duel_wins,h.duel_losses,h.duel_ties].map(num).join(' / '),pct(h.duel_candidate_territory),pct(h.candidate_quality),pct(h.candidate_farm_density),pct(h.candidate_fortified_border),num(h.candidate_farms_built)+' / '+num(h.candidate_towers_built),h.promoted?'Новая лучшая модель':'Оставлена прежняя'];cells.forEach((v,i)=>{const c=row.insertCell();c.textContent=v;if(i===8)c.className=h.promoted?'ok':'no'})}}
+ for(const h of rows.slice(-12).reverse()){const row=el.insertRow();const cells=[new Date(h.time).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}),num(h.total_ppo_games),[h.duel_wins,h.duel_losses,h.duel_ties].map(num).join(' / '),pct(h.duel_candidate_territory),pct(h.candidate_quality),pct(h.candidate_farm_density),pct(h.candidate_fortified_border),num(h.candidate_farms_built)+' / '+num(h.candidate_towers_built),h.experiment?(h.candidate_passed?'Эксперимент прошёл':'Эксперимент отклонён'):h.promoted?'Новая лучшая модель':h.rollback_sha256?'Откат рабочей модели':h.fixed_pass===false?'Не прошла контроль':'Оставлена прежняя'];cells.forEach((v,i)=>{const c=row.insertCell();c.textContent=v;if(i===8)c.className=h.promoted?'ok':'no'})}}
 function render(d){
  data=d;const s=d.state||{},v=d.live,p=d.progress||{},active=!!d.active_run;
  const live=d.live_fresh&&active&&!d.play?.paused, status=d.play?.paused&&d.running?'Обучение на паузе':live?'В эфире':d.running?'Ожидание снимка':'Обучение не запущено';
@@ -226,7 +250,7 @@ function render(d){
   bar('roundbar',view?100*view.round/view.round_limit:0);nations(view);renderIntel(view?.intelligence);drawMap();
  }
  const total=d.config?.games||v?.ppo_total;set('cycleprog','PPO в цикле '+num(active?currentGames:v?.ppo_games)+' / '+num(total));bar('gamebar',total?100*(active?currentGames:(v?.ppo_games||0))/total:0);
- history(d.history);charts();renderPlay(d.play||{});renderProfile(d);
+ history(d.history);renderBenchmark(d);charts();renderPlay(d.play||{});renderProfile(d);
 }
 async function refresh(){if(document.hidden||requesting)return;requesting=true;try{const r=await fetch('/api/status',{cache:'no-store',signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error('HTTP '+r.status);render(await r.json())}catch(e){$('status').className='status wait';set('statuslabel','Нет связи');set('statusdetail','Локальный монитор недоступен. Последние данные сохранены на экране.')}finally{requesting=false}}
 $('freeze').onclick=()=>{paused=!paused;$('freeze').textContent=paused?'Продолжить просмотр':'Пауза просмотра';$('freeze').setAttribute('aria-pressed',String(paused));if(!paused&&data)render(data)};
@@ -260,7 +284,7 @@ function renderPlay(p){
  $('playarea').hidden=!active;$('gameempty').hidden=!!p.frame;
  $('playmessage').className=p.error?'error':'';
  set('playstatus',p.playing?'Игровая партия':p.launching?'Подготовка партии':p.paused?'Обучение приостановлено':waiting?'Ожидание безопасной паузы':'Обучение может продолжаться');
- set('playmessage',p.error|| (p.playing?(p.model_verified?'Модель подтверждена игровым движком: '+(p.model==='current'?'текущая':'лучшая')+'.':'Ожидание подтверждения весов игровым движком…'):p.launching?'Ожидание паузы и запуска движка…':p.paused?'Можно начать партию или продолжить обучение.':waiting?'Тренер ждёт безопасной точки остановки…':'Обучение автоматически встанет на паузу перед началом партии.'));
+ set('playmessage',p.error|| (p.playing?(p.model_verified?'Модель подтверждена игровым движком: '+(p.model==='current'?'текущая':p.model==='champion'?'чемпион':benchNames[p.model]||p.model)+'.':'Ожидание подтверждения весов игровым движком…'):p.launching?'Ожидание паузы и запуска движка…':p.paused?'Можно начать партию или продолжить обучение.':waiting?'Тренер ждёт безопасной точки остановки…':'Обучение автоматически встанет на паузу перед началом партии.'));
  if(p.game)set('gameinfo','Клеток: '+num(p.game.tiles)+' · Ход государства '+(p.game.turn+1)+' · Seed '+p.game.seed);
  else set('gameinfo','Ожидание запуска');
  if(p.game&&p.model_verified){const g=p.game;
@@ -316,12 +340,12 @@ checks('profileMaps',[[1,'Small'],[2,'Medium'],[4,'Big'],[9,'Huge'],[16,'Grand']
 checks('profileFactions',[2,3,4,5,6].map(n=>[n,String(n)]));
 for(const [key,name] of Object.entries(rewardNames)){const l=document.createElement('label'),i=document.createElement('input');l.textContent=name;i.type='number';i.id='rw_'+key;i.step=key==='farm_target'?'.01':'.1';i.min=key==='farm_target'?'.05':'0';i.max=key==='farm_target'?'.5':'10';l.append(i);$('rewardFields').append(l)}
 for(const [key,name] of Object.entries(eventNames)){const l=document.createElement("label"),i=document.createElement("input");l.textContent=(penaltyEvents.has(key)?"− ":"+ ")+name;i.type="number";i.id="ev_"+key;i.step=".005";i.min="0";i.max="10";l.append(i);$("eventFields").append(l)}
-function fillProfile(p){editingName=p.name;$('preset').value=p.name;$('profileRules').value=p.rules;$('profileOpponents').value=p.opponents;$('profileDip').checked=p.diplomacy;$('profileFog').checked=p.fog;for(const [key,id] of Object.entries(fieldNames))$(id).value=p[key];for(const key of Object.keys(rewardNames))$('rw_'+key).value=p.reward[key];for(const key of Object.keys(eventNames))$('ev_'+key).value=p.events?.[key]??0;for(const [id,vs] of [['profileMaps',p.maps],['profileFactions',p.factions]])for(const el of $(id).querySelectorAll('input'))el.checked=vs.includes(Number(el.value))}
-function renderProfile(d){const active=d.active_run?d.config?.profile:null;set('activeProfile',active?'Текущий цикл: '+active.name+' · '+(active.rules==='classic'?'обычные правила':active.rules)+' · дипломатия '+(active.diplomacy?'вкл.':'выкл.')+(JSON.stringify(active)!==JSON.stringify(d.profile)?' · новые настройки со следующего цикла':''):'Следующий запуск: '+(d.profile?.name||'—'));const raw=JSON.stringify(d.profile);if(d.profile&&!profileDirty&&raw!==lastProfile){fillProfile(d.profile);lastProfile=raw}if(d.profile_error)set('profileMessage',d.profile_error)}
+function fillProfile(p){editingName=p.name;$('preset').value=p.name;$('profileRules').value=p.rules;$('profileOpponents').value=p.opponents;$('profileDip').checked=p.diplomacy;$('profileFog').checked=p.fog;$('profileExperiments').checked=!!p.auto_experiments;for(const [key,id] of Object.entries(fieldNames))$(id).value=p[key];for(const key of Object.keys(rewardNames))$('rw_'+key).value=p.reward[key];for(const key of Object.keys(eventNames))$('ev_'+key).value=p.events?.[key]??0;for(const [id,vs] of [['profileMaps',p.maps],['profileFactions',p.factions]])for(const el of $(id).querySelectorAll('input'))el.checked=vs.includes(Number(el.value))}
+function renderProfile(d){const active=d.active_run?d.config?.profile:null;set('activeProfile',active?(d.config.experiment?'Эксперимент ('+d.config.experiment_focus+'): ':'Текущий цикл: ')+active.name+' · '+(active.rules==='classic'?'обычные правила':active.rules)+' · дипломатия '+(active.diplomacy?'вкл.':'выкл.')+(JSON.stringify(active)!==JSON.stringify(d.profile)?' · новые настройки со следующего цикла':''):'Следующий запуск: '+(d.profile?.name||'—'));const raw=JSON.stringify(d.profile);if(d.profile&&!profileDirty&&raw!==lastProfile){fillProfile(d.profile);lastProfile=raw}if(d.profile_error)set('profileMessage',d.profile_error)}
 const profileBox=$('saveProfile').closest('details');
 profileBox.addEventListener('change',e=>{if(e.target.id!=='preset'){profileDirty=true;editingName='custom';set('profileMessage','Есть несохранённые изменения.')}});
 $('loadPreset').onclick=()=>{const p=data?.presets?.[$('preset').value];if(!p)return;fillProfile({...p,...Object.fromEntries(Object.entries(fieldNames).map(([k,id])=>[k,Number($(id).value)||p[k]]))});profileDirty=true;set('profileMessage','Профиль загружен, нажми «Применить».')};
-$('saveProfile').onclick=async()=>{try{const p={name:editingName,rules:$('profileRules').value,opponents:$('profileOpponents').value,diplomacy:$('profileDip').checked,fog:$('profileFog').checked,maps:[...$('profileMaps').querySelectorAll('input:checked')].map(e=>Number(e.value)),factions:[...$('profileFactions').querySelectorAll('input:checked')].map(e=>Number(e.value)),reward:{},events:{}};for(const [key,id] of Object.entries(fieldNames))p[key]=Number($(id).value);for(const key of Object.keys(rewardNames))p.reward[key]=Number($('rw_'+key).value);for(const key of Object.keys(eventNames))p.events[key]=Number($('ev_'+key).value);
+$('saveProfile').onclick=async()=>{try{const p={name:editingName,rules:$('profileRules').value,opponents:$('profileOpponents').value,diplomacy:$('profileDip').checked,fog:$('profileFog').checked,auto_experiments:$('profileExperiments').checked,maps:[...$('profileMaps').querySelectorAll('input:checked')].map(e=>Number(e.value)),factions:[...$('profileFactions').querySelectorAll('input:checked')].map(e=>Number(e.value)),reward:{},events:{}};for(const [key,id] of Object.entries(fieldNames))p[key]=Number($(id).value);for(const key of Object.keys(rewardNames))p.reward[key]=Number($('rw_'+key).value);for(const key of Object.keys(eventNames))p.events[key]=Number($('ev_'+key).value);
  const r=await fetch('/api/profile',{method:'POST',headers:{'Content-Type':'application/json','X-Antiyoy-Token':controlToken||''},body:JSON.stringify({profile:p})});const result=await r.json();if(!r.ok)throw Error(result.error||'HTTP '+r.status);profileDirty=false;lastProfile='';set('profileMessage','Сохранено. Вступит в силу со следующего цикла.');await refresh()}catch(e){set('profileMessage','Не удалось сохранить: '+e.message)}};
 refresh();setInterval(refresh,1000);
 </script>

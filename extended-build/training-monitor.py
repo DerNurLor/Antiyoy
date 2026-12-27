@@ -5,6 +5,7 @@ import fcntl
 import importlib.util
 import json
 import training_profile as profiles
+import benchmark
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -95,7 +96,9 @@ def status(root):
                        and -1000 <= now - live["timestamp_ms"] <= 5000)
     try: profile=profiles.load(root);profile_error=None
     except (ValueError,OSError) as exc:profile=profiles.preset();profile_error=str(exc)
-    return dict(profile=profile,profile_error=profile_error,presets={name:profiles.preset(name) for name in profiles.WEIGHTS},now_ms=now, running=running, live_fresh=actual_live, state=state,
+    suite=state.get("benchmark_id")
+    bench=read_json(root/"benchmarks"/suite/"index.json",{}) if benchmark.valid_id(suite) else {}
+    return dict(benchmark=bench,profile=profile,profile_error=profile_error,presets={name:profiles.preset(name) for name in profiles.WEIGHTS},now_ms=now, running=running, live_fresh=actual_live, state=state,
                 active_run=active, viewed_run=name, config=config, progress=progress,
                 live=live, history=history)
 

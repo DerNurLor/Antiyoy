@@ -35,7 +35,7 @@ WEIGHTS = {
 }
 def preset(name="balanced"):
     return dict(name=name, rules="classic", diplomacy=False, fog=False, maps=[1,2,4], factions=[2,4,6],
-                opponents="mixed", teacher_games=8, games=192, rounds=96, validation=24, test=48,
+                opponents="mixed", auto_experiments=False, teacher_games=8, games=192, rounds=96, validation=24, test=48,
                 reward=dict(zip(REWARDS, WEIGHTS[name])),events=event_preset(name))
 
 def validate(p):
@@ -45,12 +45,14 @@ def validate(p):
     p=copy.deepcopy(p)
     # Old saved profiles keep all their customized values and gain event defaults.
     if "events" not in p:p["events"]=event_preset(p.get("name","balanced"))
+    if "auto_experiments" not in p:p["auto_experiments"]=False
     require(set(p)==set(preset()),"fields")
     require(p["name"] in (*WEIGHTS,"custom"),"name")
     require(p["rules"] in ("classic","extended","mixed"),"rules")
     require(type(p["diplomacy"]) is bool and type(p["fog"]) is bool,"diplomacy/fog")
     require(not p["diplomacy"],"Fully learned policy: diplomacy must be disabled")
     require(p["opponents"] in ("mixed","self-play","grandmaster"),"opponents")
+    require(type(p["auto_experiments"]) is bool,"auto_experiments")
     for key, allowed in (("maps",[1,2,4,9,16,36,64]),("factions",list(range(2,7)))):
         v=p[key]
         require(isinstance(v,list) and bool(v) and all(type(x) is int and x in allowed for x in v),key)
