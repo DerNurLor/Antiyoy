@@ -134,6 +134,7 @@ def integration(root):
         try:
             while process.poll() is None:
                 d=request(base);v=d.get("live")
+                if d.get("active_run"):seen.add(d["active_run"])
                 if d.get("live_fresh") and v:
                     assert not v["diplomacy"] and not v["extended_economy"]
                     assert v["format"]==1 and v["round"]<=v["round_limit"] and v["match_index"]<=v["match_total"]
@@ -193,7 +194,7 @@ def integration(root):
                         assert after["running"] and not after["play"]["requested"] and after["active_run"]==run
                         print("TRAINING RESUME PASS",flush=True)
 
-                time.sleep(.25)
+                time.sleep(.1)
             if process.returncode:
                 raise AssertionError("Engine failed: "+str(process.returncode))
             final=request(base)
@@ -216,7 +217,7 @@ def integration(root):
                 for m in (report["heldout_trained"],report["head_to_head"]):
                     assert 0<=m["model_mean_farm_density"]<=1 and 0<=m["model_mean_fortified_border"]<=1 and m["model_farms_built_per_100_rounds"]>=0
             assert final["history"][-1]["profile"]["reward"]["defense"]==2.8 and final["history"][-1]["profile"]["events"]["farm_loss"]==.39
-            assert played and seen_intel and len(seen)==2 and max_decisions>0 and last and len(actual_history)==2 and not final["running"]
+            assert played and seen_intel and len(seen)==2 and max_decisions>0 and last and len(actual_history)==2 and not final["running"], (played,seen_intel,sorted(seen),max_decisions,last,len(actual_history),final["running"])
             assert final["benchmark"]["id"]=="classic-v1-p8-r12" and set(final["benchmark"]["records"])=={"overall","economy","defense","war"}
             for rec in final["benchmark"]["records"].values():assert hashlib.sha256((root/"benchmarks"/final["benchmark"]["id"]/"models"/(rec["sha256"]+".bin")).read_bytes()).hexdigest()==rec["sha256"]
             print("FIXED BENCHMARK & HISTORICAL RETEST PASS",json.dumps({"suite":final["benchmark"]["id"],"records":list(final["benchmark"]["records"]),"high_water":final["benchmark"]["high_water"]}),flush=True)

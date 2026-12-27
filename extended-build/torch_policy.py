@@ -119,7 +119,7 @@ class Rollouts:
                 max_actions = ACTIONS if kind == 0 else CANDIDATES
                 if (np.any(mask <= 0) or np.any(mask >= 1 << max_actions) or
                         np.any(action < 0) or np.any(action >= max_actions) or
-                        np.any((mask & (1 << action)) == 0) or np.any(meta[:,2] <= 0) or np.any(meta[:,2] > 1.00001)):
+                        np.any((mask & (1 << action)) == 0) or np.any(meta[:,2] < 0) or np.any(meta[:,2] > 1.00001)):
                     raise ValueError("Illegal policy sample")
                 advantage = meta[:,3].astype(np.float64)
                 sum_adv += advantage.sum()
@@ -172,7 +172,7 @@ class Optimizer:
     def restore(self, path, model_sha):
         if not Path(path).is_file():
             return False
-        state = torch.load(path, map_location=self.device, weights_only=True)
+        state = torch.load(path, map_location="cpu", weights_only=True)
         if state.get("format") != 1 or state.get("model_sha256") != model_sha:
             return False
         self.adam.load_state_dict(state["adam"])

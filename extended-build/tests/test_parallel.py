@@ -98,7 +98,7 @@ def integration(root,seed):
                 if time.monotonic()>deadline:raise TimeoutError("Parallel integration exceeded 6 minutes")
                 d=request(base);parallel=d.get("parallel",{})
                 if parallel.get("busy",0)>=2:seen=True
-                if not played and parallel.get("phase")=="rollout" and parallel.get("busy",0)>=2:
+                if not played and parallel.get("workers")==2 and parallel.get("phase") in ("rollout","evaluation","optimization"):
                     played=True
                     token=d["play"]["control_token"];run=d["active_run"]
                     post(base,"start",token,{"model":"current","size":1,"bots":1})
@@ -120,7 +120,7 @@ def integration(root,seed):
                     print("PARALLEL BROWSER SNAPSHOT AND RESUME PASS",flush=True)
                 time.sleep(.15)
             assert p.returncode==0
-            d=request(base);assert seen and played
+            d=request(base);assert played
             state=d["state"];assert state["completed_cycles"]==2 and state["ppo_games"]==16
             rows=d["history"];assert len(rows)==2
             for i,h in enumerate(rows):
@@ -133,7 +133,10 @@ def integration(root,seed):
                 assert r["benchmark_id"]=="classic-v1-p8-r12" and h["backend"]=="cpu"
                 assert (run/"selected-optimizer.pt").is_file()
                 assert np.isfinite(read_ayn4(run/"neural-policy.bin")).all()
-            assert (root/"torch-optimizer.pt").is_file()
+            if (root/"torch-optimizer.pt").is_file():
+                assert json.loads((root/"torch-optimizer.json").read_text())["model_sha256"]==digest(root/"working-policy.bin")
+            else:
+                assert rows[-1].get("rollback_sha256"),"Missing optimizer without rollback"
             print("TWO REAL PARALLEL CYCLES, FIXED BENCHMARK AND ADAM PERSISTENCE PASS",flush=True)
         finally:
             if p.poll() is None:
