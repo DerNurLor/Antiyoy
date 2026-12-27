@@ -22,11 +22,14 @@ public final class NeuralTrainingLauncher {
         File out=new File(args[0]);if(!out.isDirectory()&&!out.mkdirs())throw new IllegalArgumentException("Cannot create output");
         int teacher=args.length>1?Integer.parseInt(args[1]):48;
         int train=args.length>2?Integer.parseInt(args[2]):192;
-        if(teacher<4||train<8||teacher%4!=0||train%4!=0)throw new IllegalArgumentException("Training games must be multiples of four");
+        if(teacher<0||train<8||teacher%4!=0||train%4!=0)throw new IllegalArgumentException("Training games must be multiples of four");
         YioGdxGame.platformType=PlatformType.pc;
         Lwjgl3ApplicationConfiguration cfg=new Lwjgl3ApplicationConfiguration();
         cfg.setTitle("Antiyoy self-play");cfg.setWindowedMode(480,800);cfg.useVsync(false);cfg.setForegroundFPS(0);
-        new Lwjgl3Application(new TrainingGame(out,teacher,train),cfg);
+        NeuralPolicy start=null;
+        if(args.length>3&&!args[3].isEmpty())try(InputStream in=new FileInputStream(args[3])){start=NeuralPolicy.read(in);}
+        catch(IOException e){throw new IllegalArgumentException("Invalid checkpoint for continuation",e);}
+        new Lwjgl3Application(new TrainingGame(out,teacher,train,start),cfg);
     }
 
     private static final class Metrics{
@@ -57,10 +60,10 @@ public final class NeuralTrainingLauncher {
     }
 
     private static final class TrainingGame extends YioGdxGame{
-        final File out;final int teacherGames,trainGames;
-        final NeuralPolicy initial=new NeuralPolicy(81278123),model=initial.copy();
-        final NeuralPolicy.Trainer trainer=new NeuralPolicy.Trainer(model,719323);
-        NeuralPolicy frozen=initial.copy(),selectedModel,imitation;
+        final File out;final int teacherGames,trainGames,trainingSeedOffset;
+        final NeuralPolicy initial=new NeuralPolicy(81278123),model;
+        final NeuralPolicy.Trainer trainer;
+        NeuralPolicy frozen,selectedModel,imitation;
         final ArrayList<NeuralPolicy.Step> batch=new ArrayList<>();
         final ArrayList<String> validations=new ArrayList<>();
         final long deadline=System.nanoTime()+1_200_000_000_000L;
@@ -70,7 +73,12 @@ public final class NeuralTrainingLauncher {
         boolean ready,match;
         Metrics metrics,heldout,randomResult,imitationResult;
         int[] seats;long totalChoices,trainingTurns,teacherTurns;
-        TrainingGame(File out,int teacher,int train){this.out=out;teacherGames=teacher;trainGames=train;checkpointEvery=Math.max(8,train/4/4*4);}
+        TrainingGame(File out,int teacher,int train,NeuralPolicy start){
+            this.out=out;teacherGames=teacher;trainGames=train;checkpointEvery=Math.max(8,train/4/4*4);
+            model=start==null?initial.copy():start.copy();frozen=model.copy();trainer=new NeuralPolicy.Trainer(model,719323);
+            trainingSeedOffset=start==null?0:1_000_000+(int)(start.distance(initial)*123456)%1_000_000;
+            if(teacher==0){imitation=model.copy();stage=1;}
+        }
         @Override public void render(){
             if(System.nanoTime()>deadline)throw new IllegalStateException("Training deadline exceeded");
             if(!ready){
@@ -103,7 +111,7 @@ public final class NeuralTrainingLauncher {
             LoadingParameters p=LoadingParameters.getInstance();p.loadingType=LoadingType.skirmish;p.playersNumber=0;
             int k=stage==0?completedTeacher:stage==1?completedTrain:index;
             boolean evaluating=stage>=2;
-            int seed=evaluating?(stage==2?663100:1302300)+k/2*7919:(stage==0?100300:200700)+k*7919;
+            int seed=evaluating?(stage==2?663100:1302300)+k/2*7919:(stage==0?100300:200700)+k*7919+trainingSeedOffset;
             int size=evaluating?(k/2%4==0?LevelSize.MEDIUM:LevelSize.SMALL):(k%6==0?LevelSize.BIG:k%3==0?LevelSize.MEDIUM:LevelSize.SMALL);
             int n=evaluating?(k/2%3==0?4:2):k%4==0?6:4;
             int configIndex=evaluating?k/2:k;

@@ -27,5 +27,6 @@ tasks.register('trainNeural', JavaExec) {
     jvmArgs '-Xmx2g'
     args providers.gradleProperty('neuralOutput').getOrElse(new File(original, 'extended-build/dist').absolutePath),
         providers.gradleProperty('teacherGames').getOrElse('48'),
-        providers.gradleProperty('ppoGames').getOrElse('192')
+        providers.gradleProperty('ppoGames').getOrElse('192'),
+        providers.gradleProperty('resumeModel').getOrElse('')
 }

@@ -3,6 +3,15 @@ on:
   push:
     branches: [antiyoy-extended]
   workflow_dispatch:
+    inputs:
+      retrain:
+        description: Continue PPO training from the released checkpoint
+        type: boolean
+        default: false
+      ppo_games:
+        description: Number of additional self-play games (multiple of 4)
+        type: number
+        default: 192
 permissions:
   contents: read
 jobs:
@@ -29,11 +38,24 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb libgl1-mesa-dri
-      - name: Train actor critic on real engine
-        run: xvfb-run -a bash extended-build/train-neural.sh "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/extended-build/dist/neural"
+      - name: Train or reuse verified actor critic
+        run: |
+          dest="$GITHUB_WORKSPACE/extended-build/dist/neural"
+          mkdir -p "$dest"
+          if [[ -s assets/ai/neural-policy.bin && -s extended-build/model/neural-training-report.json && "$RETRAIN" != "true" ]]; then
+            cp assets/ai/neural-policy.bin "$dest/"
+            cp extended-build/model/neural-training-report.json "$dest/"
+            sha256sum "$dest/neural-policy.bin" > "$dest/neural-sha256.txt"
+          elif [[ "$RETRAIN" == "true" && -s assets/ai/neural-policy.bin ]]; then
+            RESUME_MODEL="$GITHUB_WORKSPACE/assets/ai/neural-policy.bin" TEACHER_GAMES=0 PPO_GAMES="${PPO_GAMES:-192}" xvfb-run -a bash extended-build/train-neural.sh "$GITHUB_WORKSPACE" "$dest"
+          else
+            xvfb-run -a bash extended-build/train-neural.sh "$GITHUB_WORKSPACE" "$dest"
+          fi
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
           ALSOFT_DRIVERS: 'null'
+          RETRAIN: ${{ inputs.retrain }}
+          PPO_GAMES: ${{ inputs.ppo_games }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
