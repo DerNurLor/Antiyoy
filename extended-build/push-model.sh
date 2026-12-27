@@ -10,9 +10,12 @@ version="$(adb shell dumpsys package "$pkg" | sed -n 's/.*versionCode=\([0-9][0-
 if [[ ! "$version" =~ ^[0-9]+$ ]] || [[ "$version" -lt 9 ]]; then
     echo "Install Antiyoy Extended 0.6.1 or newer first." >&2; exit 2
 fi
-adb exec-in "run-as $pkg sh -c 'mkdir -p files/ai && cat > files/ai/neural-policy.bin.tmp && mv files/ai/neural-policy.bin.tmp files/ai/neural-policy.bin'" < "$model"
-remote="$(adb shell "run-as $pkg sha256sum files/ai/neural-policy.bin" | awk '{print $1}' | tr -d '\r')"
-[[ "$remote" == "$hash" ]] || { echo "Model verification failed" >&2; exit 1; }
+# Use binary-safe shell v2 without a terminal, and wait for its exit status.
+adb shell "run-as $pkg mkdir -p files/ai"
+adb shell -T "run-as $pkg sh -c 'cat > files/ai/neural-policy.bin.tmp'" < "$model"
+remote="$(adb shell "run-as $pkg sha256sum files/ai/neural-policy.bin.tmp" | awk '{print $1}' | tr -d '\r')"
+[[ "$remote" == "$hash" ]] || { echo "Model verification failed; previous weights retained" >&2; exit 1; }
+adb shell "run-as $pkg mv files/ai/neural-policy.bin.tmp files/ai/neural-policy.bin"
 adb shell am force-stop "$pkg"
 adb shell am start -n "$pkg/yio.tro.antiyoy.extended.AndroidLauncher"
 echo "Imported verified model: $hash"
