@@ -52,7 +52,7 @@ public final class AndroidLauncher extends AndroidApplication {
                 bytes.write(buf,0,r);
             }
             byte[] payload=bytes.toByteArray();
-            if(payload.length!=NeuralPolicy.MODEL_BYTES)throw new IOException("Wrong model size");
+            if(!NeuralPolicy.supportsSize(payload.length))throw new IOException("Wrong model size");
             NeuralPolicy.read(new ByteArrayInputStream(payload));
             File dir=customModel.getParentFile();
             if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Cannot create model directory");

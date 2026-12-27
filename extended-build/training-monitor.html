@@ -98,7 +98,8 @@ button.primary:hover{background:#c2f2c5}button:disabled,select:disabled{opacity:
 <div class="profile-checks"><label><input id="profileDip" type="checkbox"> Дипломатия</label><label><input id="profileFog" type="checkbox"> Туман войны</label></div>
 <small>Размеры карт</small><div class="profile-checks" id="profileMaps"></div>
 <small>Число государств</small><div class="profile-checks" id="profileFactions"></div>
-<small>Веса награды: 0–10; целевая доля ферм 0,05–0,5</small><div id="rewardFields" class="profile-grid"></div>
+<small>Стратегические веса: 0–10; целевая доля ферм 0,05–0,5</small><div id="rewardFields" class="profile-grid"></div>
+<details><summary>Отдельные награды и штрафы за игровые события</summary><small>Очки за одно событие; для потерь указывается величина штрафа. Ноль отключает начисление. Групповой итог мягко ограничивается за раунд.</small><div id="eventFields" class="profile-grid"></div></details>
 <div class="profile-actions"><button class="primary" id="saveProfile">Применить к следующему циклу</button><small id="profileMessage" role="status">Изменения не прерывают текущий цикл.</small></div>
 </details>
 <section class="stats" aria-label="Статистика обучения">
@@ -116,7 +117,7 @@ button.primary:hover{background:#c2f2c5}button:disabled,select:disabled{opacity:
 <div class="roundprog"><span id="round">Раунд —</span><span id="decisions">Решений: —</span></div><div class="progress" role="progressbar" aria-label="Раунды партии" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="roundbar"><div></div></div>
 <div class="roundprog"><span id="cycleprog">PPO в цикле —</span><span id="snapshot">Снимок —</span></div><div class="progress" role="progressbar" aria-label="Обучающие партии цикла" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="gamebar"><div></div></div>
 </div>
-<aside class="panel"><div class="panelhead"><h2>Государства и экономика</h2><small id="landcount">—</small></div><div id="nations"><p class="muted">Данные появятся вместе с картой.</p></div></aside>
+<aside class="panel"><div class="panelhead"><h2>Государства и экономика</h2><small id="landcount">—</small></div><div id="nations"><p class="muted">Данные появятся вместе с картой.</p></div><details id="intelPanel"><summary>Входные признаки нейросети</summary><small id="intelInfo">Ожидание данных</small><div class="tablewrap"><table><thead id="intelHead"></thead><tbody id="intelBody"></tbody></table></div></details></aside>
 </section>
 <section class="lower">
 <div class="panel"><h2>Дуэли с лучшей моделью</h2><div class="chart-legend"><span style="--color:#9ee3a8">Победы кандидата, %</span><span style="--color:#e3ba70">Доля территории кандидата, %</span></div><div class="chart"><canvas id="duelchart" aria-label="Победы и доля территории по циклам"></canvas></div></div>
@@ -175,6 +176,7 @@ function drawChart(id,rows,series,percent){
 }
 function charts(){const rows=data?.history||[];drawChart('duelchart',rows,[{color:'#9ee3a8',get:r=>r.duel_wins/(r.duel_wins+r.duel_losses+r.duel_ties)*100},{color:'#e3ba70',get:r=>r.duel_candidate_territory*100}],true);drawChart('scorechart',rows,[{color:'#9ee3a8',get:r=>r.candidate_vs_grandmaster},{color:'#76bbd2',get:r=>r.champion_vs_grandmaster}],false)}
 function nations(v){
+ const openEvents=new Set([...$('nations').querySelectorAll('details[open]')].map(e=>e.dataset.nation));
  const el=$('nations');el.replaceChildren();if(!v?.nations?.length){set('landcount','—');el.textContent='Данные появятся вместе с картой.';return}
  const total=v.cells.length||1;set('landcount',num(total)+' клеток');
  for(const n of [...v.nations].sort((a,b)=>b.land-a.land)){
@@ -188,9 +190,18 @@ function nations(v){
   const track=document.createElement('div');track.className='nation-bar';const line=document.createElement('i');line.style.background=color(n.id);line.style.width=(100*n.land/total)+'%';track.append(line);
   const metrics=document.createElement('div');metrics.className='nation-metrics';
   for(const [text,value] of [['Земля',n.land],['Юниты',n.units],['Фермы',n.farms],['Башни',n.towers],['Казна провинций',n.cash],['Доход за ход',n.profit]]){const s=document.createElement('span');s.append(text+': ');const b=document.createElement('b');b.textContent=num(value);s.append(b);metrics.append(s)}
-  item.append(head,role,track,metrics);el.append(item);
+  item.append(head,role,track,metrics);if(n.events){const details=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Очки событий: '+Number(n.events.raw_points||0).toFixed(2);details.dataset.nation=String(n.id);details.open=openEvents.has(details.dataset.nation);details.append(summary);const list=document.createElement('div');list.className='nation-metrics';for(const [key,label] of Object.entries(eventNames)){const count=n.events[key];if(count){const span=document.createElement('span');span.textContent=(penaltyEvents.has(key)?'− ':'+ ')+label+': ';const b=document.createElement('b');b.textContent=num(count);span.append(b);list.append(span)}}details.append(list);if(!list.childElementCount)details.append('Событий пока нет');item.append(details)}el.append(item);
  }
 }
+function renderIntel(intel){
+ const body=$('intelBody'),head=$('intelHead');if(!$('intelPanel').open)return;body.replaceChildren();head.replaceChildren();
+ if(!intel?.fields?.length||!intel?.values){set('intelInfo','Нет снимка признаков');return}
+ const fields=intel.fields,slots=[];for(let i=0;i<intel.values.length;i+=fields.length)if(intel.values[i]===1)slots.push(i);
+ set('intelInfo','Государство '+(intel.observer+1)+' · '+intel.inputs+' входов · значения нормированы, 0 может означать недоступные сведения. Соперники упорядочены по общей границе и размеру.');
+ const header=head.insertRow();for(const n of ['Признак',...slots.map((_,i)=>i===0?'Свои':'Соперник '+i)]){const c=document.createElement('th');c.textContent=n;header.append(c)}
+ for(let i=0;i<fields.length;i++){const row=body.insertRow();row.insertCell().textContent=fields[i];for(const slot of slots)row.insertCell().textContent=Number(intel.values[slot+i]||0).toFixed(3)}
+}
+$('intelPanel').addEventListener('toggle',()=>{if($('intelPanel').open)renderIntel(data?.live?.intelligence)});
 function history(rows){const el=$('history');el.replaceChildren();if(!rows.length){let r=el.insertRow(),c=r.insertCell();c.colSpan=9;c.className='muted';c.textContent='Завершённых циклов пока нет.';return}
  for(const h of rows.slice(-12).reverse()){const row=el.insertRow();const cells=[new Date(h.time).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}),num(h.total_ppo_games),[h.duel_wins,h.duel_losses,h.duel_ties].map(num).join(' / '),pct(h.duel_candidate_territory),pct(h.candidate_quality),pct(h.candidate_farm_density),pct(h.candidate_fortified_border),num(h.candidate_farms_built)+' / '+num(h.candidate_towers_built),h.promoted?'Новая лучшая модель':'Оставлена прежняя'];cells.forEach((v,i)=>{const c=row.insertCell();c.textContent=v;if(i===8)c.className=h.promoted?'ok':'no'})}}
 function render(d){
@@ -212,7 +223,7 @@ function render(d){
   set('seed',view?'Seed '+view.seed:'Seed —');set('turn',view?'Ход государства '+(view.turn+1):'Ход —');
   set('round',view?'Раунд '+num(view.round)+' / '+num(view.round_limit):'Раунд —');
   set('decisions','Решений в цикле: '+num(view?.decisions));set('snapshot',view?'Снимок '+time(view.timestamp_ms)+(live?'':' · сохранённый'):'Снимок —');
-  bar('roundbar',view?100*view.round/view.round_limit:0);nations(view);drawMap();
+  bar('roundbar',view?100*view.round/view.round_limit:0);nations(view);renderIntel(view?.intelligence);drawMap();
  }
  const total=d.config?.games||v?.ppo_total;set('cycleprog','PPO в цикле '+num(active?currentGames:v?.ppo_games)+' / '+num(total));bar('gamebar',total?100*(active?currentGames:(v?.ppo_games||0))/total:0);
  history(d.history);charts();renderPlay(d.play||{});renderProfile(d);
@@ -285,19 +296,29 @@ $('startPlay').onclick=()=>operation('start',{model:$('playmodel').value,size:Nu
 setInterval(frameTick,140);setInterval(flushInput,45);
 
 // Keep unsaved edits stable across live polls.
-const rewardNames={territory:'Территория',farms:'Застройка фермами',economy:'Финансы',defense:'Защищённые границы',military:'Боеспособная армия',combat:'Боевые результаты',victory:'Победа',farm_target:'Целевая доля ферм'};
+const rewardNames={territory:'Территория',farms:'Застройка фермами',economy:'Финансы',defense:'Защищённые границы',military:'Боеспособная армия',combat:'Приоритет атаки в демонстрациях',victory:'Победа',farm_target:'Целевая доля ферм'};
+const eventNames={
+ neutral_capture:'Захват нейтральной клетки',enemy_capture:'Захват вражеской клетки',territory_loss:'Потеря своей клетки',
+ farm_build:'Построена ферма',tower_build:'Построена башня',fort_build:'Построена крепость',fort_upgrade:'Башня улучшена',
+ farm_loss:'Потеря фермы',tower_loss:'Потеря башни',fort_loss:'Потеря крепости',capital_loss:'Потеря столицы',
+ enemy_farm:'Уничтожена чужая ферма',enemy_tower:'Уничтожена чужая башня',enemy_fort:'Уничтожена чужая крепость',enemy_capital:'Уничтожена чужая столица',
+ recruit:'Набор армии (за ранг)',unit_loss:'Потеря армии (за ранг)',enemy_unit:'Уничтожение чужой армии (за ранг)',starvation:'Гибель от содержания (за ранг)',bankruptcy:'Банкротство провинции',
+ tree_clear:'Расчистка дерева',farm_protect:'Удержание фермы под угрозой',tower_protect:'Удержание башни под угрозой',fort_protect:'Удержание крепости под угрозой',capital_protect:'Удержание столицы под угрозой',province_merge:'Соединены провинции',province_split:'Разделены провинции',transfer_in:'Получена земля по соглашению',transfer_out:'Передана земля по соглашению'
+};
+const penaltyEvents=new Set(['territory_loss','farm_loss','tower_loss','fort_loss','capital_loss','unit_loss','starvation','bankruptcy','province_split','transfer_out']);
 const fieldNames={games:'pGames',rounds:'pRounds',teacher_games:'pTeacher',validation:'pValidation',test:'pTest'};
 let profileDirty=false,lastProfile='',editingName='balanced';
 function checks(id,values){for(const [v,label] of values){const l=document.createElement('label'),x=document.createElement('input');x.type='checkbox';x.value=v;l.append(x,label);$(id).append(l)}}
 checks('profileMaps',[[1,'Small'],[2,'Medium'],[4,'Big'],[9,'Huge'],[16,'Grand'],[36,'Vast'],[64,'World']]);
 checks('profileFactions',[2,3,4,5,6].map(n=>[n,String(n)]));
 for(const [key,name] of Object.entries(rewardNames)){const l=document.createElement('label'),i=document.createElement('input');l.textContent=name;i.type='number';i.id='rw_'+key;i.step=key==='farm_target'?'.01':'.1';i.min=key==='farm_target'?'.05':'0';i.max=key==='farm_target'?'.5':'10';l.append(i);$('rewardFields').append(l)}
-function fillProfile(p){editingName=p.name;$('preset').value=p.name;$('profileRules').value=p.rules;$('profileOpponents').value=p.opponents;$('profileDip').checked=p.diplomacy;$('profileFog').checked=p.fog;for(const [key,id] of Object.entries(fieldNames))$(id).value=p[key];for(const key of Object.keys(rewardNames))$('rw_'+key).value=p.reward[key];for(const [id,vs] of [['profileMaps',p.maps],['profileFactions',p.factions]])for(const el of $(id).querySelectorAll('input'))el.checked=vs.includes(Number(el.value))}
+for(const [key,name] of Object.entries(eventNames)){const l=document.createElement("label"),i=document.createElement("input");l.textContent=(penaltyEvents.has(key)?"− ":"+ ")+name;i.type="number";i.id="ev_"+key;i.step=".005";i.min="0";i.max="10";l.append(i);$("eventFields").append(l)}
+function fillProfile(p){editingName=p.name;$('preset').value=p.name;$('profileRules').value=p.rules;$('profileOpponents').value=p.opponents;$('profileDip').checked=p.diplomacy;$('profileFog').checked=p.fog;for(const [key,id] of Object.entries(fieldNames))$(id).value=p[key];for(const key of Object.keys(rewardNames))$('rw_'+key).value=p.reward[key];for(const key of Object.keys(eventNames))$('ev_'+key).value=p.events?.[key]??0;for(const [id,vs] of [['profileMaps',p.maps],['profileFactions',p.factions]])for(const el of $(id).querySelectorAll('input'))el.checked=vs.includes(Number(el.value))}
 function renderProfile(d){const active=d.active_run?d.config?.profile:null;set('activeProfile',active?'Текущий цикл: '+active.name+' · '+(active.rules==='classic'?'обычные правила':active.rules)+' · дипломатия '+(active.diplomacy?'вкл.':'выкл.')+(JSON.stringify(active)!==JSON.stringify(d.profile)?' · новые настройки со следующего цикла':''):'Следующий запуск: '+(d.profile?.name||'—'));const raw=JSON.stringify(d.profile);if(d.profile&&!profileDirty&&raw!==lastProfile){fillProfile(d.profile);lastProfile=raw}if(d.profile_error)set('profileMessage',d.profile_error)}
 const profileBox=$('saveProfile').closest('details');
 profileBox.addEventListener('change',e=>{if(e.target.id!=='preset'){profileDirty=true;editingName='custom';set('profileMessage','Есть несохранённые изменения.')}});
 $('loadPreset').onclick=()=>{const p=data?.presets?.[$('preset').value];if(!p)return;fillProfile({...p,...Object.fromEntries(Object.entries(fieldNames).map(([k,id])=>[k,Number($(id).value)||p[k]]))});profileDirty=true;set('profileMessage','Профиль загружен, нажми «Применить».')};
-$('saveProfile').onclick=async()=>{try{const p={name:editingName,rules:$('profileRules').value,opponents:$('profileOpponents').value,diplomacy:$('profileDip').checked,fog:$('profileFog').checked,maps:[...$('profileMaps').querySelectorAll('input:checked')].map(e=>Number(e.value)),factions:[...$('profileFactions').querySelectorAll('input:checked')].map(e=>Number(e.value)),reward:{}};for(const [key,id] of Object.entries(fieldNames))p[key]=Number($(id).value);for(const key of Object.keys(rewardNames))p.reward[key]=Number($('rw_'+key).value);
+$('saveProfile').onclick=async()=>{try{const p={name:editingName,rules:$('profileRules').value,opponents:$('profileOpponents').value,diplomacy:$('profileDip').checked,fog:$('profileFog').checked,maps:[...$('profileMaps').querySelectorAll('input:checked')].map(e=>Number(e.value)),factions:[...$('profileFactions').querySelectorAll('input:checked')].map(e=>Number(e.value)),reward:{},events:{}};for(const [key,id] of Object.entries(fieldNames))p[key]=Number($(id).value);for(const key of Object.keys(rewardNames))p.reward[key]=Number($('rw_'+key).value);for(const key of Object.keys(eventNames))p.events[key]=Number($('ev_'+key).value);
  const r=await fetch('/api/profile',{method:'POST',headers:{'Content-Type':'application/json','X-Antiyoy-Token':controlToken||''},body:JSON.stringify({profile:p})});const result=await r.json();if(!r.ok)throw Error(result.error||'HTTP '+r.status);profileDirty=false;lastProfile='';set('profileMessage','Сохранено. Вступит в силу со следующего цикла.');await refresh()}catch(e){set('profileMessage','Не удалось сохранить: '+e.message)}};
 refresh();setInterval(refresh,1000);
 </script>

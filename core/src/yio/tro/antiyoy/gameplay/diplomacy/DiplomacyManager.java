@@ -512,7 +512,7 @@ public class DiplomacyManager {
                 unitStrength = hex.unit.strength;
             }
 
-            fieldManager.setHexFraction(hex, dst.fraction);
+            fieldManager.transferHexFraction(hex, dst.fraction);
             ReplayManager replayManager = fieldManager.gameController.replayManager;
             replayManager.onHexChangedFractionWithoutObviousReason(hex);
 

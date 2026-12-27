@@ -7,11 +7,14 @@ import java.util.*;
  * No generated decisions or rules in the neural output. All weights learned in desktop self-play.
  */
 public final class NeuralPolicy {
-    public static final int INPUTS=64, HIDDEN=64, ACTIONS=19, OUTPUTS=ACTIONS+1;
+    public static final int LEGACY_INPUTS=64, COUNTRY_FEATURES=52, COUNTRY_SLOTS=16, INPUTS=LEGACY_INPUTS+COUNTRY_FEATURES*COUNTRY_SLOTS, HIDDEN=64, ACTIONS=19, OUTPUTS=ACTIONS+1;
     public static final int BUY_HOLD=0, BUY_FIRST=1, MOVE_HOLD=8, MOVE_FIRST=9, TAX_FIRST=13, BANK_FIRST=16;
     static final int W1=0, B1=INPUTS*HIDDEN, W2=B1+HIDDEN, B2=W2+HIDDEN*OUTPUTS, N=B2+OUTPUTS;
-    private static final int MAGIC=0x41594e32;
+    private static final int MAGIC=0x41594e33, LEGACY_MAGIC=0x41594e32;
+    private static final int LEGACY_N=(LEGACY_INPUTS+1)*HIDDEN+(HIDDEN+1)*OUTPUTS;
+    public static final int LEGACY_BYTES=16+LEGACY_N*4+8;
     public static final int MODEL_BYTES=16+N*4+8;
+    public static boolean supportsSize(long size){return size==MODEL_BYTES||size==LEGACY_BYTES;}
     private final float[] weights;
     public NeuralPolicy(long seed){
         weights=new float[N]; Random rnd=new Random(seed);
@@ -30,10 +33,10 @@ public final class NeuralPolicy {
     }
     public Output forward(float[] x,int mask,double temperature){
         if(x.length!=INPUTS||mask==0)throw new IllegalArgumentException("Invalid neural observation");
-        Output out=new Output();
+        Output out=new Output();int used=activeInputs(x);
         for(int j=0;j<HIDDEN;j++){
             float s=weights[B1+j];int base=W1+j*INPUTS;
-            for(int i=0;i<INPUTS;i++)s+=weights[base+i]*x[i];
+            for(int i=0;i<used;i++)s+=weights[base+i]*x[i];
             out.hidden[j]=(float)Math.tanh(s);
         }
         double max=-Double.MAX_VALUE, scale=1/Math.max(.15,temperature);
@@ -52,6 +55,7 @@ public final class NeuralPolicy {
         for(int a=0;a<ACTIONS;a++)out.probabilities[a]/=(float)sum;
         return out;
     }
+    private static int activeInputs(float[] x){int n=INPUTS;while(n>LEGACY_INPUTS&&x[n-1]==0)n--;return n;}
     public static int sample(Output p,int mask,Random rnd){
         double r=rnd.nextDouble();int last=-1;
         for(int a=0;a<ACTIONS;a++)if((mask&(1<<a))!=0){
@@ -72,10 +76,19 @@ public final class NeuralPolicy {
     }
     public static NeuralPolicy read(InputStream src) throws IOException{
         DataInputStream d=new DataInputStream(new BufferedInputStream(src));
-        if(d.readInt()!=MAGIC||d.readInt()!=INPUTS||d.readInt()!=HIDDEN||d.readInt()!=ACTIONS)throw new IOException("Wrong model format");
-        float[] w=new float[N];java.util.zip.CRC32 crc=new java.util.zip.CRC32();
-        for(int i=0;i<N;i++){int bits=d.readInt();crc.update(bits>>>24);crc.update(bits>>>16);crc.update(bits>>>8);crc.update(bits);w[i]=Float.intBitsToFloat(bits);if(Float.isNaN(w[i])||Float.isInfinite(w[i]))throw new IOException("Nonfinite weight");}
-        if(d.readLong()!=crc.getValue()||d.read()!=-1)throw new IOException("Model checksum mismatch");return new NeuralPolicy(w);
+        int magic=d.readInt(),inputs=d.readInt(),hidden=d.readInt(),actions=d.readInt();
+        boolean legacy=magic==LEGACY_MAGIC&&inputs==LEGACY_INPUTS;
+        if((!legacy&&(magic!=MAGIC||inputs!=INPUTS))||hidden!=HIDDEN||actions!=ACTIONS)throw new IOException("Wrong model format");
+        float[] w=new float[legacy?LEGACY_N:N];java.util.zip.CRC32 crc=new java.util.zip.CRC32();
+        for(int i=0;i<w.length;i++){int bits=d.readInt();crc.update(bits>>>24);crc.update(bits>>>16);crc.update(bits>>>8);crc.update(bits);w[i]=Float.intBitsToFloat(bits);if(Float.isNaN(w[i])||Float.isInfinite(w[i]))throw new IOException("Nonfinite weight");}
+        if(d.readLong()!=crc.getValue()||d.read()!=-1)throw new IOException("Model checksum mismatch");
+        if(!legacy)return new NeuralPolicy(w);
+        // Warm start: copy the first 64 fields of every hidden neuron and all biases/heads.
+        // New opponent-statistics weights are exactly zero, retaining old predictions before training.
+        float[] migrated=new float[N];
+        for(int j=0;j<HIDDEN;j++)System.arraycopy(w,j*LEGACY_INPUTS,migrated,j*INPUTS,LEGACY_INPUTS);
+        System.arraycopy(w,LEGACY_INPUTS*HIDDEN,migrated,B1,LEGACY_N-LEGACY_INPUTS*HIDDEN);
+        return new NeuralPolicy(migrated);
     }
 
     /** Immutable observation, sampled action and old policy likelihood. Returns are assigned after real turns. */
@@ -123,7 +136,7 @@ public final class NeuralPolicy {
                 for(int start=0;start<shuffled.size();start+=128){
                     Arrays.fill(g,0);int end=Math.min(start+128,shuffled.size());
                     for(int i=start;i<end;i++){
-                        Step s=shuffled.get(i);Output o=p.forward(s.x,s.mask,1);
+                        Step s=shuffled.get(i);Output o=p.forward(s.x,s.mask,1);int used=activeInputs(s.x);
                         double prob=Math.max(1e-8,o.probabilities[s.action]), ratio=prob/Math.max(1e-8,s.oldProbability);
                         double adv=Math.max(-4,Math.min(4,(s.advantage-mean)/sd));
                         double coef=teacher?1:((adv>=0&&ratio>1.2)||(adv<0&&ratio<.8)?0:adv*ratio);
@@ -149,7 +162,7 @@ public final class NeuralPolicy {
                         }
                         for(int j=0;j<HIDDEN;j++){
                             float d=dh[j]*(1-o.hidden[j]*o.hidden[j]);g[B1+j]+=d;int base=W1+j*INPUTS;
-                            for(int k=0;k<INPUTS;k++)g[base+k]+=d*s.x[k];
+                            for(int k=0;k<used;k++)g[base+k]+=d*s.x[k];
                         }
                     }
                     updates++;

@@ -20,13 +20,16 @@ import training_profile as profiles
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
-MODEL_SIZE = 21864
+LEGACY_SIZE = 21864
+MODEL_INPUTS = 64 + 16 * 52
+MODEL_SIZE = 24 + 4*((MODEL_INPUTS+1)*64+(64+1)*20)
 
 
 def model_hash(path):
     data = Path(path).read_bytes()
-    if len(data) != MODEL_SIZE or struct.unpack(">4I", data[:16]) != (0x41594E32, 64, 64, 19):
-        raise ValueError(f"Incorrect AYN2 model format: {path}")
+    formats={LEGACY_SIZE:(0x41594E32,64,64,19),MODEL_SIZE:(0x41594E33,MODEL_INPUTS,64,19)}
+    if len(data) not in formats or struct.unpack(">4I", data[:16]) != formats[len(data)]:
+        raise ValueError(f"Incorrect AYN2/AYN3 model format: {path}")
     if zlib.crc32(data[16:-8]) != struct.unpack(">Q", data[-8:])[0]:
         raise ValueError(f"Invalid model checksum: {path}")
     if not all(math.isfinite(x[0]) for x in struct.iter_unpack(">f", data[16:-8])):
@@ -155,7 +158,7 @@ def finish_cycle(root, state, run):
     save_json(root / "state.json", state)
     record(root, dict(event="completed", run=run.name, promoted=accepted, candidate_sha256=candidate_hash,
                       champion_sha256=state["champion_sha256"], total_ppo_games=state["ppo_games"],
-                      total_ppo_samples=state["ppo_samples"], profile=meta.get("profile"), **details))
+                      total_ppo_samples=state["ppo_samples"], profile=meta.get("profile"), training_events=report.get("training_events"), **details))
     print("Current champion:", root / "champion.bin", flush=True)
 
 
@@ -333,7 +336,7 @@ def main():
     parser.add_argument("--display", action="store_true", help="use existing display rather than Xvfb")
     parser.add_argument("--gradle", default="gradle", help="Gradle executable")
     parser.add_argument("--seed-model", type=Path, help="initial model (only for a new training directory)")
-    parser.add_argument("--check-model", type=Path, help="validate AYN2 weights and print SHA-256")
+    parser.add_argument("--check-model", type=Path, help="validate AYN2/AYN3 weights and print SHA-256")
     args = parser.parse_args()
     if args.check_model:
         print(model_hash(args.check_model))

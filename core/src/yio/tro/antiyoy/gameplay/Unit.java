@@ -48,6 +48,9 @@ public class Unit implements EncodeableYio{
 
         gameController.ruleset.onUnitMoveToHex(this, targetHex);
         if (targetHex.containsObject()) {
+            yio.tro.antiyoy.ai.neural.NeuralRuntime.Session session=yio.tro.antiyoy.ai.neural.NeuralRuntime.session;
+            if(session!=null&&targetHex.sameFraction(currentHex)&&targetHex.containsTree())
+                session.events.add(getFraction(),yio.tro.antiyoy.ai.neural.TrainingEvents.Kind.TREE_CLEAR,1);
             gameController.cleanOutHex(targetHex); // unit crushes object
             gameController.updateCacheOnceAfterSomeTime();
         }

@@ -27,7 +27,7 @@ public final class NeuralRuntime {
             tried=true;
             if(importedFile!=null&&importedFile.isFile()){
                 try(InputStream s=new FileInputStream(importedFile)){
-                    if(importedFile.length()!=NeuralPolicy.MODEL_BYTES)throw new IOException("Wrong model size");
+                    if(!NeuralPolicy.supportsSize(importedFile.length()))throw new IOException("Wrong model size");
                     packaged=NeuralPolicy.read(s);source=SOURCE_IMPORTED;return packaged;
                 }catch(Exception e){System.err.println("Custom neural checkpoint rejected: "+e.getMessage());}
             }
@@ -41,6 +41,8 @@ public final class NeuralRuntime {
     public static final class Session{
         public final NeuralPolicy main,frozen;
         public final TrainingReward reward;
+        public final TrainingEvents events;
+        public final BuildingDefense buildingDefense;
         public final int[] seats; // 0 baseline, 1 learner, 2 previous checkpoint, 3 teacher, 4 validation, 5 frozen validation
         private final ArrayList<NeuralPolicy.Step>[] paths;
         private final double[] prior;
@@ -49,10 +51,12 @@ public final class NeuralRuntime {
         public final Random rnd;
         public long decisions;
         @SuppressWarnings("unchecked")
-        public Session(NeuralPolicy main,NeuralPolicy frozen,int[] seats,long seed){this(main,frozen,seats,seed,TrainingReward.balanced());}
+        public Session(NeuralPolicy main,NeuralPolicy frozen,int[] seats,long seed){this(main,frozen,seats,seed,TrainingReward.balanced(),TrainingEvents.defaults());}
         @SuppressWarnings("unchecked")
-        public Session(NeuralPolicy main,NeuralPolicy frozen,int[] seats,long seed,TrainingReward reward){
-            this.reward=reward;this.main=main;this.frozen=frozen;this.seats=seats.clone();rnd=new Random(seed);
+        public Session(NeuralPolicy main,NeuralPolicy frozen,int[] seats,long seed,TrainingReward reward){this(main,frozen,seats,seed,reward,TrainingEvents.defaults());}
+        @SuppressWarnings("unchecked")
+        public Session(NeuralPolicy main,NeuralPolicy frozen,int[] seats,long seed,TrainingReward reward,double[] eventWeights){
+            this.events=new TrainingEvents(seats.length,eventWeights);this.buildingDefense=new BuildingDefense(seats.length);this.reward=reward;this.main=main;this.frozen=frozen;this.seats=seats.clone();rnd=new Random(seed);
             paths=(ArrayList<NeuralPolicy.Step>[])new ArrayList<?>[seats.length];prior=new double[seats.length];
             started=new boolean[seats.length];boundary=new int[seats.length];turnNumber=new int[seats.length];
             for(int i=0;i<seats.length;i++)paths[i]=new ArrayList<>();
@@ -68,7 +72,9 @@ public final class NeuralRuntime {
         public void observe(int f,double score){
             if(!records(f))return;
             ArrayList<NeuralPolicy.Step> path=paths[f];
-            if(started[f]&&path.size()>boundary[f])path.get(path.size()-1).reward+=(float)Math.max(-3,Math.min(3,score-prior[f]));
+            if(started[f]&&path.size()>boundary[f])path.get(path.size()-1).reward+=(float)(Math.max(-3,Math.min(3,score-prior[f]))+events.drain(f));
+            else if(started[f]&&!path.isEmpty())path.get(path.size()-1).reward+=(float)events.drain(f);
+
             prior[f]=score;started[f]=true;boundary[f]=path.size();turnNumber[f]++;
         }
         public int decide(int f,float[] x,int mask,int teacherAction){
@@ -91,7 +97,7 @@ public final class NeuralRuntime {
                 if(!records(f)||paths[f].isEmpty())continue;
                 ArrayList<NeuralPolicy.Step> path=paths[f];
                 // The final pending transition receives the real match outcome, including eliminated nations.
-                float reward=(float)terminal[f];
+                float reward=(float)(terminal[f]+events.drain(f));
                 if(started[f])reward+=(float)Math.max(-3,Math.min(3,finalScore[f]-prior[f]));
                 path.get(path.size()-1).reward+=reward;
                 NeuralPolicy.finishTrajectory(path);all.addAll(path);

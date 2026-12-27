@@ -55,10 +55,10 @@ def unit():
             token=request(base)["play"]["control_token"]
             profile=request(base)["profile"]
             assert profile["rules"]=="classic" and not profile["diplomacy"] and not profile["fog"]
-            profile["reward"]["defense"]=2.8
+            profile["reward"]["defense"]=2.8;profile["events"]["farm_loss"]=.39
             req=Request(base+"/api/profile",data=json.dumps({"profile":profile}).encode(),headers={"Content-Type":"application/json","X-Antiyoy-Token":token},method="POST")
             with urlopen(req,timeout=5) as response:assert json.load(response)["ok"]
-            assert request(base)["profile"]["reward"]["defense"]==2.8
+            assert request(base)["profile"]["reward"]["defense"]==2.8 and request(base)["profile"]["events"]["farm_loss"]==.39
             invalid=dict(profile,maps=[])
             req=Request(base+"/api/profile",data=json.dumps({"profile":invalid}).encode(),headers={"Content-Type":"application/json","X-Antiyoy-Token":token},method="POST")
             try:urlopen(req,timeout=5)
@@ -103,7 +103,7 @@ def integration(root):
         base=f"http://127.0.0.1:{httpd.server_port}"
         process=subprocess.Popen([sys.executable,str(HERE/"train-forever.py"),"--data-dir",str(root),"--cycles","2",
             "--games","8","--teacher-games","4","--rounds","12","--validation","8","--test","8","--nice","0","--heap","2g"])
-        seen=set();stages=set();max_decisions=0;last=0;played=False
+        seen=set();stages=set();max_decisions=0;last=0;played=False;seen_intel=False
         try:
             while process.poll() is None:
                 d=request(base);v=d.get("live")
@@ -112,6 +112,14 @@ def integration(root):
                     assert v["format"]==1 and v["round"]<=v["round_limit"] and v["match_index"]<=v["match_total"]
                     assert v["cells"] and all(len(c)==5 for c in v["cells"])
                     assert sum(n["land"] for n in v["nations"])<=len(v["cells"])
+                    assert all("events" in n and "territory_loss" in n["events"] for n in v["nations"])
+                    intel=v.get("intelligence")
+                    if intel:
+                        seen_intel=True
+                        assert intel["inputs"]==896 and len(intel["fields"])==52 and len(intel["values"])==832
+                        assert intel["values"][0:2]==[1,1]
+                        for x in range(0,832,52):
+                            if intel["values"][x]:assert intel["values"][x+1]==1
                     seen.add(d["active_run"]);stages.add(v["stage"]);max_decisions=max(max_decisions,v["decisions"])
                     last=max(last,v["timestamp_ms"])
                     if not played and v["stage"]==1:
@@ -144,7 +152,7 @@ def integration(root):
                             time.sleep(.5)
                         else:raise AssertionError("Neural opponent did not respond to a human turn: "+str(game))
                         print("BROWSER MATCH PASS: AI decisions",game["ai_decisions"],flush=True)
-                        profile=paused["profile"];profile["reward"]["defense"]=2.8;profile["name"]="custom"
+                        profile=paused["profile"];profile["reward"]["defense"]=2.8;profile["events"]["farm_loss"]=.39;profile["name"]="custom"
                         req=Request(base+"/api/profile",data=json.dumps({"profile":profile}).encode(),headers={"Content-Type":"application/json","X-Antiyoy-Token":token},method="POST")
                         with urlopen(req,timeout=5) as response:assert json.load(response)["ok"]
                         post(base,"resume",token)
@@ -160,11 +168,13 @@ def integration(root):
             assert s["completed_cycles"]==2 and s["ppo_games"]==16 and s["ppo_samples"]>0
             for h in final["history"]:
                 report=json.loads((root/"runs"/h["run"]/"neural-training-report.json").read_text())
-                assert report["format"]==3 and report["rules"]=="classic" and not report["diplomacy"] and report["teacher_games"]==4
+                assert report["format"]==4 and report["model_format"]==3 and report["inputs"]==896 and report["rules"]=="classic" and not report["diplomacy"] and report["teacher_games"]==4
+                assert report["training_events"]["neutral_capture"]+report["training_events"]["enemy_capture"]>0
+                assert (root/"runs"/h["run"]/"neural-policy.bin").read_bytes()[:4]==b"AYN3"
                 for m in (report["heldout_trained"],report["head_to_head"]):
                     assert 0<=m["model_mean_farm_density"]<=1 and 0<=m["model_mean_fortified_border"]<=1 and m["model_farms_built_per_100_rounds"]>=0
-            assert final["history"][-1]["profile"]["reward"]["defense"]==2.8
-            assert played and len(seen)==2 and max_decisions>0 and last and len(final["history"])==2 and not final["running"]
+            assert final["history"][-1]["profile"]["reward"]["defense"]==2.8 and final["history"][-1]["profile"]["events"]["farm_loss"]==.39
+            assert played and seen_intel and len(seen)==2 and max_decisions>0 and last and len(final["history"])==2 and not final["running"]
             print("LIVE ENGINE MONITOR PASS:",json.dumps({"runs":len(seen),"stages":sorted(stages),"decisions_seen":max_decisions,"ppo_samples":s["ppo_samples"]}),flush=True)
             # Exercise the actual browser page when the CI runner has Chrome.
             browser=shutil.which("google-chrome") or shutil.which("chromium-browser") or shutil.which("chromium")

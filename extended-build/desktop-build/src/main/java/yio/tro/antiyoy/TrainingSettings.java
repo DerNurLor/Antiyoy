@@ -3,6 +3,7 @@ package yio.tro.antiyoy;
 import com.badlogic.gdx.utils.JsonReader;
 import com.badlogic.gdx.utils.JsonValue;
 import yio.tro.antiyoy.ai.neural.TrainingReward;
+import yio.tro.antiyoy.ai.neural.TrainingEvents;
 import java.util.Arrays;
 
 final class TrainingSettings {
@@ -10,6 +11,7 @@ final class TrainingSettings {
     final boolean diplomacy,fog;
     final int[] maps,factions;
     final TrainingReward reward;
+    final double[] eventWeights;
     TrainingSettings(boolean large){
         String raw=System.getenv("NEURAL_TRAIN_PROFILE");
         JsonValue p=new JsonReader().parse(raw==null?"{}":raw);
@@ -23,6 +25,8 @@ final class TrainingSettings {
         if(maps.length==0||factions.length==0)throw new IllegalArgumentException("Empty map or faction selection");
         for(int m:maps)if(!Arrays.asList(1,2,4,9,16,36,64).contains(m))throw new IllegalArgumentException("Invalid map");
         for(int f:factions)if(f<2||f>6)throw new IllegalArgumentException("Invalid faction count");
+        JsonValue events=p.get("events");eventWeights=TrainingEvents.defaults();
+        if(events!=null)for(TrainingEvents.Kind k:TrainingEvents.KINDS)eventWeights[k.ordinal()]=events.getDouble(k.key(),eventWeights[k.ordinal()]);
         JsonValue r=p.get("reward");
         reward=r==null?TrainingReward.balanced():new TrainingReward(r.getDouble("territory"),r.getDouble("farms"),r.getDouble("economy"),
             r.getDouble("defense"),r.getDouble("military"),r.getDouble("combat"),r.getDouble("victory"),r.getDouble("farm_target"));

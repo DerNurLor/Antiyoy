@@ -12,6 +12,8 @@ import yio.tro.antiyoy.gameplay.rules.*;
  */
 public final class AiNeural extends AiStrategic {
     private final Random rng;
+    private final NationObservation intelligence=new NationObservation();
+    private float[] nationFeatures;
     private int ownTurns, selected;
     private int nationalLands,nationalProvinces, nationalFarms, nationalArmy, nationalTowers;
     private long nationalCash,nationalProfit;
@@ -20,6 +22,7 @@ public final class AiNeural extends AiStrategic {
     public AiNeural(GameController gc,int f){
         super(gc,f,Difficulty.NEURAL);rng=new Random(((long)GameRules.aiSeed<<32)^f*0x9E3779B97F4A7C15L);
     }
+    public float[] latestNationFeatures(){return nationFeatures==null?null:nationFeatures.clone();}
     private boolean teacher(){return NeuralRuntime.session!=null&&NeuralRuntime.session.teacher(fraction);}
     @Override boolean useLookahead(){return teacher();}
     @Override public void perform(){
@@ -28,9 +31,9 @@ public final class AiNeural extends AiStrategic {
         NeuralRuntime.Session session=NeuralRuntime.session;
         TrainingReward.State before=session!=null&&session.learning(fraction)?measure(gameController,fraction):null;
         if(before!=null)session.observe(fraction,session.reward.potential(before));
+        nationFeatures=intelligence.collect(gameController,fraction);
         ownTurns++;selected=0;
         super.perform();
-        if(before!=null)session.addTurnReward(fraction,session.reward.combatReward(before,measure(gameController,fraction)));
     }
     private void refreshNational(){
         nationalLands=nationalProvinces=nationalFarms=nationalArmy=nationalTowers=enemyCount=friendCount=enemyLand=0;
@@ -102,6 +105,7 @@ public final class AiNeural extends AiStrategic {
         if(phase==1)for(int i=0;i<4;i++)x[55+i]=actions[i].valid?log(actions[i].thirst,3.5):-1;
         x[59]=norm((double)cash/n,10);x[60]=norm(FiscalPolicy.get(GameRules.fiscalPolicyCode,fraction),2);
         x[61]=norm(army,Math.max(1,n*2));x[62]=norm(empty,n);x[63]=norm(GameRules.countryLedger.interest(fraction),Math.max(1,n));
+        if(nationFeatures!=null)System.arraycopy(nationFeatures,0,x,NeuralPolicy.LEGACY_INPUTS,nationFeatures.length);
         return x;
     }
     private int choose(int phase,Province p,int mask,int target,long[] projected){

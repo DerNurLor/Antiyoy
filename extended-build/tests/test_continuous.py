@@ -24,6 +24,11 @@ assert t.promotion(advanced)[0]
 assert not t.promotion(dict(advanced,head_to_head=quality(metric(2,6,.35,.65),.80,.20)))[0]
 with tempfile.TemporaryDirectory() as d:
     root=pathlib.Path(d);run=root/'runs'/'test';run.mkdir(parents=True)
+    import struct,zlib
+    new=root/'ayn3.bin';payload=bytes(t.MODEL_SIZE-24)
+    new.write_bytes(struct.pack('>4I',0x41594E33,t.MODEL_INPUTS,64,19)+payload+struct.pack('>Q',zlib.crc32(payload)))
+    assert t.model_hash(new)
+    t.copy_model(new,root/'copy-ayn3.bin');assert t.model_hash(new)==t.model_hash(root/'copy-ayn3.bin')
     t.copy_model(source,root/'champion.bin');t.copy_model(source,root/'working-policy.bin')
     t.copy_model(source,run/'progress-policy.bin')
     t.save_json(run/'progress.json',dict(ppo_games=4,ppo_samples=777))

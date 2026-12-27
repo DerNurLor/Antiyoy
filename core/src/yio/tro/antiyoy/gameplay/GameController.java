@@ -185,6 +185,8 @@ public class GameController {
             if (isCurrentTurn(province.getFraction())) {
                 if (province.money < 0) {
                     if (GameRules.leagueMode && turn >= 0 && turn < leagueBankruptcies.length) leagueBankruptcies[turn]++;
+                    if(yio.tro.antiyoy.ai.neural.NeuralRuntime.session!=null)
+                        yio.tro.antiyoy.ai.neural.NeuralRuntime.session.events.add(turn,yio.tro.antiyoy.ai.neural.TrainingEvents.Kind.BANKRUPTCY,1);
                     province.money = 0;
                     fieldManager.killEveryoneByStarvation(province);
                 }
@@ -291,7 +293,10 @@ public class GameController {
 
     private void performAiMove() {
         long start = GameRules.leagueMode ? System.nanoTime() : 0;
+        yio.tro.antiyoy.ai.neural.NeuralRuntime.Session session=yio.tro.antiyoy.ai.neural.NeuralRuntime.session;
+        if(session!=null&&session.events.active())session.buildingDefense.survived(turn,session.events);
         aiList.get(turn).perform();
+        if(session!=null&&session.events.active())session.buildingDefense.remember(this,turn);
         if (GameRules.leagueMode && turn >= 0 && turn < leagueAiNanos.length) {
             leagueAiNanos[turn] += System.nanoTime() - start;
             leagueAiTurns[turn]++;

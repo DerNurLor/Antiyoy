@@ -1,6 +1,9 @@
 package yio.tro.antiyoy.gameplay;
 
 import com.badlogic.gdx.Gdx;
+import yio.tro.antiyoy.ai.neural.NeuralRuntime;
+import yio.tro.antiyoy.ai.neural.TrainingEvents;
+import static yio.tro.antiyoy.ai.neural.TrainingEvents.Kind.*;
 import com.badlogic.gdx.graphics.OrthographicCamera;
 import yio.tro.antiyoy.*;
 import yio.tro.antiyoy.factor_yio.FactorYio;
@@ -228,7 +231,10 @@ public class FieldManager implements EncodeableYio{
     }
 
 
+    private TrainingEvents events(){return NeuralRuntime.session==null?null:NeuralRuntime.session.events;}
     public void killUnitByStarvation(Hex hex) {
+        TrainingEvents e=events();
+        if(e!=null&&hex.containsUnit()){e.add(hex.fraction,UNIT_LOSS,hex.unit.strength);e.add(hex.fraction,STARVATION,hex.unit.strength);}
         cleanOutHex(hex);
         addSolidObject(hex, Obj.GRAVE);
         hex.animFactor.appear(1, 2);
@@ -871,6 +877,8 @@ public class FieldManager implements EncodeableYio{
 
     public void destroyBuildingsOnHex(Hex hex) {
         boolean hadHouse = (hex.objectInside == Obj.TOWN);
+        TrainingEvents e=events();
+        if(e!=null){e.loseBuilding(hex.fraction,hex.objectInside);if(gameController.turn!=hex.fraction)e.destroyBuilding(gameController.turn,hex.objectInside);}
         if (hex.containsBuilding()) {
             cleanOutHex(hex);
         }
@@ -896,6 +904,7 @@ public class FieldManager implements EncodeableYio{
         gameController.getMatchStatistics().onMoneySpent(gameController.turn, GameRules.PRICE_UNIT * strength);
         gameController.replayManager.onUnitBuilt(province, hex, strength);
 
+        TrainingEvents e=events();if(e!=null)e.add(province.getFraction(),RECRUIT,strength);
         if (canUnitBeBuiltPeacefully(province, hex)) {
             buildUnitPeacefully(hex, strength);
         } else {
@@ -951,7 +960,9 @@ public class FieldManager implements EncodeableYio{
         if (province.hasMoneyForTower()) {
             gameController.takeSnapshot();
             gameController.replayManager.onTowerBuilt(hex, false);
+            int old=hex.objectInside;
             addSolidObject(hex, Obj.TOWER);
+            TrainingEvents e=events();if(e!=null&&old!=Obj.TOWER&&hex.objectInside==Obj.TOWER){e.add(hex.fraction,TOWER_BUILD,1);e.loseBuilding(hex.fraction,old);}
             addAnimHex(hex);
             province.money -= GameRules.PRICE_TOWER;
             gameController.getMatchStatistics().onMoneySpent(gameController.turn, GameRules.PRICE_TOWER);
@@ -971,7 +982,9 @@ public class FieldManager implements EncodeableYio{
         if (province.hasMoneyForStrongTower()) {
             gameController.takeSnapshot();
             gameController.replayManager.onTowerBuilt(hex, true);
+            int old=hex.objectInside;
             addSolidObject(hex, Obj.STRONG_TOWER);
+            TrainingEvents e=events();if(e!=null&&old!=Obj.STRONG_TOWER&&hex.objectInside==Obj.STRONG_TOWER){e.add(hex.fraction,old==Obj.TOWER?FORT_UPGRADE:FORT_BUILD,1);if(old!=Obj.TOWER)e.loseBuilding(hex.fraction,old);}
             addAnimHex(hex);
             province.money -= GameRules.PRICE_STRONG_TOWER;
             gameController.getMatchStatistics().onMoneySpent(gameController.turn, GameRules.PRICE_STRONG_TOWER);
@@ -997,7 +1010,9 @@ public class FieldManager implements EncodeableYio{
             gameController.replayManager.onFarmBuilt(hex);
             province.money -= province.getCurrentFarmPrice();
             gameController.getMatchStatistics().onMoneySpent(gameController.turn, province.getCurrentFarmPrice());
+            int old=hex.objectInside;
             addSolidObject(hex, Obj.FARM);
+            TrainingEvents e=events();if(e!=null&&old!=Obj.FARM&&hex.objectInside==Obj.FARM){e.add(hex.fraction,FARM_BUILD,1);e.loseBuilding(hex.fraction,old);}
             addAnimHex(hex);
             gameController.updateCacheOnceAfterSomeTime();
             return true;
@@ -1030,6 +1045,7 @@ public class FieldManager implements EncodeableYio{
     public Unit addUnit(Hex hex, int strength) {
         if (hex == null) return null;
         if (hex.containsObject()) {
+            TrainingEvents e=events();if(e!=null&&hex.containsTree())e.add(hex.fraction,TREE_CLEAR,1);
             gameController.ruleset.onUnitAdd(hex);
             cleanOutHex(hex);
             gameController.updateCacheOnceAfterSomeTime();
@@ -1262,6 +1278,7 @@ public class FieldManager implements EncodeableYio{
             getMaxProvinceFromList(provincesAdded).money = oldProvince.money;
         }
         removeProvince(oldProvince);
+        TrainingEvents e=events();if(e!=null&&provincesAdded.size()>1)e.add(fraction,PROVINCE_SPLIT,provincesAdded.size()-1);
         diplomacyManager.updateEntityAliveStatus(fraction);
     }
 
@@ -1274,6 +1291,7 @@ public class FieldManager implements EncodeableYio{
             if (p != null && hex.sameFraction(p) && !adjacentProvinces.contains(p)) adjacentProvinces.add(p);
         }
         if (adjacentProvinces.size() >= 2) {
+            TrainingEvents e=events();if(e!=null)e.add(hex.fraction,PROVINCE_MERGE,adjacentProvinces.size()-1);
             int sum = 0;
             Hex capital = getMaxProvinceFromList(adjacentProvinces).getCapital();
             ArrayList<Hex> hexArrayList = new ArrayList<Hex>();
@@ -1319,8 +1337,19 @@ public class FieldManager implements EncodeableYio{
     }
 
 
+    /** A negotiated transfer restores buildings and units; it is not a military conquest. */
+    public void transferHexFraction(Hex hex,int fraction){
+        TrainingEvents e=events();
+        if(e==null||!e.active()){setHexFraction(hex,fraction);return;}
+        if(hex.fraction!=fraction){e.add(hex.fraction,TRANSFER_OUT,1);e.add(fraction,TRANSFER_IN,1);}
+        e.pause();
+        try{setHexFraction(hex,fraction);}finally{e.start();}
+    }
+
     public void setHexFraction(Hex hex, int fraction) {
         int previousObject = hex.objectInside;
+        TrainingEvents e=events();
+        if(e!=null)e.capture(hex.fraction,fraction,hex.fraction==GameRules.NEUTRAL_FRACTION,previousObject,hex.containsUnit()?hex.unit.strength:0);
         cleanOutHex(hex);
         int previousFraction = hex.fraction;
         hex.setFraction(fraction);

@@ -82,3 +82,7 @@ core/src/yio/tro/antiyoy/menu/slider/SliderYio.java
 core/src/yio/tro/antiyoy/stuff/AtlasLoader.java
 core/src/yio/tro/antiyoy/stuff/ModLabels.java
 core/src/yio/tro/antiyoy/ai/neural/TrainingReward.java
+core/src/yio/tro/antiyoy/ai/neural/TrainingEvents.java
+core/src/yio/tro/antiyoy/ai/neural/BuildingDefense.java
+core/src/yio/tro/antiyoy/ai/neural/NationObservation.java
+core/src/yio/tro/antiyoy/gameplay/Unit.java

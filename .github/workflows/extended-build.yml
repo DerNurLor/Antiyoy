@@ -149,8 +149,9 @@ jobs:
         run: |
           python3 extended-build/tests/test_continuous.py assets/ai/neural-policy.bin
           python3 extended-build/tests/test_profile.py
-          javac -d "$RUNNER_TEMP/reward-test" core/src/yio/tro/antiyoy/ai/neural/TrainingReward.java extended-build/tests/TrainingRewardTest.java
+          javac -d "$RUNNER_TEMP/reward-test" core/src/yio/tro/antiyoy/ai/neural/TrainingReward.java core/src/yio/tro/antiyoy/ai/neural/TrainingEvents.java extended-build/tests/TrainingRewardTest.java extended-build/tests/TrainingEventsTest.java
           java -cp "$RUNNER_TEMP/reward-test" TrainingRewardTest
+          java -cp "$RUNNER_TEMP/reward-test" TrainingEventsTest
       - name: Two real consecutive training cycles and live browser telemetry
         run: |
           python3 extended-build/tests/test_monitor.py --integration "$RUNNER_TEMP/antiyoy-train-smoke"
@@ -222,11 +223,11 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
-            adb install -r apk/Antiyoy-Extended-v0.6.1-debug.apk
+            adb install -r apk/Antiyoy-Extended-v0.7.0-debug.apk
             adb shell am start -W -n yio.tro.antiyoy.extended.living/yio.tro.antiyoy.extended.AndroidLauncher
             sleep 20
             adb shell pidof yio.tro.antiyoy.extended.living || (adb logcat -d -b crash; adb logcat -d -t 500; exit 1)
-            unzip -p apk/Antiyoy-Extended-v0.6.1-debug.apk assets/ai/neural-policy.bin > /tmp/antiyoy-model.bin
+            unzip -p apk/Antiyoy-Extended-v0.7.0-debug.apk assets/ai/neural-policy.bin > /tmp/antiyoy-model.bin
             adb shell "run-as yio.tro.antiyoy.extended.living mkdir -p files/ai"
             adb shell -T "run-as yio.tro.antiyoy.extended.living sh -c 'cat > files/ai/neural-policy.bin.tmp'" < /tmp/antiyoy-model.bin
             test "$(sha256sum /tmp/antiyoy-model.bin | cut -d' ' -f1)" = "$(adb shell 'run-as yio.tro.antiyoy.extended.living sha256sum files/ai/neural-policy.bin.tmp' | cut -d' ' -f1 | tr -d '\r')"

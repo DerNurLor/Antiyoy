@@ -49,6 +49,17 @@ public class Province {
             randomPlace = getRandomHex(random);
         }
 
+        yio.tro.antiyoy.ai.neural.NeuralRuntime.Session session=yio.tro.antiyoy.ai.neural.NeuralRuntime.session;
+        if(session!=null&&session.events.active()){
+            if(randomPlace.objectInside!=Obj.TOWN){
+                session.events.loseBuilding(randomPlace.fraction,randomPlace.objectInside);
+                if(gameController.turn!=randomPlace.fraction)session.events.destroyBuilding(gameController.turn,randomPlace.objectInside);
+            }
+            if(randomPlace.containsUnit()){
+                session.events.add(randomPlace.fraction,yio.tro.antiyoy.ai.neural.TrainingEvents.Kind.UNIT_LOSS,randomPlace.unit.strength);
+                if(gameController.turn!=randomPlace.fraction)session.events.add(gameController.turn,yio.tro.antiyoy.ai.neural.TrainingEvents.Kind.ENEMY_UNIT,randomPlace.unit.strength);
+            }
+        }
         gameController.cleanOutHex(randomPlace);
         gameController.addSolidObject(randomPlace, Obj.TOWN);
         gameController.replayManager.onCitySpawned(randomPlace);
