@@ -133,7 +133,7 @@ function nations(v){
   const dot=document.createElement('i');dot.className='swatch';dot.style.background=color(n.id);
   const label=document.createElement('span');label.textContent='Государство '+(n.id+1);
   title.append(dot,label);const count=document.createElement('span');count.textContent=pct(n.land/total);head.append(title,count);
-  const role=document.createElement('div');role.className='nation-role';role.textContent=roles[n.role]||'ИИ';
+  const role=document.createElement('div');role.className='nation-role';role.textContent=n.role===4&&v.stage===4?'Случайная сеть':n.role===4&&v.stage===5?'Лучшая сеть':(roles[n.role]||'ИИ');
   const track=document.createElement('div');track.className='nation-bar';const line=document.createElement('i');line.style.background=color(n.id);line.style.width=(100*n.land/total)+'%';track.append(line);
   const metrics=document.createElement('div');metrics.className='nation-metrics';
   for(const [text,value] of [['Земля',n.land],['Юниты',n.units],['Фермы',n.farms],['Башни',n.towers],['Казна провинций',n.cash],['Доход за ход',n.profit]]){const s=document.createElement('span');s.append(text+': ');const b=document.createElement('b');b.textContent=num(value);s.append(b);metrics.append(s)}
