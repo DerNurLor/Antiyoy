@@ -244,7 +244,8 @@ def train(args):
                        TEACHER_GAMES="0", PPO_GAMES=str(args.games), TRAIN_SEED=str(seed),
                        VALIDATION_GAMES=str(args.validation), TEST_GAMES=str(args.test), MAX_MINUTES=str(args.max_minutes),
                        ROUND_LIMIT=str(args.rounds), LARGE_MAPS="1" if args.large_maps else "0",
-                       JAVA_HEAP=args.heap, GRADLE_BIN=args.gradle, ALSOFT_DRIVERS="null")
+                       JAVA_HEAP=args.heap, GRADLE_BIN=args.gradle, ALSOFT_DRIVERS="null",
+                       NEURAL_WATCH_FILE=str(root / ".monitor-heartbeat"))
             if not args.display:
                 env.setdefault("LIBGL_ALWAYS_SOFTWARE", "1")
             cmd = ["bash", str(HERE / "train-neural.sh"), str(REPO), str(run)]

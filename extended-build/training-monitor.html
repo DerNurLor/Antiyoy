@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Antiyoy · Монитор обучения</title>
+<style>
+:root{color-scheme:dark;--bg:#0e151b;--panel:#172229;--border:#2e414a;--fg:#e4ede8;--muted:#9bb0b4;--accent:#9ee3a8;--warn:#e3ba70}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,sans-serif}
+main{width:min(1480px,100%);margin:auto;padding:28px 30px 44px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:24px}
+h1,h2,p{margin:0}h1{font-size:clamp(23px,3vw,32px);letter-spacing:-.05em;line-height:1.15}h1 span{color:var(--accent)}
+h2{font-size:16px;letter-spacing:-.02em}small,.muted{color:var(--muted)}
+.status{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:650;white-space:nowrap;color:var(--muted)}
+.dot{height:9px;width:9px;border-radius:50%;background:#73888a;display:inline-block}
+.status.live{color:var(--accent)}.status.live .dot{background:#9ee3a8;box-shadow:0 0 9px #9ee3a870}
+.status.wait{color:var(--warn)}.status.wait .dot{background:var(--warn)}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.stat,.panel{background:var(--panel);border:1px solid var(--border);border-radius:12px}
+.stat{padding:16px 18px;min-width:0}.stat label{font-size:12px;color:var(--muted);display:block}.stat strong{font-size:clamp(20px,3vw,30px);letter-spacing:-.045em;font-variant-numeric:tabular-nums;display:block;margin:4px 0;overflow-wrap:anywhere}
+.stat small{display:block;min-height:18px}
+.top{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(295px,1fr);gap:16px;align-items:start}
+.panel{padding:18px;min-width:0}.panelhead{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+button{background:#24323a;border:1px solid #3c5159;border-radius:7px;color:var(--fg);font:inherit;font-weight:600;cursor:pointer;padding:7px 10px}
+button:hover{background:#354a52}button:focus-visible{outline:2px solid var(--accent)}
+.meta{display:flex;flex-wrap:wrap;gap:5px 16px;color:var(--muted);font-size:12px;margin-bottom:12px;font-variant-numeric:tabular-nums}
+.mapwrap{position:relative;background:#0d252f;border:1px solid #39525b;border-radius:8px;height:clamp(290px,47vw,540px);overflow:hidden}
+canvas{display:block;width:100%;height:100%}#map{touch-action:none;cursor:grab}#map.drag{cursor:grabbing}
+.overlay{display:grid;place-items:center;position:absolute;inset:0;text-align:center;padding:24px;background:#0d252fdf;color:#b8cacf;pointer-events:none}
+.overlay[hidden]{display:none}
+#tileInfo{position:absolute;bottom:10px;left:10px;max-width:90%;padding:5px 9px;border-radius:6px;background:#101b22db;font-size:12px;pointer-events:none}
+.legend{display:flex;flex-wrap:wrap;gap:7px 15px;margin-top:12px;font-size:12px;color:var(--muted)}
+.legend b{color:#d7e5d7;font-weight:700}
+.progress{height:7px;background:#0d161c;border-radius:10px;overflow:hidden}.progress>div{height:100%;background:var(--accent);width:0;transition:width .25s}
+.roundprog{display:flex;justify-content:space-between;gap:8px;color:var(--muted);font-size:12px;margin:12px 0 5px}
+.nation{padding:11px 0;border-bottom:1px solid #2b3c44}.nation:last-child{border-bottom:0}
+.nation-head{display:flex;justify-content:space-between;align-items:center;gap:8px;font-weight:650}
+.nation-title{display:flex;align-items:center;gap:8px;min-width:0}.swatch{flex:none;width:11px;height:11px;border-radius:3px}
+.nation-role{font-size:11px;color:var(--muted);font-weight:500;overflow-wrap:anywhere}.nation-bar{height:4px;border-radius:4px;background:#0e191f;overflow:hidden;margin:7px 0 6px}
+.nation-bar i{display:block;height:100%;border-radius:4px}
+.nation-metrics{font-size:12px;color:var(--muted);display:grid;grid-template-columns:1fr 1fr;gap:3px 8px;font-variant-numeric:tabular-nums}.nation-metrics b{color:var(--fg);font-weight:550}
+.lower{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px}.chart{height:220px}
+.chart-legend{display:flex;gap:14px;flex-wrap:wrap;color:var(--muted);font-size:12px;margin:5px 0 6px}.chart-legend span:before{content:'';display:inline-block;vertical-align:middle;width:11px;height:3px;background:var(--color);margin-right:5px}
+.history{margin-top:16px}.tablewrap{overflow:auto}table{border-collapse:collapse;width:100%;font-size:13px;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}th{font-size:11px;color:var(--muted);font-weight:600}th,td{padding:11px 10px;border-bottom:1px solid #293943}th:first-child,td:first-child,th:last-child,td:last-child{text-align:left}.ok{color:var(--accent)}.no{color:var(--warn)}
+footer{margin-top:20px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;color:var(--muted);font-size:12px}
+@media(max-width:850px){main{padding:16px}.top,.lower{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.panel{padding:14px}.mapwrap{height:clamp(280px,68vw,480px)}}
+@media(max-width:420px){main{padding:12px}.stat{padding:12px}.stat strong{font-size:22px}.status{font-size:12px}header{flex-wrap:wrap}.panel{padding:12px}}
+</style>
+</head>
+<body>
+<main>
+<header><div><h1>Antiyoy<span> / </span>Обучение ИИ</h1><small id="statusdetail">Подключение к локальному монитору</small></div><div class="status" id="status"><i class="dot"></i><span id="statuslabel">Подключение</span></div></header>
+<section class="stats" aria-label="Статистика обучения">
+<div class="stat"><label>Обучающие партии</label><strong id="games">—</strong><small id="gamesdetail">За всё время</small></div>
+<div class="stat"><label>Примеры PPO</label><strong id="samples">—</strong><small id="samplesdetail">Сохранённые обновления</small></div>
+<div class="stat"><label>Завершённые циклы</label><strong id="cycles">—</strong><small id="accepted">Принято моделей: —</small></div>
+<div class="stat"><label>Текущая модель</label><strong id="loss">—</strong><small id="lossdetail">Значение функции потерь</small></div>
+</section>
+<section class="top">
+<div class="panel">
+<div class="panelhead"><h2>Текущая партия</h2><div><button id="freeze" type="button" aria-pressed="false">Пауза просмотра</button> <button id="reset" type="button" aria-label="Сброс масштаба карты">Сброс вида</button></div></div>
+<div class="meta"><span id="stage">—</span><span id="match">Партия —</span><span id="seed">Seed —</span><span id="turn">Ход —</span></div>
+<div class="mapwrap" id="mapwrap"><canvas id="map" aria-label="Карта текущей игровой партии"></canvas><div class="overlay" id="mapempty">Ожидание снимка карты. Запусти обучение в отдельном терминале.</div><div id="tileInfo" hidden></div></div>
+<div class="legend"><span><b>● 1–4</b> юнит и сила</span><span><b>■</b> столица</span><span><b>▲</b> башня</span><span><b>▰</b> ферма</span><span><b>◆</b> дерево</span><span><b>×</b> могила</span></div>
+<div class="roundprog"><span id="round">Раунд —</span><span id="decisions">Решений: —</span></div><div class="progress" role="progressbar" aria-label="Раунды партии" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="roundbar"><div></div></div>
+<div class="roundprog"><span id="cycleprog">PPO в цикле —</span><span id="snapshot">Снимок —</span></div><div class="progress" role="progressbar" aria-label="Обучающие партии цикла" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="gamebar"><div></div></div>
+</div>
+<aside class="panel"><div class="panelhead"><h2>Государства и экономика</h2><small id="landcount">—</small></div><div id="nations"><p class="muted">Данные появятся вместе с картой.</p></div></aside>
+</section>
+<section class="lower">
+<div class="panel"><h2>Дуэли с лучшей моделью</h2><div class="chart-legend"><span style="--color:#9ee3a8">Победы кандидата, %</span><span style="--color:#e3ba70">Доля территории кандидата, %</span></div><div class="chart"><canvas id="duelchart" aria-label="Победы и доля территории по циклам"></canvas></div></div>
+<div class="panel"><h2>Оценка игры против Grandmaster</h2><div class="chart-legend"><span style="--color:#9ee3a8">Кандидат</span><span style="--color:#76bbd2">Лучшая модель</span></div><div class="chart"><canvas id="scorechart" aria-label="Сравнение моделей по оценке против Grandmaster"></canvas></div></div>
+</section>
+<section class="panel history"><div class="panelhead"><h2>Последние циклы</h2><small id="champion">Лучшая модель: —</small></div><div class="tablewrap"><table><thead><tr><th>Завершение</th><th>Партий всего</th><th>Победы / поражения / ничьи</th><th>Территория кандидата</th><th>Результат</th></tr></thead><tbody id="history"><tr><td colspan="5" class="muted">Завершённых циклов пока нет.</td></tr></tbody></table></div></section>
+<footer><span>Локальный монитор · только чтение; пауза карты не останавливает обучение.</span><span id="lastupdate">Ожидание данных</span></footer>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const fmt=new Intl.NumberFormat('ru-RU');
+const num=n=>Number.isFinite(n)?fmt.format(n):'—';
+const pct=n=>Number.isFinite(n)?(n*100).toLocaleString('ru-RU',{maximumFractionDigits:1})+'%':'—';
+const time=t=>new Date(t).toLocaleTimeString('ru-RU',{hour12:false});
+const palette=['#d9aa67','#6bc6ab','#8ca9df','#d6869d','#b2a1e5','#dce38b','#e6ac8b','#75d2e0','#b3c9a1','#c597db'];
+const color=i=>i>=0&&i<palette.length?palette[i]:'#82908c';
+const roles=['Grandmaster','Обучаемая сеть','Замороженная сеть','Учитель','Кандидат','Лучшая сеть'];
+const stages=['Имитация','PPO · самообучение','Валидация','Проверка кандидата','Случайная сеть','Проверка лучшей сети','Прямая дуэль'];
+let view=null,data=null,paused=false,zoom=1,pan={x:0,y:0},mapKey='',geometry=null,drag=null,requesting=false;
+function set(id,v){$(id).textContent=v}
+function bar(id,n){const p=Math.max(0,Math.min(100,Number(n)||0));$(id).firstElementChild.style.width=p+'%';$(id).setAttribute('aria-valuenow',String(Math.round(p)))}
+function canvasSize(canvas){const r=canvas.getBoundingClientRect(),d=Math.min(window.devicePixelRatio||1,2),w=Math.max(1,r.width),h=Math.max(1,r.height);if(canvas.width!==Math.round(w*d)||canvas.height!==Math.round(h*d)){canvas.width=Math.round(w*d);canvas.height=Math.round(h*d)}const c=canvas.getContext('2d');c.setTransform(d,0,0,d,0,0);return {c,w,h}}
+function pathHex(c,x,y,r){c.beginPath();for(let i=0;i<6;i++){const a=i*Math.PI/3,px=x+Math.cos(a)*r,py=y+Math.sin(a)*r;i?c.lineTo(px,py):c.moveTo(px,py)}c.closePath()}
+function drawMap(){
+ const {c,w,h}=canvasSize($('map'));c.clearRect(0,0,w,h);geometry=null;
+ if(!view||!Array.isArray(view.cells)||!view.cells.length)return;
+ const cells=view.cells,sq=Math.sqrt(3);let minx=Infinity,maxx=-Infinity,miny=Infinity,maxy=-Infinity;
+ for(const p of cells){const x=1.5*p[1],y=-sq*(p[0]+p[1]/2);minx=Math.min(minx,x);maxx=Math.max(maxx,x);miny=Math.min(miny,y);maxy=Math.max(maxy,y)}
+ const r=Math.max(.15,Math.min((w-26)/(maxx-minx+2.4),(h-26)/(maxy-miny+2.4)))*zoom,ox=w/2-(minx+maxx)*r/2+pan.x,oy=h/2-(miny+maxy)*r/2+pan.y;
+ geometry={r,ox,oy};
+ for(const p of cells){
+   const x=ox+1.5*p[1]*r,y=oy-sq*(p[0]+p[1]/2)*r,f=p[2],o=p[3],u=p[4];
+   if(x<-2*r||x>w+2*r||y<-2*r||y>h+2*r)continue;
+   pathHex(c,x,y,r*.975);c.fillStyle=f>=0&&f<view.nations.length?color(f):'#82908c';c.fill();c.strokeStyle='#12272d';c.lineWidth=Math.max(.36,Math.min(1,r*.07));c.stroke();
+   if(r<3.1)continue;
+   c.fillStyle='#153238';c.strokeStyle='#153238';
+   if(u){c.beginPath();c.arc(x,y,r*.51,0,2*Math.PI);c.fill();if(r>=6){c.fillStyle='#f6faf3';c.font='bold '+Math.max(7,r*.73)+'px system-ui';c.textAlign='center';c.textBaseline='middle';c.fillText(String(u),x,y+.2)}}
+   else if(o===1||o===2){c.beginPath();c.moveTo(x,y-r*.56);c.lineTo(x+r*.36,y);c.lineTo(x,y+r*.48);c.lineTo(x-r*.36,y);c.closePath();c.fill()}
+   else if(o===3){c.fillRect(x-r*.40,y-r*.40,r*.8,r*.8);c.fillStyle='#f8edd0';c.fillRect(x-r*.12,y-r*.05,r*.24,r*.45)}
+   else if(o===4||o===7){c.beginPath();c.moveTo(x,y-r*.58);c.lineTo(x+r*.46,y+r*.42);c.lineTo(x-r*.46,y+r*.42);c.closePath();c.fill();if(o===7){c.fillStyle='#fff0c8';c.beginPath();c.arc(x,y+r*.12,r*.14,0,Math.PI*2);c.fill()}}
+   else if(o===6){c.fillRect(x-r*.5,y-r*.27,r,r*.54);c.strokeStyle='#c9d5a5';c.lineWidth=Math.max(.7,r*.08);for(let i=-1;i<=1;i++){c.beginPath();c.moveTo(x+i*r*.28,y-r*.25);c.lineTo(x+i*r*.28,y+r*.25);c.stroke()}}
+   else if(o===5){c.beginPath();c.moveTo(x-r*.23,y-r*.23);c.lineTo(x+r*.23,y+r*.23);c.moveTo(x+r*.23,y-r*.23);c.lineTo(x-r*.23,y+r*.23);c.lineWidth=Math.max(1,r*.15);c.stroke()}
+ }
+}
+function drawChart(id,rows,series,percent){
+ const {c,w,h}=canvasSize($(id));c.clearRect(0,0,w,h);c.fillStyle='#9bb0b4';c.font='11px system-ui';c.textBaseline='middle';
+ const p={l:42,r:12,t:13,b:25},iw=w-p.l-p.r,ih=h-p.t-p.b;
+ const values=rows.flatMap(row=>series.map(s=>s.get(row))).filter(Number.isFinite);
+ if(!values.length){c.textAlign='center';c.fillText('Данные появятся после завершения цикла',w/2,h/2);return}
+ let lo=percent?0:Math.min(0,...values),hi=percent?100:Math.max(1,...values);if(hi-lo<.1)hi=lo+.1;
+ const px=i=>p.l+(rows.length===1?iw/2:i*iw/(rows.length-1)),py=v=>p.t+ih*(hi-v)/(hi-lo);
+ for(let i=0;i<=4;i++){const v=lo+(hi-lo)*i/4,y=py(v);c.strokeStyle='#30434a';c.beginPath();c.moveTo(p.l,y);c.lineTo(w-p.r,y);c.stroke();c.fillStyle='#9bb0b4';c.textAlign='right';c.fillText(percent?Math.round(v)+'%':v.toFixed(2),p.l-6,y)}
+ c.textAlign='center';for(let i=0;i<rows.length;i++){if(i!==0&&i!==rows.length-1&&i%Math.max(1,Math.ceil(rows.length/5))!==0)continue;const text=rows[i].total_ppo_games; c.fillText(num(text),px(i),h-9)}
+ for(const s of series){c.strokeStyle=s.color;c.fillStyle=s.color;c.lineWidth=2;c.beginPath();let started=false;rows.forEach((row,i)=>{const v=s.get(row);if(!Number.isFinite(v)){started=false;return}const x=px(i),y=py(v);started?c.lineTo(x,y):c.moveTo(x,y);started=true});c.stroke();rows.forEach((row,i)=>{const v=s.get(row);if(!Number.isFinite(v))return;c.beginPath();c.arc(px(i),py(v),rows.length>30?1.7:3,0,Math.PI*2);c.fill()})}
+}
+function charts(){const rows=data?.history||[];drawChart('duelchart',rows,[{color:'#9ee3a8',get:r=>r.duel_wins/(r.duel_wins+r.duel_losses+r.duel_ties)*100},{color:'#e3ba70',get:r=>r.duel_candidate_territory*100}],true);drawChart('scorechart',rows,[{color:'#9ee3a8',get:r=>r.candidate_vs_grandmaster},{color:'#76bbd2',get:r=>r.champion_vs_grandmaster}],false)}
+function nations(v){
+ const el=$('nations');el.replaceChildren();if(!v?.nations?.length){set('landcount','—');el.textContent='Данные появятся вместе с картой.';return}
+ const total=v.cells.length||1;set('landcount',num(total)+' клеток');
+ for(const n of [...v.nations].sort((a,b)=>b.land-a.land)){
+  const item=document.createElement('div');item.className='nation';
+  const head=document.createElement('div');head.className='nation-head';
+  const title=document.createElement('div');title.className='nation-title';
+  const dot=document.createElement('i');dot.className='swatch';dot.style.background=color(n.id);
+  const label=document.createElement('span');label.textContent='Государство '+(n.id+1);
+  title.append(dot,label);const count=document.createElement('span');count.textContent=pct(n.land/total);head.append(title,count);
+  const role=document.createElement('div');role.className='nation-role';role.textContent=roles[n.role]||'ИИ';
+  const track=document.createElement('div');track.className='nation-bar';const line=document.createElement('i');line.style.background=color(n.id);line.style.width=(100*n.land/total)+'%';track.append(line);
+  const metrics=document.createElement('div');metrics.className='nation-metrics';
+  for(const [text,value] of [['Земля',n.land],['Юниты',n.units],['Фермы',n.farms],['Башни',n.towers],['Казна провинций',n.cash],['Доход за ход',n.profit]]){const s=document.createElement('span');s.append(text+': ');const b=document.createElement('b');b.textContent=num(value);s.append(b);metrics.append(s)}
+  item.append(head,role,track,metrics);el.append(item);
+ }
+}
+function history(rows){const el=$('history');el.replaceChildren();if(!rows.length){let r=el.insertRow(),c=r.insertCell();c.colSpan=5;c.className='muted';c.textContent='Завершённых циклов пока нет.';return}
+ for(const h of rows.slice(-12).reverse()){const row=el.insertRow();const cells=[new Date(h.time).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}),num(h.total_ppo_games),[h.duel_wins,h.duel_losses,h.duel_ties].map(num).join(' / '),pct(h.duel_candidate_territory),h.promoted?'Новая лучшая модель':'Оставлена прежняя'];cells.forEach((v,i)=>{const c=row.insertCell();c.textContent=v;if(i===4)c.className=h.promoted?'ok':'no'})}}
+function render(d){
+ data=d;const s=d.state||{},v=d.live,p=d.progress||{},active=!!d.active_run;
+ const live=d.live_fresh&&active, status=live?'В эфире':d.running?'Ожидание снимка':'Обучение не запущено';
+ $('status').className='status '+(live?'live':d.running?'wait':'');set('statuslabel',status);
+ set('statusdetail',d.running?(d.active_run?'Цикл '+(Number(s.completed_cycles||0)+1)+' · '+d.active_run:'Пауза между циклами'):'Последние сохранённые результаты');
+ const currentGames=active?Math.max(p.ppo_games||0,v?.ppo_games||0):0,currentSamples=active?Math.max(p.ppo_samples||0,v?.ppo_samples||0):0;
+ set('games',num((s.ppo_games||0)+currentGames));set('gamesdetail',active?'В текущем цикле: '+num(currentGames):'За всё время');
+ set('samples',num((s.ppo_samples||0)+currentSamples));set('samplesdetail',active?'В текущем цикле: '+num(currentSamples):'Сохранённые обновления');
+ set('cycles',num(s.completed_cycles||0));set('accepted','Принято (последние '+d.history.length+'): '+d.history.filter(x=>x.promoted).length);
+ set('loss',Number.isFinite(v?.loss)?v.loss.toFixed(4):'—');set('lossdetail','Функция потерь PPO, не оценка силы');
+ set('champion','Лучшая модель: '+(s.champion_sha256?s.champion_sha256.slice(0,12)+'…':'—'));set('lastupdate','Обновлено: '+time(d.now_ms));
+ if(!paused){
+  view=v;const key=(d.viewed_run||'')+':'+(view?.seed??'');if(mapKey!==key){mapKey=key;zoom=1;pan={x:0,y:0}}
+  $('mapempty').hidden=!!view?.cells?.length;if(!view?.cells?.length)$('mapempty').textContent=d.running?'Ожидание первой игровой партии…':'Ожидание снимка. Запусти обучение в отдельном терминале.';
+  set('stage',view?(live?'':'Последний снимок · ')+(stages[view.stage]||'Этап '+view.stage):'—');
+  set('match',view?'Партия '+num(view.match_index)+' / '+num(view.match_total):'Партия —');
+  set('seed',view?'Seed '+view.seed:'Seed —');set('turn',view?'Ход государства '+(view.turn+1):'Ход —');
+  set('round',view?'Раунд '+num(view.round)+' / '+num(view.round_limit):'Раунд —');
+  set('decisions','Решений в цикле: '+num(view?.decisions));set('snapshot',view?'Снимок '+time(view.timestamp_ms)+(live?'':' · сохранённый'):'Снимок —');
+  bar('roundbar',view?100*view.round/view.round_limit:0);nations(view);drawMap();
+ }
+ const total=d.config?.games||v?.ppo_total;set('cycleprog','PPO в цикле '+num(active?currentGames:v?.ppo_games)+' / '+num(total));bar('gamebar',total?100*(active?currentGames:(v?.ppo_games||0))/total:0);
+ history(d.history);charts();
+}
+async function refresh(){if(document.hidden||requesting)return;requesting=true;try{const r=await fetch('/api/status',{cache:'no-store',signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error('HTTP '+r.status);render(await r.json())}catch(e){$('status').className='status wait';set('statuslabel','Нет связи');set('statusdetail','Локальный монитор недоступен. Последние данные сохранены на экране.')}finally{requesting=false}}
+$('freeze').onclick=()=>{paused=!paused;$('freeze').textContent=paused?'Продолжить просмотр':'Пауза просмотра';$('freeze').setAttribute('aria-pressed',String(paused));if(!paused&&data)render(data)};
+$('reset').onclick=()=>{zoom=1;pan={x:0,y:0};drawMap()};
+const map=$('map');map.addEventListener('wheel',e=>{e.preventDefault();zoom=Math.max(.75,Math.min(8,zoom*Math.exp(-e.deltaY*.0015)));drawMap()},{passive:false});
+map.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY};map.setPointerCapture(e.pointerId);map.classList.add('drag')});
+map.addEventListener('pointermove',e=>{if(drag){pan.x+=e.clientX-drag.x;pan.y+=e.clientY-drag.y;drag={x:e.clientX,y:e.clientY};drawMap();return}if(!geometry||!view)return;const rect=map.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top,{r,ox,oy}=geometry;let found,dist=Infinity;for(const p of view.cells){const dx=x-(ox+1.5*p[1]*r),dy=y-(oy-Math.sqrt(3)*(p[0]+p[1]/2)*r),d=dx*dx+dy*dy;if(d<dist){dist=d;found=p}}const el=$('tileInfo');el.hidden=!found||dist>r*r;if(!el.hidden){const names=['Пустая клетка','Сосна','Пальма','Столица','Башня','Могила','Ферма','Форт'];el.textContent=(found[2]<view.nations.length&&found[2]>=0?'Государство '+(found[2]+1):'Нейтральная земля')+' · '+(found[4]?'Юнит, сила '+found[4]:names[found[3]]||'Объект')}});
+for(const event of ['pointerup','pointercancel','lostpointercapture'])map.addEventListener(event,()=>{drag=null;map.classList.remove('drag')});
+map.addEventListener('pointerleave',()=>{$('tileInfo').hidden=true});
+new ResizeObserver(()=>{drawMap();if(data)charts()}).observe($('mapwrap'));
+window.addEventListener('resize',()=>{drawMap();if(data)charts()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
+refresh();setInterval(refresh,1000);
+</script>
+</body>
+</html>

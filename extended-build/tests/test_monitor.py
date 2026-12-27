@@ -1,0 +1,121 @@
+"""Loopback HTTP regression, and optional real-engine two-cycle live observation."""
+import argparse
+import fcntl
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import shutil
+import sys
+import tempfile
+import threading
+import time
+from urllib.request import urlopen, Request
+from urllib.error import HTTPError
+
+HERE = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("monitor", HERE/"training-monitor.py")
+monitor = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(monitor)
+
+
+def request(base, path="/api/status", headers=None):
+    with urlopen(Request(base+path, headers=headers or {}), timeout=5) as response:
+        assert response.headers["Cache-Control"] == "no-store"
+        payload = response.read()
+        return json.loads(payload) if path == "/api/status" else payload
+
+
+def write_json(path, data):
+    path.write_text(json.dumps(data))
+
+
+def unit():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        run = root/"runs"/"test"
+        run.mkdir(parents=True)
+        write_json(root/"state.json", {"active":"test","ppo_games":10,"ppo_samples":20})
+        write_json(run/"config.json", {"games":8})
+        write_json(run/"live.json", {"timestamp_ms":int(time.time()*1000),"cells":[[1,2,0,3,0]],"nations":[{"id":0}]})
+        (root/"history.jsonl").write_text('{"event":"completed","run":"older"}\n{invalid}\n')
+        with monitor.server(root, 0) as httpd:
+            thread = threading.Thread(target=httpd.serve_forever, daemon=True);thread.start()
+            base = f"http://127.0.0.1:{httpd.server_port}"
+            assert b"Antiyoy" in request(base,"/")
+            assert request(base)["running"] is False
+            with (root/".lock").open("w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX|fcntl.LOCK_NB)
+                d = request(base)
+                assert d["running"] and d["live_fresh"] and d["live"]["cells"]==[[1,2,0,3,0]]
+                assert len(d["history"])==1 and (root/".monitor-heartbeat").exists()
+            # Stale and path traversal states never pretend to be live or expose arbitrary files.
+            write_json(root/"state.json", {"active":"../secret"})
+            assert request(base)["live"] is None
+            try:
+                request(base, headers={"Host":"attacker.example"})
+            except HTTPError as exc:
+                assert exc.code==403
+            else:
+                raise AssertionError("Rejected host unexpectedly succeeded")
+            try:
+                request(base, "/../../state.json")
+            except HTTPError as exc:
+                assert exc.code==404
+            else:
+                raise AssertionError("Unexpected local-file exposure")
+            httpd.shutdown();thread.join()
+    print("MONITOR HTTP AND FILE SAFETY PASS",flush=True)
+
+
+def integration(root):
+    root.mkdir(parents=True, exist_ok=True)
+    with monitor.server(root, 0) as httpd:
+        t=threading.Thread(target=httpd.serve_forever,daemon=True);t.start()
+        base=f"http://127.0.0.1:{httpd.server_port}"
+        process=subprocess.Popen([sys.executable,str(HERE/"train-forever.py"),"--data-dir",str(root),"--cycles","2",
+            "--games","8","--rounds","12","--validation","8","--test","8","--nice","0","--heap","2g"])
+        seen=set();stages=set();max_decisions=0;last=0
+        try:
+            while process.poll() is None:
+                d=request(base);v=d.get("live")
+                if d.get("live_fresh") and v:
+                    assert v["format"]==1 and v["round"]<=v["round_limit"] and v["match_index"]<=v["match_total"]
+                    assert v["cells"] and all(len(c)==5 for c in v["cells"])
+                    assert sum(n["land"] for n in v["nations"])<=len(v["cells"])
+                    seen.add(d["active_run"]);stages.add(v["stage"]);max_decisions=max(max_decisions,v["decisions"])
+                    last=max(last,v["timestamp_ms"])
+                time.sleep(.25)
+            if process.returncode:
+                raise AssertionError("Engine failed: "+str(process.returncode))
+            final=request(base)
+            s=final["state"]
+            assert s["completed_cycles"]==2 and s["ppo_games"]==16 and s["ppo_samples"]>0
+            assert len(seen)==2 and max_decisions>0 and last and len(final["history"])==2 and not final["running"]
+            print("LIVE ENGINE MONITOR PASS:",json.dumps({"runs":len(seen),"stages":sorted(stages),"decisions_seen":max_decisions,"ppo_samples":s["ppo_samples"]}),flush=True)
+            # Exercise the actual browser page when the CI runner has Chrome.
+            browser=shutil.which("google-chrome") or shutil.which("chromium-browser") or shutil.which("chromium")
+            if browser:
+                from tempfile import TemporaryDirectory
+                with TemporaryDirectory() as profile:
+                    flags=[browser,"--headless","--no-sandbox","--disable-dev-shm-usage",
+                           "--disable-gpu","--user-data-dir="+profile,"--virtual-time-budget=4000","--window-size=1440,1080"]
+                    dom=subprocess.run(flags+["--dump-dom",base],check=True,capture_output=True,text=True,timeout=45).stdout
+                    assert 'id="games">16</strong>' in dom and 'class="nation"' in dom, "Browser did not render real data"
+                    dest=HERE/"dist";dest.mkdir(exist_ok=True)
+                    subprocess.run(flags+["--screenshot="+str(dest/"monitor-screenshot.png"),base],check=True,capture_output=True,timeout=45)
+                    print("MONITOR BROWSER RENDER PASS",flush=True)
+            else:
+                print("Browser renderer unavailable; API and engine verified",flush=True)
+
+        finally:
+            if process.poll() is None:
+                process.terminate();process.wait(timeout=45)
+            httpd.shutdown();t.join()
+
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser();p.add_argument("--integration",type=Path);args=p.parse_args()
+    unit()
+    if args.integration:
+        integration(args.integration)

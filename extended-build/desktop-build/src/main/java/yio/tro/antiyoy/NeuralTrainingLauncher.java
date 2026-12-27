@@ -81,6 +81,9 @@ public final class NeuralTrainingLauncher {
         final ArrayList<NeuralPolicy.Step> batch=new ArrayList<>();
         final ArrayList<String> validations=new ArrayList<>();
         final long deadline;
+        final File watchHeartbeat;
+        long nextWatchNanos;
+        int liveSeed, liveSize;
         double best=-Double.MAX_VALUE,selectedDistance;
         int completedTeacher,completedTrain,validationAt,selectedAt,stage,index,checkpointEvery;
         int rounds,turns,startTurn,loops,cap;
@@ -88,6 +91,8 @@ public final class NeuralTrainingLauncher {
         Metrics metrics,heldout,randomResult,imitationResult,duelResult;
         int[] seats;long totalChoices,trainingTurns,teacherTurns;
         TrainingGame(File out,int teacher,int train,NeuralPolicy start,NeuralPolicy champion,int seed,int validation,int test,int minutes,int maxRounds,boolean large){
+            String heartbeat=System.getenv("NEURAL_WATCH_FILE");
+            watchHeartbeat=heartbeat==null||heartbeat.isEmpty()?null:new File(heartbeat);
             this.out=out;teacherGames=teacher;trainGames=train;checkpointEvery=Math.max(8,train/4/4*4);
             model=start==null?initial.copy():start.copy();frozen=model.copy();trainer=new NeuralPolicy.Trainer(model,719323L+seed);
             reference=champion!=null?champion.copy():start==null?null:start.copy();
@@ -124,7 +129,8 @@ public final class NeuralTrainingLauncher {
                 return;
             }
             if(stage==7){finish();Gdx.app.exit();return;}
-            if(!match){createMatch();return;}
+            if(!match){createMatch();publishLive();return;}
+            publishLive();
             // Batch thousands of real game turns quickly without rendering game graphics.
             for(int i=0;i<64;i++){
                 int old=gameController.turn;gameController.move();loops++;
@@ -179,7 +185,67 @@ public final class NeuralTrainingLauncher {
                 if(seats[f]==0)gameController.getAiList().set(f,new AiStrategic(gameController,f,Difficulty.GRANDMASTER));
                 else if(!(gameController.getAiList().get(f) instanceof AiNeural))throw new AssertionError("Neural factory not active");
             }
+            liveSeed=seed;liveSize=size;
             rounds=turns=loops=0;startTurn=gameController.turn;cap=roundLimit>0?roundLimit:size==LevelSize.BIG?38:48;match=true;
+        }
+        // The observer never advances the game or changes model/random state.
+        // On-demand snapshots are rate-limited and atomically replaced, not archived every frame.
+        private void publishLive(){
+            if(watchHeartbeat==null||!match||NeuralRuntime.session==null)return;
+            long now=System.nanoTime();
+            if(now<nextWatchNanos)return;
+            nextWatchNanos=now+750_000_000L;
+            long wall=System.currentTimeMillis(),stamp=watchHeartbeat.lastModified();
+            if(stamp==0||wall-stamp>7000||stamp-wall>1000)return;
+            try{
+                int n=seats.length,k=stage==0?completedTeacher:stage==1?completedTrain:index;
+                int length=stage==0?teacherGames:stage==1?trainGames:stage==2?validationGames:testGames;
+                StringBuilder b=new StringBuilder(32768);
+                b.append("{\"format\":1,\"timestamp_ms\":").append(wall)
+                    .append(",\"stage\":").append(stage).append(",\"match_index\":").append(k+1)
+                    .append(",\"match_total\":").append(length).append(",\"seed\":").append(liveSeed)
+                    .append(",\"map_size\":").append(liveSize).append(",\"round\":").append(rounds)
+                    .append(",\"round_limit\":").append(cap).append(",\"turn\":").append(gameController.turn)
+                    .append(",\"ppo_games\":").append(completedTrain).append(",\"ppo_total\":").append(trainGames)
+                    .append(",\"ppo_samples\":").append(trainer.policySteps).append(",\"decisions\":").append(totalChoices+NeuralRuntime.session.decisions)
+                    .append(",\"loss\":");
+                if(trainer.samples>0&&Double.isFinite(trainer.lastLoss))b.append(trainer.lastLoss);else b.append("null");
+                long[] cash=new long[n],profit=new long[n];
+                int[] lands=new int[n],units=new int[n],farms=new int[n],towers=new int[n],trees=new int[n];
+                b.append(",\"cells\":[");
+                boolean first=true;
+                for(Hex h:gameController.fieldManager.activeHexes){
+                    int f=h.fraction,u=h.unit==null?0:h.unit.strength,o=h.objectInside;
+                    if(!first)b.append(',');first=false;
+                    b.append('[').append(h.index1).append(',').append(h.index2).append(',').append(f).append(',').append(o).append(',').append(u).append(']');
+                    if(f<0||f>=n)continue;
+                    lands[f]++;if(u>0)units[f]++;
+                    if(o==Obj.FARM)farms[f]++;
+                    if(o==Obj.TOWER||o==Obj.STRONG_TOWER)towers[f]++;
+                    if(o==Obj.PINE||o==Obj.PALM)trees[f]++;
+                }
+                for(Province p:gameController.fieldManager.provinces){
+                    int f=p.getFraction();if(f<0||f>=n)continue;
+                    cash[f]+=p.money;profit[f]+=p.getProfit();
+                }
+                b.append("],\"nations\":[");
+                for(int f=0;f<n;f++){
+                    if(f>0)b.append(',');
+                    b.append("{\"id\":").append(f).append(",\"role\":").append(seats[f]).append(",\"land\":").append(lands[f])
+                        .append(",\"units\":").append(units[f]).append(",\"farms\":").append(farms[f])
+                        .append(",\"towers\":").append(towers[f]).append(",\"trees\":").append(trees[f])
+                        .append(",\"cash\":").append(cash[f]).append(",\"profit\":").append(profit[f]).append('}');
+                }
+                b.append("]}");
+                java.nio.file.Path tmp=new File(out,"live.json.tmp").toPath(),dst=new File(out,"live.json").toPath();
+                java.nio.file.Files.write(tmp,b.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                try{java.nio.file.Files.move(tmp,dst,java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);}
+                catch(java.nio.file.AtomicMoveNotSupportedException e){java.nio.file.Files.move(tmp,dst,java.nio.file.StandardCopyOption.REPLACE_EXISTING);}
+            }catch(Exception e){
+                // Monitoring must not terminate training, including during a transient disk error.
+                System.err.println("NEURAL MONITOR skipped snapshot: "+e.getMessage());
+                nextWatchNanos=System.nanoTime()+5_000_000_000L;
+            }
         }
         private void completeMatch(boolean realFinish){
             int n=seats.length;int[] lands=new int[n];int total=0,max=-1,winner=-1;
