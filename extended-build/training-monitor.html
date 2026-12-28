@@ -8,7 +8,9 @@
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,sans-serif}
 main{width:min(1480px,100%);margin:auto;padding:28px 30px 44px}
-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:24px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:24px}
+.header-actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.export-link{display:inline-block;background:#24323a;border:1px solid #3c5159;border-radius:7px;color:var(--fg);font-weight:600;padding:7px 10px;text-decoration:none}.export-link:hover{background:#354a52}.export-link:focus-visible{outline:2px solid var(--accent)}
 h1,h2,p{margin:0}h1{font-size:clamp(23px,3vw,32px);letter-spacing:-.05em;line-height:1.15}h1 span{color:var(--accent)}
 h2{font-size:16px;letter-spacing:-.02em}small,.muted{color:var(--muted)}
 .status{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:650;white-space:nowrap;color:var(--muted)}
@@ -68,7 +70,7 @@ button.primary:hover{background:#c2f2c5}button:disabled,select:disabled{opacity:
 </head>
 <body>
 <main>
-<header><div><h1>Antiyoy<span> / </span>Обучение ИИ</h1><small id="statusdetail">Подключение к локальному монитору</small></div><div class="status" id="status"><i class="dot"></i><span id="statuslabel">Подключение</span></div></header>
+<header><div><h1>Antiyoy<span> / </span>Обучение ИИ</h1><small id="statusdetail">Подключение к локальному монитору</small></div><div class="header-actions"><a class="export-link" id="exportReport" href="/api/export?worker=0" download title="Скачать настройки, телеметрию, полную историю и отчёты обучения для анализа">Скачать JSON</a><div class="status" id="status"><i class="dot"></i><span id="statuslabel">Подключение</span></div></div></header>
 <section class="panel play-panel" aria-label="Игра против нейросети">
 <div class="play-head"><div><h2>Сыграть против модели</h2><small id="playstatus">Обучение продолжает работать</small></div>
 <div><button id="pauseTraining" type="button">Приостановить обучение</button> <button id="resumeTraining" type="button" disabled>Продолжить обучение</button></div></div>
@@ -356,6 +358,7 @@ function render(d){
 }
 async function refresh(){if(document.hidden||requesting)return;requesting=true;const wanted=$('workerSelect').value;try{const r=await fetch('/api/status?worker='+encodeURIComponent(wanted)+'&history_rev='+encodeURIComponent(data?.history_revision||''),{cache:'no-store',signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error('HTTP '+r.status);const next=await r.json();if(wanted===$('workerSelect').value)render(next)}catch(e){$('status').className='status wait';set('statuslabel','Нет связи');set('statusdetail','Локальный монитор недоступен. Последние данные сохранены на экране.')}finally{requesting=false}}
 $('workerSelect').onchange=()=>refresh();
+$('exportReport').addEventListener('click',()=>{$('exportReport').href='/api/export?worker='+encodeURIComponent($('workerSelect').value)});
 $('freeze').onclick=()=>{paused=!paused;$('freeze').textContent=paused?'Продолжить просмотр':'Пауза просмотра';$('freeze').setAttribute('aria-pressed',String(paused));if(!paused&&data)render(data)};
 $('reset').onclick=()=>{zoom=1;pan={x:0,y:0};drawMap()};
 const map=$('map');map.addEventListener('wheel',e=>{e.preventDefault();zoom=Math.max(.75,Math.min(8,zoom*Math.exp(-e.deltaY*.0015)));drawMap()},{passive:false});

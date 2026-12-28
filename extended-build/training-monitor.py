@@ -8,6 +8,10 @@ import json
 import training_profile as profiles
 import benchmark
 import training_storage
+import monitor_export
+import shutil
+import tempfile
+from datetime import datetime, timezone
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -105,7 +109,7 @@ def storage_status(root):
     except (OSError,ValueError,TypeError):return None
 
 
-def status(root, worker=0, history_rev=None):
+def status(root, worker=0, history_rev=None, observe=True):
     now = int(time.time() * 1000)
     state = read_json(root / "state.json", {})
     rev=revision(root/'history.jsonl');history=latest_history(root)
@@ -130,7 +134,7 @@ def status(root, worker=0, history_rev=None):
         if n:
             selected_worker=min(max(0,worker if type(worker) is int else 0),n-1)
             path=run/'workers'/str(selected_worker)
-            if running and active and path.is_dir():
+            if observe and running and active and path.is_dir():
                 try:(path/'.monitor-heartbeat').touch()
                 except OSError:pass
             live=read_json(path/'live.json',limit=16*1024*1024)
@@ -139,12 +143,12 @@ def status(root, worker=0, history_rev=None):
             else:live=None
             job=next((x.get('job') for x in parallel.get('worker_states',[]) if x.get('id')==selected_worker),None)
         # Old trainers consume the global heartbeat, new workers only the selected one.
-        if not parallel.get('telemetry_version') and running and active:
+        if observe and not parallel.get('telemetry_version') and running and active:
             try:(root/'.monitor-heartbeat').touch()
             except OSError:pass
     elif run:
         live=read_json(run/'live.json',limit=16*1024*1024)
-        if running and active:
+        if observe and running and active:
             try:(root/'.monitor-heartbeat').touch()
             except OSError:pass
     actual_live = bool(running and active and live and type(live.get("timestamp_ms")) is int
@@ -175,15 +179,19 @@ def server(root, port):
             origin=self.headers.get("Origin")
             return not origin or origin in tuple("http://"+host for host in hosts)
 
-        def reply(self,payload,content_type,code=200):
+        def reply_headers(self,size,content_type,code=200,filename=None):
             self.send_response(code)
             self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Content-Length", str(size))
+            if filename:self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
             self.end_headers()
+
+        def reply(self,payload,content_type,code=200):
+            self.reply_headers(len(payload),content_type,code)
             try:self.wfile.write(payload)
             except (BrokenPipeError,ConnectionResetError):pass
 
@@ -199,6 +207,21 @@ def server(root, port):
                 try:worker=int(parse_qs(url.query).get("worker",["0"])[0])
                 except ValueError:worker=0
                 d=status(root,worker,parse_qs(url.query).get("history_rev",[None])[0]);d["play"]=ctl.state();self.json_reply(d)
+            elif path=="/api/export":
+                try:worker=int(parse_qs(url.query).get("worker",["0"])[0])
+                except ValueError:worker=0
+                # A large history spills to a temporary file instead of growing RAM.
+                with tempfile.SpooledTemporaryFile(max_size=2*1024*1024, mode="w+b") as output:
+                    try:
+                        monitor_export.write_report(output,root,status(root,worker,observe=False),ctl.state())
+                        size=output.tell();output.seek(0)
+                    except (OSError,ValueError,RecursionError):
+                        self.json_reply({"error":"Не удалось сформировать диагностический отчёт"},500)
+                        return
+                    filename="antiyoy-report-"+datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")+".json"
+                    self.reply_headers(size,"application/json; charset=utf-8",filename=filename)
+                    try:shutil.copyfileobj(output,self.wfile,length=65536)
+                    except (OSError,ConnectionResetError):pass
             elif path=="/api/play/frame":
                 frame=ctl.frame(parse_qs(url.query).get("session",[None])[0])
                 if frame:self.reply(frame,"image/jpeg")
