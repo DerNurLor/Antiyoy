@@ -240,7 +240,7 @@ class Controller:
                 if generation==self.generation:
                     self.error=str(exc);self.launching=False
 
-    def input(self, events):
+    def input(self, events, session=None):
         if not isinstance(events,list) or len(events)>64:
             raise ValueError("Too many input events")
         lines=[]
@@ -250,11 +250,13 @@ class Controller:
             if not 0<=t<=6 or not 0<=p<=7 or not -1<=x<=539 or not 0<=y<=899:raise ValueError("Invalid input coordinates")
             lines.append(" ".join(str(a) for a in e)+"\n")
         with self.lock:
-            if not self.verified_game():return
+            if session is not None and (not self.session or session!=self.session.name):raise ValueError("Игровая сессия изменилась")
+            if not self.verified_game():raise ValueError("Нет подтверждённой игровой партии")
             with (self.session/"input.log").open("ab") as f:f.write("".join(lines).encode("ascii"))
 
-    def frame(self):
+    def frame(self,session=None):
         with self.lock:
+            if session is not None and (not self.session or session!=self.session.name):return None
             if not self.verified_game():return None
             try:
                 path=self.session/"frame.jpg"

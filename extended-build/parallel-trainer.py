@@ -20,6 +20,7 @@ import neural_league as league
 import model_format as formats
 import resource_plan as resources
 import native_bootstrap
+from monitor_metrics import CycleMetrics, CPUUsage, system_memory
 
 def save(path, data):
     from torch_policy import atomic
@@ -93,7 +94,7 @@ class Worker:
         for name in ("NEURAL_PAUSE_REQUEST","NEURAL_PAUSE_ACK","NEURAL_BENCHMARK_ARCHIVE"):
             env.pop(name,None)
         if index:env.pop("NEURAL_PLAY_RUNTIME",None)
-        env.update(NEURAL_ROLLOUT_WORKER="1",LP_NUM_THREADS="1",MESA_GLTHREAD="false")
+        env.update(NEURAL_ROLLOUT_WORKER="1",LP_NUM_THREADS="1",MESA_GLTHREAD="false",NEURAL_WATCH_FILE=str(self.path/".monitor-heartbeat"))
         self.log=(self.path/"engine.log").open("wb")
         options=native_bootstrap.jvm_args(self.path/"tmp",native_dir)
         self.process=subprocess.Popen([java,"-Xmx"+heap,"-XX:ActiveProcessorCount=2","-XX:+UseSerialGC",*options,
@@ -169,7 +170,8 @@ class Coordinator:
         self.started=time.monotonic();self.deadline=self.started+args.max_minutes*60 if args.max_minutes else math.inf
         self.paused_time=0;self.games=0;self.warmup=0;self.samples=0;self.total_samples=0
         self.last_model=self.run/"start-policy.bin"
-        self.last_loss=None;self.phase="startup"
+        self.last_loss=None;self.phase="startup";self.metrics=CycleMetrics();self.cpu_usage=CPUUsage()
+        self.eval_target=0;self.eval_collected=0;self.eval_stage=None;self.optimization_target=0;self.optimization_samples=0;self.optimization_steps=0;self.optimization_base_seconds=0.;self.last_packet_mib=0.;self.gpu_probe=None;self.gpu_util={}
         self.completed_evals=0;self.n_results=0;self.last_telemetry=0;self.last_gpu=0;self.gpu={}
         self.totals=collections.Counter();self.events=collections.Counter()
         self.optimizer=None
@@ -190,37 +192,59 @@ class Coordinator:
     def check_deadline(self):
         if time.monotonic()>self.deadline:raise TimeoutError("Parallel training deadline exceeded")
 
+    def set_phase(self,phase):
+        self.metrics.switch(phase);self.phase=phase
+
     def telemetry(self,force=False):
         now=time.monotonic()
         if not force and now-self.last_telemetry<.75:return
         self.last_telemetry=now
+        if self.gpu_probe:
+            proc,started=self.gpu_probe
+            if proc.poll() is not None or now-started>2:
+                if proc.poll() is None:proc.kill()
+                try:
+                    out,_=proc.communicate(timeout=.2)
+                    rows=[line.split(',') for line in out.splitlines() if line.strip()]
+                    # No guessing which GPU belongs to this process on multi-GPU hosts.
+                    from_uuid=self.gpu.get('uuid')
+                    row=next((x for x in rows if from_uuid and x[0].strip()==from_uuid),None)
+                    if row is None and len(rows)==1:row=rows[0]
+                    self.gpu_util=dict(utilization=int(row[1]),temperature=int(row[2]),gpu_sample_ms=int(time.time()*1000)) if proc.returncode==0 and row else {}
+                except (ValueError,IndexError,OSError,subprocess.SubprocessError):self.gpu_util={}
+                self.gpu_probe=None
         if now-self.last_gpu>2:
             self.last_gpu=now
             if self.device=="cuda":
                 try:
                     import torch
-                    free,total=torch.cuda.mem_get_info()
-                    self.gpu=dict(name=torch.cuda.get_device_name(),vram_used_mib=round((total-free)/1048576),vram_total_mib=round(total/1048576),
-                                  torch_reserved_mib=round(torch.cuda.memory_reserved()/1048576))
-                    if shutil.which("nvidia-smi"):
-                        r=subprocess.run(["nvidia-smi","--query-gpu=utilization.gpu,temperature.gpu","--format=csv,noheader,nounits"],
-                                         capture_output=True,text=True,timeout=1,check=True)
-                        first=r.stdout.splitlines()[0].split(",")
-                        self.gpu.update(utilization=int(first[0]),temperature=int(first[1]))
-                except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):pass
-        elapsed=max(.1,now-self.started-self.paused_time)
-        save(self.run/"parallel.json",dict(backend=self.device,phase=self.phase,workers=len(self.workers),active_workers=min(self.active_workers,self.guard.limit),target_workers=self.active_workers,memory_limit=self.guard.limit,resource_mode=self.args.resource_mode,autotune=self.tune_rates,busy=sum(w.job is not None for w in self.workers),
+                    free,total=torch.cuda.mem_get_info();props=torch.cuda.get_device_properties(torch.cuda.current_device())
+                    uuid=getattr(props,'uuid',None)
+                    self.gpu=dict(name=props.name,uuid=str(uuid) if uuid else None,vram_used_mib=round((total-free)/1048576),vram_total_mib=round(total/1048576),
+                                  torch_reserved_mib=round(torch.cuda.memory_reserved()/1048576),torch_allocated_mib=round(torch.cuda.memory_allocated()/1048576),memory_sample_ms=int(time.time()*1000))
+                except (OSError,ValueError,RuntimeError):self.gpu={}
+                if not self.gpu_probe and shutil.which("nvidia-smi"):
+                    try:self.gpu_probe=(subprocess.Popen(["nvidia-smi","--query-gpu=uuid,utilization.gpu,temperature.gpu","--format=csv,noheader,nounits"],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True),now)
+                    except OSError:self.gpu_util={}
+        perf=self.metrics.snapshot();elapsed=max(.1,perf['active_seconds'])
+        opt=self.optimizer;optimizing=self.optimization_target>0 and self.phase in ('optimization','paused')
+        opt_seen=opt.last_optimized if opt and optimizing else 0
+        opt_steps=opt.last_steps if opt and optimizing else 0
+        self.optimization_samples=opt_seen if optimizing else self.optimization_samples
+        self.optimization_steps=opt_steps if optimizing else self.optimization_steps
+        opt_seconds=max(0.,perf['phase_durations'].get('optimization',0.)-self.optimization_base_seconds)
+        opt_rate=round(opt_seen/opt_seconds,1) if optimizing and opt_seconds>=1 else None
+        memory=system_memory();gpu=dict(self.gpu,**self.gpu_util)
+        disk=shutil.disk_usage(self.run)
+        save(self.run/"parallel.json",dict(telemetry_version=2,timestamp_ms=int(time.time()*1000),backend=self.device,phase=self.phase,workers=len(self.workers),active_workers=min(self.active_workers,self.guard.limit),target_workers=self.active_workers,memory_limit=self.guard.limit,resource_mode=self.args.resource_mode,autotune=self.tune_rates,busy=sum(w.job is not None for w in self.workers),
              games=self.games,samples=self.samples,warmup_games=self.warmup,evaluation_games=self.completed_evals,rollout_results=self.n_results,
-             games_per_hour=round((self.games+self.warmup)*3600/elapsed,1),samples_per_second=round(self.samples/elapsed,1),
-             available_ram_mib=memory_mib(),ram_reserve_mib=self.args.ram_reserve_mib,rollout_target=self.rollout_target,rollout_collected=self.rollout_collected,rollout_mib=round(self.rollout_bytes/1048576,1),rollout_max_mib=self.args.rollout_max_mib,rollout_packets=len(self.rollout_packets),optimized_samples=self.optimized_samples,tf32=self.args.tf32 and self.device=="cuda",gpu=self.gpu,minibatch=self.args.minibatch,epochs=self.args.epochs,amp=self.args.amp and self.device=="cuda",
-             loss=self.last_loss,inference=self.inference.stats() if self.inference else {"mode":"local"},architecture=self.architecture,kl=self.optimizer.last_kl if self.optimizer else None,clip_fraction=self.optimizer.last_clip if self.optimizer else None,ppo_epochs=self.optimizer.last_epochs if self.optimizer else 0,optimizer_restored=self.optimizer_restored,worker_states=[dict(id=w.index,job=w.job and {k:w.job[k] for k in ("stage","index")}) for w in self.workers]))
-        # Compatibility: default live.json shows a worker snapshot rather than a synthetic game.
-        for w in self.workers:
-            live=read(w.path/"live.json")
-            if live and live.get("cells"):
-                live.update(ppo_games=self.games,ppo_samples=self.samples,loss=self.last_loss,worker=w.index)
-                save(self.run/"live.json",live);break
-
+             games_per_hour=round(self.games*3600/elapsed,1),samples_per_second=round(self.samples/elapsed,1),
+             available_ram_mib=memory.get('ram_available_mib'),ram_reserve_mib=self.args.ram_reserve_mib,hardware=dict(memory,cpu_percent=self.cpu_usage.read(),disk_free_mib=round(disk.free/1048576)),
+             rollout_target=self.rollout_target,rollout_collected=self.rollout_collected,rollout_mib=round(self.rollout_bytes/1048576,1),rollout_max_mib=self.args.rollout_max_mib,last_packet_mib=self.last_packet_mib,rollout_packets=len(self.rollout_packets),optimized_samples=self.optimized_samples,
+             optimization_target=self.optimization_target,optimization_samples=self.optimization_samples,optimization_steps=self.optimization_steps,optimization_samples_per_second=opt_rate,
+             eval_stage=self.eval_stage,eval_target=self.eval_target,eval_collected=self.eval_collected,
+             tf32=self.args.tf32 and self.device=="cuda",gpu=gpu,minibatch=self.args.minibatch,epochs=self.args.epochs,amp=self.args.amp and self.device=="cuda",
+             loss=self.last_loss,inference=self.inference.stats() if self.inference else {"mode":"local"},architecture=self.architecture,kl=opt.last_kl if opt else None,clip_fraction=opt.last_clip if opt else None,ppo_epochs=opt.last_epochs if opt else 0,optimizer_restored=self.optimizer_restored,worker_states=[dict(id=w.index,job=w.job and {k:w.job[k] for k in ("stage","index","id")}) for w in self.workers],performance=perf))
     def pause_if_needed(self):
         self.check_deadline()
         request=self.root/".play-pause"
@@ -234,7 +258,7 @@ class Coordinator:
             return
         started=time.monotonic()
         for w in self.workers:w.pause()
-        old_phase=self.phase;self.phase="paused"
+        old_phase=self.phase;self.set_phase("paused")
         try:
             from torch_policy import atomic
             # Snapshot of the last fully committed optimizer update, not half-computed gradients.
@@ -249,7 +273,7 @@ class Coordinator:
         finally:
             delta=time.monotonic()-started;self.paused_time+=delta;self.deadline+=delta
             for w in self.workers:w.resume()
-            self.phase=old_phase
+            self.set_phase(old_phase)
             self.telemetry(True)
 
     def setup(self):
@@ -299,7 +323,8 @@ class Coordinator:
                  ppo_samples=self.total_samples,optimized_samples=self.optimized_samples,rollout_packets=len(self.rollout_packets),seed=self.config["seed"],model_sha256=sha,backend=self.device))
 
     def matches(self,stage,indices,actor,frozen,frozen_by_index=None):
-        self.phase="rollout" if stage<2 else "evaluation"
+        self.set_phase("rollout" if stage<2 else "evaluation")
+        if stage>=2:self.eval_stage=stage;self.eval_target=len(indices);self.eval_collected=0
         jobs=collections.deque(indices);results=[]
         # Hash each immutable actor exactly once per packet. More than one
         # opponent may be dispatched concurrently without changing the learner.
@@ -326,7 +351,7 @@ class Coordinator:
             for w in self.workers:
                 result=w.poll()
                 if result:
-                    results.append(result);self.n_results+=1
+                    results.append(result);self.n_results+=1;self.metrics.result(stage,result.get("samples",0))
                     for k in ("decisions","spatial_decisions","executed_actions","invalid_actions","neural_end_turns","safety_stops"):
                         self.totals[k]+=result[k]
                     if stage<2:
@@ -334,7 +359,7 @@ class Coordinator:
                         self.totals["teacher_turns" if stage==0 else "ppo_turns"]+=result["turns"]
                         self.rollout_collected=len(results)
                         self.rollout_bytes+=sum(path.stat().st_size for path,_ in result["paths"])
-                    else:self.completed_evals+=1
+                    else:self.completed_evals+=1;self.eval_collected+=1
                 if stage<2 and jobs and (self.rollout_bytes>=disk_limit or disk_free<512*1048576):
                     if results or any(x.job is not None for x in self.workers):
                         print(f"Rollout disk limit: draining {sum(x.job is not None for x in self.workers)} active matches",flush=True)
@@ -344,7 +369,7 @@ class Coordinator:
                     if self.available_memory<512 and any(x.job is not None for x in self.workers):continue
                     self.serial+=1;k=jobs.popleft();opponent=mapping.get(k,frozen)
                     w.dispatch(dict(id=str(self.serial),stage=stage,index=k,actor=str(actor),frozen=str(opponent),
-                                    actor_id=model_ids[actor],frozen_id=model_ids[opponent],ppo_games=self.games,match_total=len(indices)))
+                                    actor_id=model_ids[actor],frozen_id=model_ids[opponent],ppo_games=self.games,match_total=(self.settings["games"] if stage==1 else self.settings["teacher_games"] if stage==0 else len(indices))))
             self.peak_workers=max(self.peak_workers,sum(w.job is not None for w in self.workers))
             self.telemetry();time.sleep(.025)
         return sorted(results,key=lambda r:r["index"])
@@ -381,7 +406,10 @@ class Coordinator:
         paths=[p for result in results for p in result["paths"]]
         data=Rollouts(paths)
         if data.total!=sum(result["samples"] for result in results):raise ValueError("Rollout sample count mismatch")
-        self.phase="optimization";self.telemetry(True)
+        self.optimization_target=data.total*self.args.epochs;self.optimization_samples=0;self.optimization_steps=0
+        self.optimizer.last_optimized=0;self.optimizer.last_steps=0
+        self.optimization_base_seconds=self.metrics.snapshot()["phase_durations"].get("optimization",0.)
+        self.set_phase("optimization");self.telemetry(True)
         try:
             samples=self.optimizer.train(data,self.pause_if_needed)
         finally:
@@ -392,6 +420,8 @@ class Coordinator:
         self.optimized_samples+=self.optimizer.last_optimized if samples else 0
         self.rollout_packets.append(dict(stage=stage,start=start,planned=count,games=actual,samples=samples,
                                          optimized=self.optimizer.last_optimized if samples else 0,mib=round(self.rollout_bytes/1048576,2)))
+        self.optimization_samples=self.optimizer.last_optimized;self.optimization_steps=self.optimizer.last_steps;self.optimization_target=0
+        self.last_packet_mib=round(self.rollout_bytes/1048576,1);self.rollout_bytes=0
         self.progress()
         # The self-play opponent remains frozen within the entire packet.
         # With the historical 4-game configuration, retain the 8-game cadence.
@@ -490,10 +520,10 @@ class Coordinator:
             benchmark_id=suite,fixed_candidate=fixed_c,fixed_reference=fixed_r,fixed_archive=archives,
             seed_override=self.config["seed"],round_limit=self.settings["rounds"],large_maps=self.config["large_maps"])
         report["inference"]=self.inference.stats() if self.inference else {"mode":"local"}
-        report.update(rollout_packets=self.rollout_packets,optimized_samples=self.optimized_samples,resource_mode=self.args.resource_mode,tf32=self.args.tf32 and self.device=="cuda")
+        report.update(rollout_packets=self.rollout_packets,optimized_samples=self.optimized_samples,resource_mode=self.args.resource_mode,tf32=self.args.tf32 and self.device=="cuda",performance=self.metrics.snapshot(),minibatch=self.args.minibatch,epochs=self.args.epochs,rollout_games=self.args.rollout_games)
         if self.league:report.update(league_shortlist=shortlist,league_matches=league_matches,league_rollout_opponents=dict(self.opponent_rollouts))
         save(self.run/"neural-training-report.json",report)
-        self.phase="complete";self.telemetry(True)
+        self.set_phase("complete");self.telemetry(True)
         print("PARALLEL TRAIN PASS",json.dumps({k:report[k] for k in ("backend","parallel_workers","peak_parallel_workers","ppo_games","ppo_samples","optimizer_restored")}),flush=True)
 
     def close(self):
@@ -509,6 +539,10 @@ class Coordinator:
             for path in w.path.glob("*-spatial.bin"):path.unlink(missing_ok=True)
             shutil.rmtree(w.path/"tmp",ignore_errors=True)
         if self.inference:self.inference.close()
+        if self.gpu_probe:
+            p,_=self.gpu_probe
+            if p.poll() is None:p.kill()
+            p.communicate()
         shutil.rmtree(self.run/"native-lwjgl",ignore_errors=True)
 
 def main():

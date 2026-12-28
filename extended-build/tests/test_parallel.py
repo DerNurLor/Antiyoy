@@ -129,6 +129,9 @@ def integration(root,seed):
                 assert r["backend"]=="cpu" and r["parallel_workers"]==2 and r["peak_parallel_workers"]==2
                 assert r["optimizer_restored"]==(i!=0),r
                 assert r["ppo_games"]==8 and r["ppo_samples"]>100 and r["invalid_actions"]==0 and r["spatial_decisions"]>0
+                perf=r["performance"];assert perf["collected_ppo_games"]==8 and perf["collected_samples"]==r["ppo_samples"] and perf["eval_completed"]>0
+                tele=json.loads((run/"parallel.json").read_text());assert tele["telemetry_version"]==2 and tele["phase"]=="complete" and tele["rollout_mib"]==0
+                assert tele["performance"]["collected_ppo_games"]==8
                 assert r["fixed_candidate"]["matches"]==8 and r["fixed_reference"]["matches"]==8
                 assert r["benchmark_id"]=="classic-v1-p8-r12" and h["backend"]=="cpu"
                 assert (run/"selected-optimizer.pt").is_file()

@@ -2,6 +2,7 @@
 """Local Antiyoy self-play dashboard and interactive browser match controller."""
 import argparse
 import fcntl
+from functools import lru_cache
 import importlib.util
 import json
 import training_profile as profiles
@@ -18,12 +19,12 @@ browser_control = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(browser_control)
 
 
-def read_json(path, default=None):
+def read_json(path, default=None, limit=LIMIT):
     try:
         with path.open("rb") as f:
-            data = f.read(LIMIT + 1)
-        if len(data) <= LIMIT:
-            value = json.loads(data)
+            data = f.read(limit + 1)
+        if len(data) <= limit:
+            value = json.loads(data,parse_constant=reject_constant)
             if isinstance(value, dict):
                 return value
     except (OSError, ValueError):
@@ -31,30 +32,41 @@ def read_json(path, default=None):
     return default
 
 
-def latest_history(root, count=120):
-    """Bound disk reads for months-long experiments."""
-    try:
-        with (root / "history.jsonl").open("rb") as f:
-            end = f.seek(0, 2)
-            offset = max(0, end - 512 * 1024)
-            f.seek(offset)
-            if offset:
-                f.readline()
-            lines = f.read().splitlines()
-        result = []
-        for line in reversed(lines):
-            try:
-                entry = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(entry, dict) and entry.get("event") == "completed":
-                result.append(entry)
-                if len(result) >= count:
-                    break
-        return list(reversed(result))
-    except OSError:
-        return []
+def reject_constant(value):
+    raise ValueError('Non-finite JSON value: '+value)
 
+
+def revision(path):
+    try:
+        st=path.stat();return f'{st.st_ino}:{st.st_size}:{st.st_mtime_ns}'
+    except OSError:return 'missing'
+
+
+@lru_cache(maxsize=8)
+def _history(path,rev,count):
+    """Scan backwards up to 8 MiB, rather than truncating to 512 KiB on large profiles."""
+    result=[]
+    try:
+        with path.open('rb') as f:
+            end=f.seek(0,2);start=max(0,end-8*1024*1024)
+            pos=end;carry=b''
+            while pos>start and len(result)<count:
+                left=max(start,pos-65536);f.seek(left);chunk=f.read(pos-left)+carry
+                lines=chunk.split(b'\n');carry=lines.pop(0);pos=left
+                if pos==0:lines.insert(0,carry);carry=b''
+                for line in reversed(lines):
+                    try:entry=json.loads(line,parse_constant=reject_constant)
+                    except ValueError:continue
+                    if isinstance(entry,dict) and entry.get('event')=='completed':
+                        result.append(entry)
+                        if len(result)>=count:break
+    except OSError:pass
+    return list(reversed(result))
+
+
+def latest_history(root,count=120):
+    path=root/'history.jsonl'
+    return _history(path,revision(path),count)
 
 def lock_active(root):
     try:
@@ -76,39 +88,64 @@ def safe_run(root, name):
     return child if child.parent == runs and child.is_dir() else None
 
 
-def status(root, worker=None):
-    try:
-        # A visible browser tab renews this lease; Java reads only while the lease is fresh.
-        (root / ".monitor-heartbeat").touch()
-    except OSError:
-        pass
+def status(root, worker=0, history_rev=None):
     now = int(time.time() * 1000)
     state = read_json(root / "state.json", {})
-    history = latest_history(root)
+    rev=revision(root/'history.jsonl');history=latest_history(root)
     running = lock_active(root)
     active = state.get("active")
     name = active or (history[-1].get("run") if history else None)
     run = safe_run(root, name)
-    live = read_json(run / "live.json") if run else None
     progress = read_json(run / "progress.json", {}) if run else {}
     config = read_json(run / "config.json", {}) if run else {}
     parallel=read_json(run/"parallel.json",{}) if run else {}
-    if parallel and worker is not None and type(worker) is int and 0<=worker<min(16,parallel.get("workers",0)):
-        selected=read_json(run/"workers"/str(worker)/"live.json")
-        if selected and selected.get("cells"):
-            live=dict(selected,worker=worker,ppo_games=parallel.get("games",0),ppo_samples=parallel.get("samples",0),loss=parallel.get("loss"))
-    actual_live = bool(running and active and live and isinstance(live.get("timestamp_ms"), int)
+    parallel_age=None;parallel_fresh=False;selected_worker=None;job=None;live=None
+    is_parallel=bool(parallel or config.get('backend') in ('cpu','cuda','auto'))
+    if is_parallel and run:
+        stamp=parallel.get('timestamp_ms')
+        if type(stamp) is not int:
+            try:stamp=int((run/'parallel.json').stat().st_mtime*1000)
+            except OSError:stamp=None
+        if stamp is not None:parallel_age=now-stamp
+        parallel_fresh=bool(running and active and parallel_age is not None and -1000<=parallel_age<=5000 and parallel.get('phase')!='complete')
+        n=parallel.get('workers',0)
+        n=n if type(n) is int and 0<=n<=16 else 0
+        if n:
+            selected_worker=min(max(0,worker if type(worker) is int else 0),n-1)
+            path=run/'workers'/str(selected_worker)
+            if running and active and path.is_dir():
+                try:(path/'.monitor-heartbeat').touch()
+                except OSError:pass
+            live=read_json(path/'live.json',limit=16*1024*1024)
+            if live and live.get('cells'):
+                live=dict(live,worker=selected_worker,ppo_games=progress.get('ppo_games',0),ppo_samples=progress.get('ppo_samples',0),loss=parallel.get('loss'))
+            else:live=None
+            job=next((x.get('job') for x in parallel.get('worker_states',[]) if x.get('id')==selected_worker),None)
+        # Old trainers consume the global heartbeat, new workers only the selected one.
+        if not parallel.get('telemetry_version') and running and active:
+            try:(root/'.monitor-heartbeat').touch()
+            except OSError:pass
+    elif run:
+        live=read_json(run/'live.json',limit=16*1024*1024)
+        if running and active:
+            try:(root/'.monitor-heartbeat').touch()
+            except OSError:pass
+    actual_live = bool(running and active and live and type(live.get("timestamp_ms")) is int
                        and -1000 <= now - live["timestamp_ms"] <= 5000)
+    if is_parallel:
+        actual_live=bool(actual_live and parallel_fresh and parallel.get('phase') in ('rollout','evaluation') and job
+                         and live.get('stage')==job.get('stage') and live.get('match_index')==job.get('index',-1)+1
+                         and (not live.get('job_id') or str(live['job_id'])==str(job.get('id'))))
     try: profile=profiles.load(root);profile_error=None
     except (ValueError,OSError) as exc:profile=profiles.preset();profile_error=str(exc)
     suite=state.get("benchmark_id")
     bench=read_json(root/"benchmarks"/suite/"index.json",{}) if benchmark.valid_id(suite) else {}
     league_suite=config.get("benchmark_id") if config.get("league") else suite
-    league_data=read_json(root/"leagues"/league_suite/"index.json",{}) if benchmark.valid_id(league_suite) else {}
-    return dict(league=league_data,parallel=parallel,benchmark=bench,profile=profile,profile_error=profile_error,presets={name:profiles.preset(name) for name in profiles.WEIGHTS},now_ms=now, running=running, live_fresh=actual_live, state=state,
-                active_run=active, viewed_run=name, config=config, progress=progress,
-                live=live, history=history)
-
+    league_data=read_json(root/"leagues"/league_suite/"index.json",{},limit=16*1024*1024) if benchmark.valid_id(league_suite) else {}
+    d=dict(league=league_data,parallel=parallel,parallel_fresh=parallel_fresh,parallel_age_ms=parallel_age,selected_worker=selected_worker,benchmark=bench,profile=profile,profile_error=profile_error,presets={name:profiles.preset(name) for name in profiles.WEIGHTS},now_ms=now, running=running, live_fresh=actual_live, state=state,
+                active_run=active, viewed_run=name, config=config, progress=progress,live=live,history_revision=rev)
+    if history_rev!=rev:d['history']=history
+    return d
 
 def server(root, port):
     root.mkdir(parents=True, exist_ok=True)
@@ -144,9 +181,9 @@ def server(root, port):
             elif path=="/api/status":
                 try:worker=int(parse_qs(url.query).get("worker",["0"])[0])
                 except ValueError:worker=0
-                d=status(root,worker);d["play"]=ctl.state();self.json_reply(d)
+                d=status(root,worker,parse_qs(url.query).get("history_rev",[None])[0]);d["play"]=ctl.state();self.json_reply(d)
             elif path=="/api/play/frame":
-                frame=ctl.frame()
+                frame=ctl.frame(parse_qs(url.query).get("session",[None])[0])
                 if frame:self.reply(frame,"image/jpeg")
                 else:self.send_error(404)
             else:self.send_error(404)
@@ -165,7 +202,7 @@ def server(root, port):
                 elif path=="/api/play/pause":ctl.pause()
                 elif path=="/api/play/start":ctl.start(data)
                 elif path=="/api/play/resume":ctl.resume()
-                elif path=="/api/play/input":ctl.input(data.get("events"))
+                elif path=="/api/play/input":ctl.input(data.get("events"),data.get("session"))
                 else:self.send_error(404);return
                 self.json_reply({"ok":True})
             except (ValueError,OSError) as exc:self.json_reply({"error":str(exc)},400)

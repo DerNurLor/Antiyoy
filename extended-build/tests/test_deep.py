@@ -155,6 +155,7 @@ def integration(root,rival):
     assert report["inference"]["requests"]>0 and report["inference"]["batches"]>0
     assert len(report["rollout_packets"])==1 and report["rollout_packets"][0]["games"]==32
     assert report["optimized_samples"]>0
+    assert report["performance"]["collected_ppo_games"]==32 and report["performance"]["collected_samples"]==report["ppo_samples"]
     sha=hashlib.sha256(rival.read_bytes()).hexdigest()
     assert any(x["opponent"]==sha for x in report["league_matches"])
     assert report["league_rollout_opponents"].get(sha,0)>0

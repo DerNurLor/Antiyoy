@@ -387,9 +387,10 @@ public final class NeuralTrainingLauncher {
             if(stamp==0||wall-stamp>7000||stamp-wall>1000)return;
             try{
                 int n=seats.length,k=stage==0?completedTeacher:stage==1?completedTrain:index;
-                int length=stage==10?jobMatchTotal:stage==0?teacherGames:stage==1?trainGames:stage==2?validationGames:stage>=7?benchmarkGames:testGames;
+                int length=workerMode?jobMatchTotal:stage==0?teacherGames:stage==1?trainGames:stage==2?validationGames:stage>=7?benchmarkGames:testGames;
                 StringBuilder b=new StringBuilder(32768);
                 b.append("{\"format\":1,\"timestamp_ms\":").append(wall)
+                    .append(",\"job_id\":").append(workerMode&&jobId!=null?"\""+jobId+"\"":"null")
                     .append(",\"stage\":").append(stage).append(",\"match_index\":").append(k+1)
                     .append(",\"match_total\":").append(length).append(",\"seed\":").append(liveSeed)
                     .append(",\"diplomacy\":").append(GameRules.diplomacyEnabled).append(",\"extended_economy\":").append(GameRules.usesNationalEconomy())

@@ -277,6 +277,11 @@ def finish_cycle(root, state, run):
         preserve_optimizer(root,run)
     details["backend"]=report.get("backend","java")
     if "parallel_workers" in report:details["parallel_workers"]=report["parallel_workers"]
+    if report.get("performance"):
+        details["performance"]=report["performance"]
+        details["model_width"]=report.get("model_width")
+        details["minibatch"]=report.get("minibatch")
+        details["rollout_games"]=report.get("rollout_games")
     # Experiments never write champion.bin or working-policy.bin, even when they pass all gates.
     state["completed_cycles"] += 1
     state["ppo_games"] += report["ppo_games"]
@@ -460,6 +465,7 @@ def train(args):
         while args.cycles == 0 or completed < args.cycles:
             wait_browser_pause(root)
             settings=profiles.load(root)
+            base_profile=settings
             suite=benchmark.suite_id(args.benchmark_games,args.benchmark_rounds)
             experiment=not args.league and settings["auto_experiments"] and (state["completed_cycles"]+1)%4==0
             focus=None
@@ -494,7 +500,7 @@ def train(args):
             save_json(run / "config.json", {"games": settings["games"], "seed": seed,
                 "champion_sha256": model_hash(run / "reference-policy.bin"), "start_sha256": model_hash(run / "start-policy.bin"),
                 "rounds": settings["rounds"], "validation_games": settings["validation"], "test_games": settings["test"],
-                "large_maps": any(x>=9 for x in settings["maps"]), "profile": settings,
+                "large_maps": any(x>=9 for x in settings["maps"]), "profile": settings,"base_profile":base_profile,
                 "league":league_config,"benchmark_id":suite,"benchmark_archive":archives,"experiment":experiment,"experiment_focus":focus,
                 "architecture":formats.details(run/"start-policy.bin"),"backend":args.backend,"workers":args.workers,"minibatch":args.minibatch,"epochs":args.epochs,"worker_heap":args.worker_heap,"rollout_games":args.rollout_games,"rollout_max_mib":args.rollout_max_mib,"resource_mode":args.resource_mode,"auto_worker_cap":args.auto_worker_cap,"ram_reserve_mib":args.ram_reserve_mib,"inference_batch":args.inference_batch,"inference_wait_ms":args.inference_wait_ms,"tf32":args.tf32})
             state["active"] = name

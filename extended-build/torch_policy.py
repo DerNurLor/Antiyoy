@@ -280,7 +280,7 @@ class Optimizer:
         self.amp = bool(amp and self.device.type == "cuda")
         self.scaler = torch.amp.GradScaler("cuda", enabled=self.amp)
         self.last_loss = None
-        self.last_kl=None;self.last_clip=None;self.last_epochs=0;self.last_optimized=0
+        self.last_kl=None;self.last_clip=None;self.last_epochs=0;self.last_optimized=0;self.last_steps=0
 
     def restore(self, path, model_sha):
         if not Path(path).is_file():
@@ -307,7 +307,7 @@ class Optimizer:
         if not data.total:
             return 0
         total_loss=torch.zeros((),device=self.device);seen=0
-        self.last_epochs=0;self.last_optimized=0;stop=False
+        self.last_epochs=0;self.last_optimized=0;self.last_steps=0;stop=False
         for _ in range(self.epochs):
             epoch_kl=torch.zeros((),device=self.device);epoch_clip=torch.zeros((),device=self.device);epoch_seen=0
             step_count=0
@@ -354,6 +354,7 @@ class Optimizer:
                     torch.nn.utils.clip_grad_value_(self.model.parameters(),2.)
                 self.scaler.step(self.adam)
                 self.scaler.update()
+                self.last_optimized=seen;self.last_steps+=1
                 if self.deep and step_count%16==0:
                     # Long rollouts can have hundreds of optimizer steps in one
                     # epoch; stop policy drift before spending the full epoch.

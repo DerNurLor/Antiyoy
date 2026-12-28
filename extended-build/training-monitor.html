@@ -63,7 +63,7 @@ button.primary:hover{background:#c2f2c5}button:disabled,select:disabled{opacity:
 #gameempty[hidden]{display:none}
 .play-side{padding:10px 0}.play-side p{margin:8px 0;color:var(--muted)}.play-side button{margin-top:8px}
 @media(max-width:850px){#playarea{grid-template-columns:1fr}#playframe{width:min(100%,540px);margin:auto}.play-form label{flex:1;min-width:120px}}
-.profile-panel{margin-bottom:16px}.profile-panel summary{cursor:pointer;font-size:17px;font-weight:650}.profile-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:12px;margin:14px 0}.profile-grid label{display:flex;flex-direction:column;gap:6px;color:var(--muted);font-size:13px}.profile-grid input,.profile-grid select{width:100%;padding:8px;color:var(--text);background:#14272f;border:1px solid #3c5159;border-radius:6px}.profile-checks{display:flex;gap:12px;flex-wrap:wrap;margin:10px 0}.profile-checks label{display:flex;align-items:center;gap:5px;font-size:13px}.profile-actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:12px}.profile-actions small{color:var(--muted)}.profile-metrics{display:flex;flex-wrap:wrap;gap:14px;margin:10px 0;color:var(--muted);font-size:13px}
+.profile-panel{margin-bottom:16px}.profile-panel summary{cursor:pointer;font-size:17px;font-weight:650}.profile-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:12px;margin:14px 0}.profile-grid label{display:flex;flex-direction:column;gap:6px;color:var(--muted);font-size:13px}.profile-grid input,.profile-grid select{width:100%;padding:8px;color:var(--fg);background:#14272f;border:1px solid #3c5159;border-radius:6px}.profile-checks{display:flex;gap:12px;flex-wrap:wrap;margin:10px 0}.profile-checks label{display:flex;align-items:center;gap:5px;font-size:13px}.profile-actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:12px}.profile-actions small{color:var(--muted)}.profile-metrics{display:flex;flex-wrap:wrap;gap:14px;margin:10px 0;color:var(--muted);font-size:13px}
 </style>
 </head>
 <body>
@@ -79,7 +79,7 @@ button.primary:hover{background:#c2f2c5}button:disabled,select:disabled{opacity:
 <label>Экономика <select id="playrules"><option value="classic">Обычная</option><option value="extended">Расширенная</option></select></label>
 <label><span>Дипломатия (пока недоступна)</span><input disabled type="checkbox" id="playdip"></label><label><span>Туман войны</span><input type="checkbox" id="playfog"></label>
 <button class="primary" type="button" id="startPlay">Играть в браузере</button></div>
-<p id="playmessage">Обучение автоматически встанет на паузу перед началом партии.</p>
+<p id="playmessage">Обучение автоматически встанет на паузу. Чтобы возобновить его, нажми «Продолжить обучение» или закрой процесс монитора.</p>
 <div id="playarea" hidden><div id="playframe"><img id="gameimage" alt="Игровой экран Antiyoy" draggable="false"><div id="gameempty">Запуск игры…</div></div>
 <div class="play-side"><h2>Управление</h2><p id="gameinfo">Ожидание запуска</p><p id="modelproof" style="overflow-wrap:anywhere;font-size:12px;color:var(--muted)">Проверка модели…</p><p>Нажимай на клетки и кнопки игры. Перетаскивание двигает карту, колёсико мыши меняет масштаб. На сенсорном экране доступен жест двумя пальцами.</p><button id="gameback" type="button">Назад в меню (Esc)</button> <button id="endTurn" type="button">Закончить ход (Space)</button><p>Партия использует отдельную копию весов. Результат не изменяет обучаемую модель.</p><button class="primary" id="finishPlay" type="button">Закончить игру и продолжить обучение</button></div></div>
 </section>
@@ -106,15 +106,18 @@ button.primary:hover{background:#c2f2c5}button:disabled,select:disabled{opacity:
 <div class="stat"><label>Обучающие партии</label><strong id="games">—</strong><small id="gamesdetail">За всё время</small></div>
 <div class="stat"><label>Примеры PPO</label><strong id="samples">—</strong><small id="samplesdetail">Сохранённые обновления</small></div>
 <div class="stat"><label>Завершённые циклы</label><strong id="cycles">—</strong><small id="accepted">Принято моделей: —</small></div>
-<div class="stat"><label>Текущая модель</label><strong id="loss">—</strong><small id="lossdetail">Значение функции потерь</small></div>
+<div class="stat"><label>Потери политики PPO</label><strong id="loss">—</strong><small id="lossdetail">Значение функции потерь</small></div>
 </section>
 <section id="parallelPanel" class="panel" style="margin-bottom:16px" hidden>
 <div class="panelhead"><h2>Параллельное обучение</h2><small id="parallelMode">—</small></div>
 <div class="meta"><span id="parallelWorkers">—</span><span id="parallelPhase">—</span><span id="parallelRate">—</span><span id="parallelSamples">—</span><span id="parallelRam">—</span></div>
+<div class="meta"><span id="parallelEffective">—</span><span id="parallelCollected">—</span><span id="parallelTiming">—</span></div>
+<div class="meta"><span id="parallelCPU">—</span><span id="parallelSwap">—</span><span id="parallelFreeDisk">—</span><span id="parallelConfig">—</span><span id="parallelTune">—</span></div>
 <div class="meta"><span id="parallelGPU">—</span><span id="parallelVram">—</span><span id="parallelGpuLoad">—</span><span id="parallelAdam">—</span></div>
 <div class="profile-actions"><label>Наблюдаемая партия <select id="workerSelect" aria-label="Игровой процесс"><option value="0">Процесс 1</option></select></label><small id="workerInfo">—</small></div>
 <div class="meta"><span id="parallelArchitecture">—</span><span id="parallelKL">—</span><span id="parallelClip">—</span></div>
 <div class="meta"><span id="parallelPacket">—</span><span id="parallelDisk">—</span><span id="parallelOptimized">—</span><span id="parallelBatch">—</span></div>
+<div class="roundprog"><span id="parallelWork">—</span><span id="parallelAge">—</span></div><div class="progress" id="parbar" role="progressbar" aria-label="Прогресс текущей фазы" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div></div></div>
 </section>
 <section id="leaguePanel" class="panel" style="margin-bottom:16px" hidden>
 <div class="panelhead"><h2>Лига обучаемых моделей</h2><small id="leagueMode"></small></div>
@@ -137,17 +140,17 @@ button.primary:hover{background:#c2f2c5}button:disabled,select:disabled{opacity:
 <aside class="panel"><div class="panelhead"><h2>Государства и экономика</h2><small id="landcount">—</small></div><div id="nations"><p class="muted">Данные появятся вместе с картой.</p></div><details id="intelPanel"><summary>Входные признаки нейросети</summary><small id="intelInfo">Ожидание данных</small><div class="tablewrap"><table><thead id="intelHead"></thead><tbody id="intelBody"></tbody></table></div></details></aside>
 </section>
 <section class="lower">
-<div class="panel"><h2>Дуэли с лучшей моделью</h2><div class="chart-legend"><span style="--color:#9ee3a8">Победы кандидата, %</span><span style="--color:#e3ba70">Доля территории кандидата, %</span></div><div class="chart"><canvas id="duelchart" aria-label="Победы и доля территории по циклам"></canvas></div></div>
-<div class="panel"><h2>Оценка игры против Grandmaster</h2><div class="chart-legend"><span style="--color:#9ee3a8">Кандидат</span><span style="--color:#76bbd2">Лучшая модель</span></div><div class="chart"><canvas id="scorechart" aria-label="Сравнение моделей по оценке против Grandmaster"></canvas></div></div>
+<div class="panel"><h2>Дуэли с лучшей моделью</h2><div class="chart-legend"><span style="--color:#9ee3a8">Победы кандидата по территории, %</span><span style="--color:#e3ba70">Доля территории кандидата, %</span></div><div class="chart"><canvas id="duelchart" aria-label="Победы и доля территории по циклам"></canvas></div></div>
+<div class="panel"><h2>Оценка игры против Grandmaster</h2><div class="chart-legend"><span style="--color:#9ee3a8">Кандидат</span><span style="--color:#76bbd2">Чемпион до цикла</span></div><div class="chart"><canvas id="scorechart" aria-label="Сравнение моделей по оценке против Grandmaster"></canvas></div></div>
 </section>
 <section class="panel" style="margin-bottom:16px"><div class="panelhead"><h2>Постоянный контрольный тест</h2><small id="benchId">Ожидание первой проверки</small></div>
 <p class="muted" id="benchVerdict">Одни и те же карты против Grandmaster; отдельный тест от новых проверочных карт.</p>
 <div class="lower" style="margin-bottom:10px">
-<div><h3>Сила против Grandmaster</h3><div class="chart-legend"><span style="--color:#9ee3a8">Оценка игры</span><span style="--color:#e3ba70">Исторический минимум</span></div><div class="chart"><canvas id="benchGameChart"></canvas></div></div>
-<div><h3>Качество развития</h3><div class="chart-legend"><span style="--color:#9ee3a8">Все государства</span><span style="--color:#76bbd2">Выжившие</span><span style="--color:#e3ba70">Исторический минимум</span></div><div class="chart"><canvas id="benchQualityChart"></canvas></div></div>
+<div><h3>Сила против Grandmaster</h3><div class="chart-legend"><span style="--color:#9ee3a8">Оценка игры</span><span style="--color:#e3ba70">Допустимый минимум</span></div><div class="chart"><canvas id="benchGameChart"></canvas></div></div>
+<div><h3>Качество развития</h3><div class="chart-legend"><span style="--color:#9ee3a8">Все государства</span><span style="--color:#76bbd2">Выжившие</span><span style="--color:#e3ba70">Допустимый минимум</span></div><div class="chart"><canvas id="benchQualityChart"></canvas></div></div>
 </div><div class="tablewrap"><table><thead><tr><th>Метрика</th><th>Общая</th><th>Выжившие</th><th>Исторический рекорд</th><th>Допустимый минимум</th></tr></thead><tbody id="benchMetrics"></tbody></table></div>
 <h3 style="margin-top:16px">Отдельные лучшие модели</h3><div class="tablewrap"><table><thead><tr><th>Категория</th><th>Оценка</th><th>Выживаемость</th><th>Качество</th><th>Хеш модели</th><th>Играть</th></tr></thead><tbody id="benchRecords"></tbody></table></div></section>
-<section class="panel history"><div class="panelhead"><h2>Последние циклы</h2><small id="champion">Лучшая модель: —</small></div><div class="tablewrap"><table><thead><tr><th>Завершение</th><th>Партий всего</th><th>Победы / поражения / ничьи</th><th>Территория кандидата</th><th>Качество развития</th><th>Фермы / земля</th><th>Укреплённая граница</th><th>Ферм / башен за 100 раундов</th><th>Результат</th></tr></thead><tbody id="history"><tr><td colspan="9" class="muted">Завершённых циклов пока нет.</td></tr></tbody></table></div></section>
+<section class="panel history"><div class="panelhead"><h2>Последние циклы</h2><small id="champion">Лучшая модель: —</small></div><div class="tablewrap"><table><thead><tr><th>Завершение</th><th>Партий PPO всего</th><th>Победы / поражения / ничьи по территории</th><th>Территория кандидата</th><th>Качество развития</th><th>Фермы / земля</th><th>Укреплённая граница</th><th>Ферм / башен за 100 раундов</th><th>Скорость PPO/ч</th><th>Результат</th></tr></thead><tbody id="history"><tr><td colspan="10" class="muted">Завершённых циклов пока нет.</td></tr></tbody></table></div></section>
 <footer><span>Локальный монитор · пауза просмотра карты не останавливает обучение.</span><span id="lastupdate">Ожидание данных</span></footer>
 </main>
 <script>
@@ -157,11 +160,13 @@ const fmt=new Intl.NumberFormat('ru-RU');
 const num=n=>Number.isFinite(n)?fmt.format(n):'—';
 const pct=n=>Number.isFinite(n)?(n*100).toLocaleString('ru-RU',{maximumFractionDigits:1})+'%':'—';
 const time=t=>new Date(t).toLocaleTimeString('ru-RU',{hour12:false});
+const scale=(v,f=100)=>Number.isFinite(v)?v*f:NaN;
+const dur=n=>Number.isFinite(n)?(n>=3600?Math.floor(n/3600)+' ч '+Math.floor(n%3600/60)+' мин':n>=60?Math.floor(n/60)+' мин '+Math.floor(n%60)+' с':Math.floor(n)+' с'):'—';
 const palette=['#d9aa67','#6bc6ab','#8ca9df','#d6869d','#b2a1e5','#dce38b','#e6ac8b','#75d2e0','#b3c9a1','#c597db'];
 const color=i=>i>=0&&i<palette.length?palette[i]:'#82908c';
 const roles=['Grandmaster','Обучаемая сеть','Замороженная сеть','Учитель','Кандидат','Лучшая сеть'];
 const stages=['Разогрев PPO против Grandmaster','PPO · самообучение','Валидация','Проверка кандидата','Случайная сеть','Проверка лучшей сети','Прямая дуэль','Контрольный тест кандидата','Контрольный тест чемпиона','Повторная проверка архивной модели','Лига · нейросеть против нейросети'];
-let view=null,data=null,paused=false,zoom=1,pan={x:0,y:0},mapKey='',geometry=null,drag=null,requesting=false;
+let view=null,data=null,paused=false,zoom=1,pan={x:0,y:0},mapKey='',lastMapStamp='',historyDrawKey=null,staticDrawKey=null,geometry=null,drag=null,requesting=false;
 function set(id,v){$(id).textContent=v}
 function bar(id,n){const p=Math.max(0,Math.min(100,Number(n)||0));$(id).firstElementChild.style.width=p+'%';$(id).setAttribute('aria-valuenow',String(Math.round(p)))}
 function canvasSize(canvas){const r=canvas.getBoundingClientRect(),d=Math.min(window.devicePixelRatio||1,2),w=Math.max(1,r.width),h=Math.max(1,r.height);if(canvas.width!==Math.round(w*d)||canvas.height!==Math.round(h*d)){canvas.width=Math.round(w*d);canvas.height=Math.round(h*d)}const c=canvas.getContext('2d');c.setTransform(d,0,0,d,0,0);return {c,w,h}}
@@ -193,20 +198,23 @@ function drawChart(id,rows,series,percent){
  const values=rows.flatMap(row=>series.map(s=>s.get(row))).filter(Number.isFinite);
  if(!values.length){c.textAlign='center';c.fillText('Данные появятся после завершения цикла',w/2,h/2);return}
  let lo=percent?0:Math.min(0,...values),hi=percent?100:Math.max(1,...values);if(hi-lo<.1)hi=lo+.1;
- const px=i=>p.l+(rows.length===1?iw/2:i*iw/(rows.length-1)),py=v=>p.t+ih*(hi-v)/(hi-lo);
+ const xs=rows.map((r,i)=>Number.isFinite(r.total_ppo_games)?r.total_ppo_games:i),xmin=Math.min(...xs),xmax=Math.max(...xs);
+ const px=i=>p.l+(xmax===xmin?iw/2:(xs[i]-xmin)*iw/(xmax-xmin)),py=v=>p.t+ih*(hi-v)/(hi-lo);
  for(let i=0;i<=4;i++){const v=lo+(hi-lo)*i/4,y=py(v);c.strokeStyle='#30434a';c.beginPath();c.moveTo(p.l,y);c.lineTo(w-p.r,y);c.stroke();c.fillStyle='#9bb0b4';c.textAlign='right';c.fillText(percent?Math.round(v)+'%':v.toFixed(2),p.l-6,y)}
- c.textAlign='center';for(let i=0;i<rows.length;i++){if(i!==0&&i!==rows.length-1&&i%Math.max(1,Math.ceil(rows.length/5))!==0)continue;const text=rows[i].total_ppo_games; c.fillText(num(text),px(i),h-9)}
+ c.textAlign='center';
+ const ticks=xmax===xmin?[xmin]:Array.from({length:Math.max(2,Math.min(5,Math.floor(iw/88)))},(_,i)=>i);
+ for(const i of ticks){const value=xmax===xmin?xmin:xmin+(xmax-xmin)*i/(ticks.length-1);const text=num(Math.round(value));const x=xmax===xmin?p.l+iw/2:p.l+iw*i/(ticks.length-1);const half=c.measureText(text).width/2;c.fillText(text,Math.max(half+2,Math.min(w-half-2,x)),h-9)}
  for(const s of series){c.strokeStyle=s.color;c.fillStyle=s.color;c.lineWidth=2;c.beginPath();let started=false;rows.forEach((row,i)=>{const v=s.get(row);if(!Number.isFinite(v)){started=false;return}const x=px(i),y=py(v);started?c.lineTo(x,y):c.moveTo(x,y);started=true});c.stroke();rows.forEach((row,i)=>{const v=s.get(row);if(!Number.isFinite(v))return;c.beginPath();c.arc(px(i),py(v),rows.length>30?1.7:3,0,Math.PI*2);c.fill()})}
 }
-function charts(){const rows=data?.history||[];drawChart('duelchart',rows,[{color:'#9ee3a8',get:r=>r.duel_wins/(r.duel_wins+r.duel_losses+r.duel_ties)*100},{color:'#e3ba70',get:r=>r.duel_candidate_territory*100}],true);drawChart('scorechart',rows,[{color:'#9ee3a8',get:r=>r.candidate_vs_grandmaster},{color:'#76bbd2',get:r=>r.champion_vs_grandmaster}],false);const fixed=rows.filter(r=>r.benchmark_id===data?.benchmark?.id&&r.fixed_candidate);drawChart('benchGameChart',fixed,[{color:'#9ee3a8',get:r=>r.fixed_candidate.game},{color:'#e3ba70',get:r=>r.fixed_floors?.game}],false);drawChart('benchQualityChart',fixed,[{color:'#9ee3a8',get:r=>r.fixed_candidate.quality*100},{color:'#76bbd2',get:r=>r.fixed_candidate.survivor_quality==null?NaN:r.fixed_candidate.survivor_quality*100},{color:'#e3ba70',get:r=>r.fixed_floors?.quality*100}],true)}
+function charts(){const rows=data?.history||[];drawChart('duelchart',rows,[{color:'#9ee3a8',get:r=>r.duel_wins/(r.duel_wins+r.duel_losses+r.duel_ties)*100},{color:'#e3ba70',get:r=>scale(r.duel_candidate_territory)}],true);drawChart('scorechart',rows,[{color:'#9ee3a8',get:r=>r.candidate_vs_grandmaster},{color:'#76bbd2',get:r=>r.champion_vs_grandmaster}],false);const fixed=rows.filter(r=>r.benchmark_id===data?.benchmark?.id&&r.fixed_candidate);drawChart('benchGameChart',fixed,[{color:'#9ee3a8',get:r=>r.fixed_candidate.game},{color:'#e3ba70',get:r=>r.fixed_floors?.game}],false);drawChart('benchQualityChart',fixed,[{color:'#9ee3a8',get:r=>scale(r.fixed_candidate.quality)},{color:'#76bbd2',get:r=>r.fixed_candidate.survivor_quality==null?NaN:r.fixed_candidate.survivor_quality*100},{color:'#e3ba70',get:r=>scale(r.fixed_floors?.quality)}],true)}
 const benchNames={overall:'Общий рекорд',economy:'Экономика',defense:'Оборона',war:'Военная эффективность'};
 function renderLeague(d){
  const l=d.league||{},cfg=d.config?.league,visible=!!(cfg||l.id);
- $('leaguePanel').hidden=!visible;if(!visible)return;
+ $('leaguePanel').hidden=!visible;if(!visible){for(const option of [...$('playmodel').options])if(option.value.startsWith('league:'))option.remove();return}
  const names={overall:'Универсальная',economy:'Экономика',defense:'Оборона',war:'Война'};
  set('leagueMode',(d.active_run&&cfg?'Сейчас: '+names[cfg.branch]:'Циклов лиги: '+num(l.cycles||0)));
  const changes=Object.entries(cfg?.changes||{}).map(([k,v])=>k+': '+v.base+' → '+v.effective);
- set('leagueFocus',cfg?'Фокус: '+cfg.focus.map(k=>names[k]).join(' + ')+' · '+(changes.join(' · ')||'Без изменения наград'):'');
+ set('leagueFocus',cfg?'Фокус: '+(cfg.focus||[]).map(k=>names[k]||k).join(' + ')+' · '+(changes.join(' · ')||'Без изменения наград'):'');
  function row(body,fields){const r=body.insertRow();for(const v of fields)r.insertCell().textContent=v;return r}
  const b=$('leagueBranches');b.replaceChildren();
  for(const [k,n] of Object.entries(names)){const v=l.branches?.[k];row(b,[n,num(v?.attempts||0),num(v?.stale||0),v?.head?.sha256?.slice(0,12)||'—',v?.best?.sha256?.slice(0,12)||'—'])}
@@ -264,62 +272,72 @@ function renderIntel(intel){
  for(let i=0;i<fields.length;i++){const row=body.insertRow();row.insertCell().textContent=fields[i];for(const slot of slots)row.insertCell().textContent=Number(intel.values[slot+i]||0).toFixed(3)}
 }
 $('intelPanel').addEventListener('toggle',()=>{if($('intelPanel').open)renderIntel(data?.live?.intelligence)});
-function history(rows){const el=$('history');el.replaceChildren();if(!rows.length){let r=el.insertRow(),c=r.insertCell();c.colSpan=9;c.className='muted';c.textContent='Завершённых циклов пока нет.';return}
- for(const h of rows.slice(-12).reverse()){const row=el.insertRow();const cells=[new Date(h.time).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}),num(h.total_ppo_games),[h.duel_wins,h.duel_losses,h.duel_ties].map(num).join(' / '),pct(h.duel_candidate_territory),pct(h.candidate_quality),pct(h.candidate_farm_density),pct(h.candidate_fortified_border),num(h.candidate_farms_built)+' / '+num(h.candidate_towers_built),h.experiment?(h.candidate_passed?'Эксперимент прошёл':'Эксперимент отклонён'):h.promoted?'Новая лучшая модель':h.league_rollback?'Откат ветки':h.league_branch?(h.league_improved?'Рекорд ветки':'Продолжение ветки')+' · '+(benchNames[h.league_branch]||h.league_branch):h.rollback_sha256?'Откат рабочей модели':h.fixed_pass===false?'Не прошла контроль':'Оставлена прежняя'];cells.forEach((v,i)=>{const c=row.insertCell();c.textContent=v;if(i===8)c.className=h.promoted?'ok':'no'})}}
+function history(rows){const el=$('history');el.replaceChildren();if(!rows.length){let r=el.insertRow(),c=r.insertCell();c.colSpan=10;c.className='muted';c.textContent='Завершённых циклов пока нет.';return}
+ for(const h of rows.slice(-12).reverse()){const row=el.insertRow();const cells=[new Date(h.time).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}),num(h.total_ppo_games),[h.duel_wins,h.duel_losses,h.duel_ties].map(num).join(' / '),pct(h.duel_candidate_territory),pct(h.candidate_quality),pct(h.candidate_farm_density),pct(h.candidate_fortified_border),num(h.candidate_farms_built)+' / '+num(h.candidate_towers_built),num(h.performance?.effective_games_per_hour),h.experiment?(h.candidate_passed?'Эксперимент прошёл':'Эксперимент отклонён'):h.promoted?'Новая лучшая модель':h.league_rollback?'Откат ветки':h.league_branch?(h.league_improved?'Рекорд ветки':'Продолжение ветки')+' · '+(benchNames[h.league_branch]||h.league_branch):h.rollback_sha256?'Откат рабочей модели':h.fixed_pass===false?'Не прошла контроль':'Оставлена прежняя'];cells.forEach((v,i)=>{const c=row.insertCell();c.textContent=v;if(i===9)c.className=h.promoted?'ok':'no'})}}
 function renderParallel(d){
- const p=d.parallel||{},visible=!!p.backend;
+ const p=d.parallel||{},visible=!!(p.backend||['cpu','cuda','auto'].includes(d.config?.backend));
  $('parallelPanel').hidden=!visible;if(!visible)return;
  const phases={startup:'Инициализация',rollout:'Сбор партий',optimization:'Обновление PPO',evaluation:'Контрольные матчи',paused:'Пауза',complete:'Завершено'};
- set('parallelMode','PyTorch · '+p.backend.toUpperCase()+(p.amp?' · AMP':p.tf32?' · TF32':' · FP32')+(p.resource_mode==='intensive'?' · интенсивный':''));
- set('parallelWorkers','Активны '+num(p.busy)+' / '+num(p.active_workers||p.workers)+' из '+num(p.workers)+' процессов');
- set('parallelPhase',phases[p.phase]||p.phase);
- set('parallelRate',num(p.games_per_hour)+' обучающих партий/ч');
- set('parallelSamples',num(p.samples_per_second)+' примеров PPO/с');
- set('parallelRam','Доступно RAM: '+num(p.available_ram_mib)+' МиБ'+(p.memory_limit<p.target_workers?' · ограничение RAM: '+num(p.memory_limit):''));
- const g=p.gpu||{};
- set('parallelGPU',g.name||'Вычисления на CPU');
- set('parallelVram',g.vram_total_mib?'VRAM '+num(g.vram_used_mib)+' / '+num(g.vram_total_mib)+' МиБ':'');
- set('parallelGpuLoad',g.utilization!=null?'GPU '+num(g.utilization)+'% · '+num(g.temperature)+'°C':'');
- set('parallelAdam',p.optimizer_restored?'Adam восстановлен':'Adam: новая сессия');
- const a=p.architecture||{};
- set('parallelArchitecture',a.format?'AYN'+a.format+' · ширина '+num(a.width)+' · '+num(a.parameters)+' параметров'+(p.inference?.requests?' · пакетный inference: '+num(p.inference.requests)+' запросов, средний пакет '+Number(p.inference.mean_batch).toFixed(2):' · локальный inference'):'');
- set('parallelKL',p.kl==null?'':'KL '+Number(p.kl).toFixed(4)+' · эпох PPO '+num(p.ppo_epochs));
- set('parallelClip',p.clip_fraction==null?'':'Clipping '+pct(p.clip_fraction));
- set('parallelPacket',p.rollout_target?'Пакет '+num(p.rollout_collected)+' / '+num(p.rollout_target)+' · обновлений '+num(p.rollout_packets):'');
- set('parallelDisk',p.rollout_target?'Данные пакета: '+num(p.rollout_mib)+' / '+num(p.rollout_max_mib)+' МиБ':'');
+ const fresh=d.parallel_fresh,legacy=!p.telemetry_version,f=p.performance||{},hw=p.hardware||{},g=p.gpu||{},inf=p.inference||{},cfg=d.config||{};
+ set('parallelMode','PyTorch · '+String(p.backend||cfg.backend||'—').toUpperCase()+(p.amp?' · AMP':p.tf32?' · TF32':' · FP32')+(p.resource_mode==='intensive'?' · интенсивный':'')+(legacy?' · старый формат':'')+(!fresh?' · сохранено':''));
+ set('parallelWorkers',(p.phase==='paused'&&fresh?'Заморожены ':'Активны ')+num(fresh?p.busy:0)+' / '+num(p.active_workers??p.workers)+' из '+num(p.workers)+' процессов');
+ set('parallelPhase',fresh?(phases[p.phase]||p.phase):d.running&&d.active_run?(p.phase==='complete'?'Сохранение результатов':'Ожидание свежих данных'):'Обучение не запущено');
+ set('parallelRate',legacy?'Средняя за цикл: '+num(p.games_per_hour)+' партий/ч':'Сбор (PPO и разогрев): '+num(f.recent_rollout_games_per_hour)+' /ч (окно '+dur(f.rollout_window_seconds)+')');
+ set('parallelSamples',legacy?num(p.samples_per_second)+' примеров PPO/с (средняя)':'Сбор примеров: '+num(f.recent_rollout_samples_per_second)+' /с');
+ set('parallelEffective',legacy?'':'PPO за время всего цикла: '+num(f.effective_games_per_hour)+' партий/ч');
+ set('parallelCollected',legacy?'':'Собрано PPO: '+num(f.collected_ppo_games)+' · сохранено: '+num(p.games)+' · разогрев: '+num(f.collected_warmup_games)+' · проверок: '+num(f.eval_completed));
+ set('parallelTiming',legacy?'':'Время цикла: '+dur(f.active_seconds)+' · сбор '+dur(f.phase_durations?.rollout??0)+' · PPO '+dur(f.phase_durations?.optimization??0)+' · проверки '+dur(f.phase_durations?.evaluation??0)+' · пауза '+dur(f.phase_durations?.paused??0));
+ set('parallelRam','Доступно RAM: '+num(hw.ram_available_mib??p.available_ram_mib)+(hw.ram_total_mib?' / '+num(hw.ram_total_mib):'')+' МиБ'+(p.memory_limit<p.target_workers?' · ограничение RAM: '+num(p.memory_limit):''));
+ set('parallelCPU',hw.cpu_percent!=null?'CPU системы: '+num(hw.cpu_percent)+'%':'');set('parallelSwap',hw.swap_total_mib!=null?'Swap: '+num(hw.swap_used_mib)+' / '+num(hw.swap_total_mib)+' МиБ':'');set('parallelFreeDisk',hw.disk_free_mib!=null?'Свободно на диске: '+num(Math.round(hw.disk_free_mib/1024*10)/10)+' ГиБ':'');
+ set('parallelConfig','Minibatch '+num(p.minibatch??cfg.minibatch)+' · эпох '+num(p.epochs??cfg.epochs)+' · пакет '+num(cfg.rollout_games));
+ set('parallelTune',Object.keys(p.autotune||{}).length?'Автоподбор: '+Object.entries(p.autotune).map(([k,v])=>k+' пр.: '+num(v)+' решений/с').join(' · '):'');
+ const gpuFresh=fresh&&(legacy||Number.isFinite(g.memory_sample_ms)&&d.now_ms-g.memory_sample_ms<7500),utilFresh=fresh&&(legacy||Number.isFinite(g.gpu_sample_ms)&&d.now_ms-g.gpu_sample_ms<7500);
+ set('parallelGPU',g.name||(p.backend==='cpu'?'Вычисления на CPU':'GPU: ожидание данных'));
+ set('parallelVram',g.vram_total_mib?'VRAM всего '+num(g.vram_used_mib)+' / '+num(g.vram_total_mib)+' МиБ'+(g.torch_reserved_mib!=null?' · PyTorch резерв '+num(g.torch_reserved_mib)+' / занято '+num(g.torch_allocated_mib)+' МиБ':'')+(!gpuFresh?' · снимок':''):'');
+ set('parallelGpuLoad',g.utilization!=null?'GPU '+num(g.utilization)+'% · '+num(g.temperature)+'°C'+(!utilFresh?' · снимок':''):'');
+ set('parallelAdam',p.optimizer_restored?'Adam восстановлен':p.backend?'Adam: новая сессия':'');
+ const a=p.architecture||cfg.architecture||{};
+ set('parallelArchitecture',a.format?'AYN'+a.format+' · ширина '+num(a.width)+' · '+num(a.parameters)+' параметров'+(inf.mode==='local'?' · локальный inference':inf.batch_limit?' · пакетный inference: '+num(inf.requests)+' запросов, средний пакет '+Number(inf.mean_batch||0).toFixed(2):''):'');
+ set('parallelKL',p.kl==null?'':'Последнее PPO: KL '+Number(p.kl).toFixed(4)+' · эпох '+num(p.ppo_epochs));set('parallelClip',p.clip_fraction==null?'':'Clipping '+pct(p.clip_fraction));
+ set('parallelPacket',p.rollout_target?'Пакет '+num(p.rollout_collected)+' / '+num(p.rollout_target)+' · проверенных обновлений '+num(p.rollout_packets):'');
+ set('parallelDisk',p.rollout_target?'Данные завершённых игр пакета: '+num(p.rollout_mib)+' / '+num(p.rollout_max_mib)+' МиБ'+(p.last_packet_mib!=null?' · предыдущий пакет '+num(p.last_packet_mib)+' МиБ':''):'');
  set('parallelOptimized',p.optimized_samples!=null?'Обработано PPO с повторными эпохами: '+num(p.optimized_samples):'');
- const inf=p.inference||{};
- set('parallelBatch',inf.requests?'GPU/CPU batch '+num(inf.peak_batch)+' / '+num(inf.batch_limit)+' · ожидание '+Number(inf.mean_wait_ms||0).toFixed(2)+' мс':'');
+ set('parallelBatch',inf.batch_limit?'Пиковый batch '+num(inf.peak_batch)+' / '+num(inf.batch_limit)+' · очередь '+Number(inf.mean_wait_ms||0).toFixed(2)+' мс · вычисление пакета '+Number(inf.mean_compute_ms||0).toFixed(2)+' мс · смешанных '+num(inf.mixed_batches):'');
+ let cur=0,total=0,label='—';
+ if(p.phase==='rollout'){cur=p.rollout_collected;total=p.rollout_target;label='Сбор пакета: '+num(cur)+' / '+num(total)}
+ else if(p.optimization_target>0){cur=p.optimization_samples;total=p.optimization_target;label='PPO: '+num(cur)+' / '+num(total)+' примеров (верхняя граница; возможна остановка по KL) · шагов '+num(p.optimization_steps)+' · '+num(p.optimization_samples_per_second)+' примеров/с'}
+ else if(p.phase==='evaluation'){cur=p.eval_collected;total=p.eval_target;label=(stages[p.eval_stage]||'Контроль')+': '+num(cur)+' / '+num(total)}
+ set('parallelWork',label);bar('parbar',total?100*cur/total:0);set('parallelAge',Number.isFinite(d.parallel_age_ms)?'Телеметрия: '+dur(Math.max(0,d.parallel_age_ms/1000))+' назад':'Телеметрия ещё не получена');
  const select=$('workerSelect'),old=Number(select.value)||0;
  if(select.options.length!==p.workers&&p.workers>0){select.replaceChildren();for(let i=0;i<p.workers;i++){const o=document.createElement('option');o.value=i;o.textContent='Процесс '+(i+1);select.append(o)}select.value=Math.min(old,p.workers-1)}
  const job=p.worker_states?.find(w=>w.id===Number(select.value))?.job;
- set('workerInfo',job?(stages[job.stage]||'Этап '+job.stage)+' · партия '+(job.index+1):'Последний снимок процесса');
+ set('workerInfo',job&&fresh?(stages[job.stage]||'Этап '+job.stage)+' · партия '+(job.index+1):d.live?'Последний снимок выбранного процесса':'У выбранного процесса нет снимка');
 }
 function render(d){
- data=d;renderParallel(d);const s=d.state||{},v=d.live,p=d.progress||{},active=!!d.active_run;
- const live=d.live_fresh&&active&&!d.play?.paused, status=d.play?.paused&&d.running?'Обучение на паузе':live?'В эфире':d.running?'Ожидание снимка':'Обучение не запущено';
+ if(!d.history)d.history=data?.history||[];data=d;renderParallel(d);const s=d.state||{},v=d.live,p=d.progress||{},active=!!d.active_run,par=d.parallel||{};
+ const live=d.live_fresh&&active&&!d.play?.paused, phaseName={startup:'Инициализация',rollout:'Сбор партий',optimization:'Обновление PPO',evaluation:'Проверка',paused:'Обучение на паузе',complete:'Сохранение результатов'},status=d.play?.paused&&d.running?'Обучение на паузе':live?'В эфире':d.running?(d.parallel_fresh?(phaseName[par.phase]||'Обучение'):'Ожидание снимка'):'Обучение не запущено';
  $('status').className='status '+(live?'live':d.running?'wait':'');set('statuslabel',status);
  set('statusdetail',d.running?(d.active_run?'Цикл '+(Number(s.completed_cycles||0)+1)+' · '+d.active_run:'Пауза между циклами'):'Последние сохранённые результаты');
- const currentGames=active?Math.max(p.ppo_games||0,v?.ppo_games||0):0,currentSamples=active?Math.max(p.ppo_samples||0,v?.ppo_samples||0):0;
- set('games',num((s.ppo_games||0)+currentGames));set('gamesdetail',active?'В текущем цикле: '+num(currentGames):'За всё время');
+ const parallel=!!par.backend,currentGames=active?(parallel?(p.ppo_games||0):Math.max(p.ppo_games||0,v?.ppo_games||0)):0,currentSamples=active?(parallel?(p.ppo_samples||0):Math.max(p.ppo_samples||0,v?.ppo_samples||0)):0;
+ set('games',num((s.ppo_games||0)+currentGames));set('gamesdetail',active?(d.running?'В текущем цикле (сохранено): ':'Ожидает восстановления: ')+num(currentGames)+(Number.isFinite(par.performance?.collected_ppo_games)?' · собрано '+num(par.performance.collected_ppo_games):''):'За всё время');
  set('samples',num((s.ppo_samples||0)+currentSamples));set('samplesdetail',active?'В текущем цикле: '+num(currentSamples):'Сохранённые обновления');
  set('cycles',num(s.completed_cycles||0));set('accepted','Принято (последние '+d.history.length+'): '+d.history.filter(x=>x.promoted).length);
- set('loss',Number.isFinite(v?.loss)?v.loss.toFixed(4):'—');set('lossdetail','Функция потерь PPO, не оценка силы');
+ const loss=parallel?par.loss:v?.loss;set('loss',Number.isFinite(loss)?loss.toFixed(4):'—');set('lossdetail','Средние потери политики последнего PPO, не оценка силы');
  set('champion','Лучшая модель: '+(s.champion_sha256?s.champion_sha256.slice(0,12)+'…':'—'));set('lastupdate','Обновлено: '+time(d.now_ms));
  if(!paused){
-  view=v;const key=(d.viewed_run||'')+':'+(view?.seed??'');if(mapKey!==key){mapKey=key;zoom=1;pan={x:0,y:0}}
-  $('mapempty').hidden=!!view?.cells?.length;if(!view?.cells?.length)$('mapempty').textContent=d.running?'Ожидание первой игровой партии…':'Ожидание снимка. Запусти обучение в отдельном терминале.';
+  view=v;const key=(d.viewed_run||'')+':'+(d.selected_worker??'java')+':'+(view?.seed??'');if(mapKey!==key){mapKey=key;zoom=1;pan={x:0,y:0}}
+  $('mapempty').hidden=!!view?.cells?.length;if(!view?.cells?.length)$('mapempty').textContent=d.running?'Ожидание снимка выбранного процесса…':'Ожидание снимка. Запусти обучение в отдельном терминале.';
   set('stage',view?(live?'':'Последний снимок · ')+(stages[view.stage]||'Этап '+view.stage):'—');
   set('match',view?'Партия '+num(view.match_index)+' / '+num(view.match_total):'Партия —');
   set('seed',view?'Seed '+view.seed:'Seed —');set('turn',view?'Ход государства '+(view.turn+1):'Ход —');
   set('round',view?'Раунд '+num(view.round)+' / '+num(view.round_limit):'Раунд —');
   set('decisions','Решений: '+num(view?.decisions)+' · выбор целей: '+num(view?.spatial_decisions)+' · действий: '+num(view?.executed_actions)+' · ошибок: '+num(view?.invalid_actions));set('snapshot',view?'Снимок '+time(view.timestamp_ms)+(live?'':' · сохранённый'):'Снимок —');
-  bar('roundbar',view?100*view.round/view.round_limit:0);nations(view);renderIntel(view?.intelligence);drawMap();
+  bar('roundbar',view?100*view.round/view.round_limit:0);const stamp=key+':'+(view?.timestamp_ms??'none')+':'+(view?.job_id??'');if(stamp!==lastMapStamp){lastMapStamp=stamp;nations(view);renderIntel(view?.intelligence);drawMap()}
  }
- const total=d.config?.games||v?.ppo_total;set('cycleprog','PPO в цикле '+num(active?currentGames:v?.ppo_games)+' / '+num(total));bar('gamebar',total?100*(active?currentGames:(v?.ppo_games||0))/total:0);
- history(d.history);renderBenchmark(d);renderLeague(d);charts();renderPlay(d.play||{});renderProfile(d);
+ const total=d.config?.games||v?.ppo_total,cycleGames=active?currentGames:(p.ppo_games??v?.ppo_games??0);set('cycleprog','PPO в цикле (сохранено) '+num(cycleGames)+' / '+num(total));bar('gamebar',total?100*cycleGames/total:0);
+ const hkey=d.history_revision||JSON.stringify(d.history);if(hkey!==historyDrawKey){historyDrawKey=hkey;history(d.history);charts()}const skey=JSON.stringify([hkey,d.benchmark,d.league,d.config?.league,d.active_run,!!d.play?.playing,!!d.play?.launching]);if(skey!==staticDrawKey){staticDrawKey=skey;renderBenchmark(d);renderLeague(d);charts()}renderPlay(d.play||{});renderProfile(d);
 }
-async function refresh(){if(document.hidden||requesting)return;requesting=true;try{const r=await fetch('/api/status?worker='+encodeURIComponent($('workerSelect').value),{cache:'no-store',signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error('HTTP '+r.status);render(await r.json())}catch(e){$('status').className='status wait';set('statuslabel','Нет связи');set('statusdetail','Локальный монитор недоступен. Последние данные сохранены на экране.')}finally{requesting=false}}
+async function refresh(){if(document.hidden||requesting)return;requesting=true;const wanted=$('workerSelect').value;try{const r=await fetch('/api/status?worker='+encodeURIComponent(wanted)+'&history_rev='+encodeURIComponent(data?.history_revision||''),{cache:'no-store',signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error('HTTP '+r.status);const next=await r.json();if(wanted===$('workerSelect').value)render(next)}catch(e){$('status').className='status wait';set('statuslabel','Нет связи');set('statusdetail','Локальный монитор недоступен. Последние данные сохранены на экране.')}finally{requesting=false}}
 $('workerSelect').onchange=()=>refresh();
 $('freeze').onclick=()=>{paused=!paused;$('freeze').textContent=paused?'Продолжить просмотр':'Пауза просмотра';$('freeze').setAttribute('aria-pressed',String(paused));if(!paused&&data)render(data)};
 $('reset').onclick=()=>{zoom=1;pan={x:0,y:0};drawMap()};
@@ -364,7 +382,7 @@ async function frameTick(){
  if(document.hidden||!playState.playing||!playState.frame||frameBusy)return;
  frameBusy=true;const session=playState.session;
  try{
-  const r=await fetch('/api/play/frame',{cache:'no-store',signal:AbortSignal.timeout(3000)});
+  const r=await fetch('/api/play/frame?session='+encodeURIComponent(session),{cache:'no-store',signal:AbortSignal.timeout(3000)});
   if(r.ok&&session===playState.session){const blob=await r.blob();const url=URL.createObjectURL(blob),old=frameURL;frameURL=url;$('gameimage').src=url;if(old)URL.revokeObjectURL(old)}
  }catch(e){}finally{frameBusy=false}
 }
@@ -372,7 +390,7 @@ function addEvent(t,p,x,y){if(events.length>=128){const i=events.findIndex(e=>e[
 async function flushInput(){
  if(inputBusy||!playState.playing||!events.length)return;
  inputBusy=true;let batch=events.splice(0,64);
- try{await action('input',{events:batch})}catch(e){error('Не удалось передать управление: '+e.message)}finally{inputBusy=false}
+ try{await action('input',{events:batch,session:playState.session})}catch(e){error('Не удалось передать управление: '+e.message)}finally{inputBusy=false}
 }
 const gi=$('gameimage');
 function coords(e){const r=gi.getBoundingClientRect();return [Math.max(0,Math.min(539,Math.floor((e.clientX-r.left)*540/r.width))),Math.max(0,Math.min(899,Math.floor((e.clientY-r.top)*900/r.height)))]}
@@ -406,14 +424,14 @@ let profileDirty=false,lastProfile='',editingName='balanced';
 function checks(id,values){for(const [v,label] of values){const l=document.createElement('label'),x=document.createElement('input');x.type='checkbox';x.value=v;l.append(x,label);$(id).append(l)}}
 checks('profileMaps',[[1,'Small'],[2,'Medium'],[4,'Big'],[9,'Huge'],[16,'Grand'],[36,'Vast'],[64,'World']]);
 checks('profileFactions',[2,3,4,5,6].map(n=>[n,String(n)]));
-for(const [key,name] of Object.entries(rewardNames)){const l=document.createElement('label'),i=document.createElement('input');l.textContent=name;i.type='number';i.id='rw_'+key;i.step=key==='farm_target'?'.01':'.1';i.min=key==='farm_target'?'.05':'0';i.max=key==='farm_target'?'.5':'10';l.append(i);$('rewardFields').append(l)}
-for(const [key,name] of Object.entries(eventNames)){const l=document.createElement("label"),i=document.createElement("input");l.textContent=(penaltyEvents.has(key)?"− ":"+ ")+name;i.type="number";i.id="ev_"+key;i.step=".005";i.min="0";i.max="10";l.append(i);$("eventFields").append(l)}
+for(const [key,name] of Object.entries(rewardNames)){const l=document.createElement('label'),i=document.createElement('input');l.textContent=name;i.type='number';i.id='rw_'+key;i.step='any';i.min=key==='farm_target'?'.05':'0';i.max=key==='farm_target'?'.5':'10';l.append(i);$('rewardFields').append(l)}
+for(const [key,name] of Object.entries(eventNames)){const l=document.createElement("label"),i=document.createElement("input");l.textContent=(penaltyEvents.has(key)?"− ":"+ ")+name;i.type="number";i.id="ev_"+key;i.step="any";i.min="0";i.max="10";l.append(i);$("eventFields").append(l)}
 function fillProfile(p){editingName=p.name;$('preset').value=p.name;$('profileRules').value=p.rules;$('profileOpponents').value=p.opponents;$('profileDip').checked=p.diplomacy;$('profileFog').checked=p.fog;$('profileExperiments').checked=!!p.auto_experiments;for(const [key,id] of Object.entries(fieldNames))$(id).value=p[key];for(const key of Object.keys(rewardNames))$('rw_'+key).value=p.reward[key];for(const key of Object.keys(eventNames))$('ev_'+key).value=p.events?.[key]??0;for(const [id,vs] of [['profileMaps',p.maps],['profileFactions',p.factions]])for(const el of $(id).querySelectorAll('input'))el.checked=vs.includes(Number(el.value))}
-function renderProfile(d){const active=d.active_run?d.config?.profile:null;set('activeProfile',active?(d.config.experiment?'Эксперимент ('+d.config.experiment_focus+'): ':'Текущий цикл: ')+active.name+' · '+(active.rules==='classic'?'обычные правила':active.rules)+' · дипломатия '+(active.diplomacy?'вкл.':'выкл.')+(JSON.stringify(active)!==JSON.stringify(d.profile)?' · новые настройки со следующего цикла':''):'Следующий запуск: '+(d.profile?.name||'—'));const raw=JSON.stringify(d.profile);if(d.profile&&!profileDirty&&raw!==lastProfile){fillProfile(d.profile);lastProfile=raw}if(d.profile_error)set('profileMessage',d.profile_error)}
+function renderProfile(d){const active=d.active_run?d.config?.profile:null;set('activeProfile',active?(d.config.experiment?'Эксперимент ('+d.config.experiment_focus+'): ':'Текущий цикл: ')+active.name+' · '+(active.rules==='classic'?'обычные правила':active.rules)+' · дипломатия '+(active.diplomacy?'вкл.':'выкл.')+(d.config.base_profile?JSON.stringify(d.config.base_profile)!==JSON.stringify(d.profile)?' · новые настройки со следующего цикла':'':!d.config.league&&!d.config.experiment&&JSON.stringify(active)!==JSON.stringify(d.profile)?' · новые настройки со следующего цикла':''):'Следующий запуск: '+(d.profile?.name||'—'));const raw=JSON.stringify(d.profile);if(d.profile&&!profileDirty&&raw!==lastProfile){fillProfile(d.profile);lastProfile=raw}if(d.profile_error)set('profileMessage',d.profile_error)}
 const profileBox=$('saveProfile').closest('details');
-profileBox.addEventListener('change',e=>{if(e.target.id!=='preset'){profileDirty=true;editingName='custom';set('profileMessage','Есть несохранённые изменения.')}});
+profileBox.addEventListener('input',e=>{if(e.target.id!=='preset'){profileDirty=true;editingName='custom';set('profileMessage','Есть несохранённые изменения.')}});
 $('loadPreset').onclick=()=>{const p=data?.presets?.[$('preset').value];if(!p)return;fillProfile({...p,...Object.fromEntries(Object.entries(fieldNames).map(([k,id])=>[k,Number($(id).value)||p[k]]))});profileDirty=true;set('profileMessage','Профиль загружен, нажми «Применить».')};
-$('saveProfile').onclick=async()=>{try{const p={name:editingName,rules:$('profileRules').value,opponents:$('profileOpponents').value,diplomacy:$('profileDip').checked,fog:$('profileFog').checked,auto_experiments:$('profileExperiments').checked,maps:[...$('profileMaps').querySelectorAll('input:checked')].map(e=>Number(e.value)),factions:[...$('profileFactions').querySelectorAll('input:checked')].map(e=>Number(e.value)),reward:{},events:{}};for(const [key,id] of Object.entries(fieldNames))p[key]=Number($(id).value);for(const key of Object.keys(rewardNames))p.reward[key]=Number($('rw_'+key).value);for(const key of Object.keys(eventNames))p.events[key]=Number($('ev_'+key).value);
+$('saveProfile').onclick=async()=>{try{for(const input of profileBox.querySelectorAll('input[type=number]')){if(!Number.isFinite(input.valueAsNumber)||!input.checkValidity()){input.reportValidity();throw Error('Проверь числовые поля: '+input.parentElement.textContent)}}const p={name:editingName,rules:$('profileRules').value,opponents:$('profileOpponents').value,diplomacy:$('profileDip').checked,fog:$('profileFog').checked,auto_experiments:$('profileExperiments').checked,maps:[...$('profileMaps').querySelectorAll('input:checked')].map(e=>Number(e.value)),factions:[...$('profileFactions').querySelectorAll('input:checked')].map(e=>Number(e.value)),reward:{},events:{}};for(const [key,id] of Object.entries(fieldNames))p[key]=Number($(id).value);for(const key of Object.keys(rewardNames))p.reward[key]=Number($('rw_'+key).value);for(const key of Object.keys(eventNames))p.events[key]=Number($('ev_'+key).value);
  const r=await fetch('/api/profile',{method:'POST',headers:{'Content-Type':'application/json','X-Antiyoy-Token':controlToken||''},body:JSON.stringify({profile:p})});const result=await r.json();if(!r.ok)throw Error(result.error||'HTTP '+r.status);profileDirty=false;lastProfile='';set('profileMessage','Сохранено. Вступит в силу со следующего цикла.');await refresh()}catch(e){set('profileMessage','Не удалось сохранить: '+e.message)}};
 refresh();setInterval(refresh,1000);
 </script>
