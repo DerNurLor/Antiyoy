@@ -53,10 +53,13 @@ def encode_ayn4(values):
 
 def read_model(path):
     data=Path(path).read_bytes()
-    version,width,count=formats.inspect(data)
+    version,width,count=formats.inspect(data,verify=False)
+    if zlib.crc32(data[16:-8])!=struct.unpack(">Q",data[-8:])[0]:raise ValueError("Invalid model checksum")
     if version in (2,3):
         data=formats.migrate_legacy(data);version,width,count=formats.inspect(data)
-    return version,width,np.frombuffer(data[16:-8],dtype=">f4").astype(np.float32)
+    values=np.frombuffer(data[16:-8],dtype=">f4").astype(np.float32)
+    if not np.isfinite(values).all():raise ValueError("Nonfinite model weights")
+    return version,width,values
 
 def encode_model(values,width):
     if width==64:return encode_ayn4(values)
@@ -170,8 +173,15 @@ def new_policy(width):
     return Policy() if width==64 else DeepPolicy(width)
 
 def load_policy(path):
-    version,width,_=read_model(path)
-    model=new_policy(width);model.import_weights(path)
+    version,width,values=read_model(path)
+    model=new_policy(width)
+    offset=0
+    with torch.no_grad():
+        for parameter in model.components():
+            n=parameter.numel()
+            parameter.copy_(torch.from_numpy(values[offset:offset+n].reshape(tuple(parameter.shape))))
+            offset+=n
+    if offset!=len(values):raise ValueError("Incorrect checkpoint parameter count")
     return model
 
 def random_checkpoint(path,width,seed):
@@ -281,6 +291,7 @@ class Optimizer:
         self.scaler = torch.amp.GradScaler("cuda", enabled=self.amp)
         self.last_loss = None
         self.last_kl=None;self.last_clip=None;self.last_epochs=0;self.last_optimized=0;self.last_steps=0
+        self.last_entropy=None;self.last_critic_mae=None;self.last_explained_variance=None
 
     def restore(self, path, model_sha):
         if not Path(path).is_file():
@@ -303,6 +314,27 @@ class Optimizer:
             os.fsync(f.fileno())
         os.replace(tmp, path)
 
+    @torch.inference_mode()
+    def behavior_kl(self,paths,max_per_head=256):
+        """Deterministic sample of stale *actual* behavior likelihoods, before PPO."""
+        total=0.;n=0
+        for path,kind in paths:
+            width=SIZES[kind];length=Path(path).stat().st_size
+            if length%(4*width):raise ValueError("Truncated prefetched experience")
+            count=length//(4*width)
+            if not count:continue
+            mm=np.memmap(path,dtype="<f4",mode="r",shape=(count,width))
+            idx=np.linspace(0,count-1,min(count,max_per_head),dtype=np.int64)
+            t=torch.from_numpy(np.array(mm[idx],dtype=np.float32)).to(self.device)
+            del mm
+            x,meta=t[:,:INPUTS],t[:,INPUTS:FIELDS]
+            mask=meta[:,0].long();action=meta[:,1].long();old=meta[:,2].clamp_min(1e-8)
+            candidates=t[:,FIELDS:].reshape(-1,CANDIDATES,FEATURES) if kind else None
+            logits,_=self.model(x,mask,candidates)
+            logratio=(F.log_softmax(logits,dim=-1).gather(1,action[:,None]).squeeze(1)-old.log()).clamp(-30,20)
+            total+=float((logratio.exp()-1-logratio).sum());n+=len(idx)
+        return total/n if n and math.isfinite(total) else None
+
     def train(self, data, on_step=lambda: None):
         if not data.total:
             return 0
@@ -310,6 +342,9 @@ class Optimizer:
         self.last_epochs=0;self.last_optimized=0;self.last_steps=0;stop=False
         for _ in range(self.epochs):
             epoch_kl=torch.zeros((),device=self.device);epoch_clip=torch.zeros((),device=self.device);epoch_seen=0
+            # Entropy is normalized by the number of legal choices. Critic error is
+            # measured against actual return targets, not a classification accuracy.
+            metrics=torch.zeros(6,device=self.device,dtype=torch.float64);metric_count=0
             step_count=0
             for count, heads in data.batches(self.minibatch, self.rng):
                 on_step()
@@ -335,6 +370,13 @@ class Optimizer:
                             epoch_seen+=len(array)
                     policy_loss = -torch.minimum(ratio*advantage, ratio.clamp(.8,1.2)*advantage)
                     entropy = -(prob*logp).sum(-1)
+                    with torch.no_grad():
+                        choices=(logits>-1e8).sum(-1).clamp_min(2)
+                        residual=(target-value).detach().double();target_d=target.double()
+                        metrics+=torch.stack(((entropy.detach()/choices.float().log()).double().sum(),
+                                  residual.abs().sum(),target_d.sum(),target_d.square().sum(),
+                                  residual.sum(),residual.square().sum())).double()
+                        metric_count+=len(array)
                     critic = .35*F.huber_loss(value,target,reduction="none",delta=4.)
                     loss = policy_loss + critic - (.012 if self.deep else .006)*entropy
                     if not kind:
@@ -361,6 +403,12 @@ class Optimizer:
                     if float(epoch_kl/max(1,epoch_seen))>.025:
                         stop=True;break
             self.last_epochs+=1
+            if metric_count:
+                ent,mae,y,y2,e,e2=(metrics/metric_count).cpu().tolist()
+                self.last_entropy=max(0.,min(1.,ent));self.last_critic_mae=mae
+                variance=max(0.,y2-y*y)
+                ev=1.-max(0.,e2-e*e)/variance if variance>1e-8 else None
+                self.last_explained_variance=ev if ev is not None and math.isfinite(ev) else None
             if self.deep:
                 self.last_kl=float(epoch_kl/max(1,epoch_seen));self.last_clip=float(epoch_clip/max(1,epoch_seen))
                 # Too large a change in policy means later passes over the same old

@@ -109,6 +109,50 @@ def storage_status(root):
     except (OSError,ValueError,TypeError):return None
 
 
+@lru_cache(maxsize=96)
+def diagnostic_file(path, rev):
+    return read_json(path,{},limit=16*1024*1024)
+
+
+def training_diagnostics(root, active):
+    """Bounded recent-run view. Full archives stay available in the JSON export."""
+    try:
+        names=sorted((p.name for p in (root/"runs").iterdir() if p.is_dir() and not p.is_symlink()),reverse=True)[:12]
+    except OSError:names=[]
+    if active and active not in names:names.insert(0,active)
+    out=[]
+    for name in names:
+        run=safe_run(root,name)
+        if not run:continue
+        def read(name):
+            path=run/name
+            return diagnostic_file(path,revision(path))
+        ppo=read("ppo-metrics.json").get("rows",[])
+        validation=read("validation.json").get("rows",[])
+        evaluations=read("evaluations.json").get("rows",[])
+        partial=read("evaluation-current.json")
+        if not (ppo or validation or evaluations or partial):continue
+        # Show latest validation/heldout candidate, never confuse a reference or
+        # historical rival with the learner. Partial validation explicitly marked.
+        candidate=next((x for x in reversed(evaluations) if x.get("stage")==3),None)
+        if not candidate:candidate=next((x for x in reversed(evaluations) if x.get("stage")==2),None)
+        if partial.get("stage")==2 and not partial.get("complete"):
+            scenarios=partial.get("scenarios",[]);source=dict(stage=2,complete=False,ppo_games=partial.get("ppo_games"),collected=partial.get("collected"),target=partial.get("target"),sha256=partial.get("sha256"))
+        elif candidate:
+            scenarios=candidate.get("metrics",{}).get("scenarios",[])
+            source=dict(stage=candidate.get("stage"),complete=True,ppo_games=candidate.get("ppo_games"),collected=candidate.get("metrics",{}).get("matches"),sha256=candidate.get("sha256"))
+        else:scenarios=[];source={}
+        compact=[]
+        for x in scenarios:
+            compact.append({k:x.get(k) for k in ("map_size","factions","matches","wins_by_territory","model_mean_territory","model_mean_quality","model_seats","model_survivors","model_mean_placement")})
+        vrows=[]
+        for x in validation[-128:]:
+            m=x.get("metrics",{})
+            vrows.append(dict(ppo_games=x.get("ppo_games"),sha256=x.get("sha256"),matches=m.get("matches"),wins=m.get("wins_by_territory"),quality=m.get("model_mean_quality"),survivors=m.get("model_survivors"),seats=m.get("model_seats")))
+        out.append(dict(run=name,ppo=ppo[-600:],validation=vrows,scenario_source=source,scenarios=compact))
+    return out
+
+
 def status(root, worker=0, history_rev=None, observe=True):
     now = int(time.time() * 1000)
     state = read_json(root / "state.json", {})
@@ -163,7 +207,7 @@ def status(root, worker=0, history_rev=None, observe=True):
     bench=read_json(root/"benchmarks"/suite/"index.json",{}) if benchmark.valid_id(suite) else {}
     league_suite=config.get("benchmark_id") if config.get("league") else suite
     league_data=read_json(root/"leagues"/league_suite/"index.json",{},limit=16*1024*1024) if benchmark.valid_id(league_suite) else {}
-    d=dict(storage=storage_status(root),league=league_data,parallel=parallel,parallel_fresh=parallel_fresh,parallel_age_ms=parallel_age,selected_worker=selected_worker,benchmark=bench,profile=profile,profile_error=profile_error,presets={name:profiles.preset(name) for name in profiles.WEIGHTS},now_ms=now, running=running, live_fresh=actual_live, state=state,
+    d=dict(diagnostics_runs=training_diagnostics(root,name),storage=storage_status(root),league=league_data,parallel=parallel,parallel_fresh=parallel_fresh,parallel_age_ms=parallel_age,selected_worker=selected_worker,benchmark=bench,profile=profile,profile_error=profile_error,presets={name:profiles.preset(name) for name in profiles.WEIGHTS},now_ms=now, running=running, live_fresh=actual_live, state=state,
                 active_run=active, viewed_run=name, config=config, progress=progress,live=live,history_revision=rev)
     if history_rev!=rev:d['history']=history
     return d

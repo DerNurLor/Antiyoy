@@ -347,7 +347,7 @@ def execute(cmd, env):
     try:
         return proc.wait()
     except KeyboardInterrupt:
-        print("\nStopping after the last saved four-game batch...", flush=True)
+        print("\nStopping; retaining the last committed PPO packet and evaluation results...", flush=True)
         try:
             os.killpg(proc.pid, signal.SIGINT)
         except ProcessLookupError:
@@ -537,7 +537,7 @@ def train(args):
                 "rounds": settings["rounds"], "validation_games": settings["validation"], "test_games": settings["test"],
                 "large_maps": any(x>=9 for x in settings["maps"]), "profile": settings,"base_profile":base_profile,
                 "league":league_config,"benchmark_id":suite,"benchmark_archive":archives,"experiment":experiment,"experiment_focus":focus,
-                "architecture":formats.details(run/"start-policy.bin"),"backend":args.backend,"workers":args.workers,"minibatch":args.minibatch,"epochs":args.epochs,"worker_heap":args.worker_heap,"rollout_games":args.rollout_games,"rollout_max_mib":args.rollout_max_mib,"resource_mode":args.resource_mode,"auto_worker_cap":args.auto_worker_cap,"ram_reserve_mib":args.ram_reserve_mib,"inference_batch":args.inference_batch,"inference_wait_ms":args.inference_wait_ms,"tf32":args.tf32})
+                "architecture":formats.details(run/"start-policy.bin"),"backend":args.backend,"workers":args.workers,"minibatch":args.minibatch,"epochs":args.epochs,"worker_heap":args.worker_heap,"rollout_games":args.rollout_games,"async_rollout":args.async_rollout,"rollout_max_mib":args.rollout_max_mib,"resource_mode":args.resource_mode,"auto_worker_cap":args.auto_worker_cap,"ram_reserve_mib":args.ram_reserve_mib,"inference_batch":args.inference_batch,"inference_wait_ms":args.inference_wait_ms,"tf32":args.tf32})
             state["active"] = name
             save_json(statefile, state)
             env = os.environ.copy()
@@ -560,6 +560,7 @@ def train(args):
                      "--resource-mode",args.resource_mode,"--auto-worker-cap",str(args.auto_worker_cap),"--ram-reserve-mib",str(args.ram_reserve_mib),
                      "--rollout-max-mib",str(args.rollout_max_mib),"--inference-batch",str(args.inference_batch),"--inference-wait-ms",str(args.inference_wait_ms),
                      "--minibatch",str(args.minibatch),"--epochs",str(args.epochs),"--gradle",args.gradle,"--max-minutes",str(args.max_minutes)]
+                if not args.async_rollout:cmd.append("--no-async-rollout")
                 if args.amp:cmd.append("--amp")
                 if args.tf32:cmd.append("--tf32")
             if not args.display:
@@ -605,6 +606,7 @@ def main():
     parser.add_argument("--backend",choices=("java","auto","cuda","cpu"),default="java",help="legacy Java or parallel PyTorch (auto selects CUDA if available)")
     parser.add_argument("--workers",type=int,default=0,help="parallel game JVMs; 0 = automatic CPU/RAM sizing")
     parser.add_argument("--worker-heap",default="768m",help="per-worker JVM heap, e.g. 768m")
+    parser.add_argument("--async-rollout",action=argparse.BooleanOptionalAction,default=True,help="bounded version-checked rollout lookahead (PyTorch)")
     parser.add_argument("--rollout-games",type=int,choices=resources.ROLLOUT_CHOICES,default=8,help="games per immutable PPO rollout packet")
     parser.add_argument("--rollout-max-mib",type=int,default=4096,help="soft maximum temporary rollout data, MiB")
     parser.add_argument("--resource-mode",choices=("balanced","intensive"),default="balanced",help="auto workers: physical-core estimate or logical cores")

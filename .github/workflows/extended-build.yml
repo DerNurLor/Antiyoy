@@ -152,6 +152,7 @@ jobs:
           python3 extended-build/tests/test_native_bootstrap.py
           python3 extended-build/tests/test_neural_league.py
           python3 extended-build/tests/test_resource_plan.py
+          python3 extended-build/tests/test_pipeline.py
           python3 extended-build/tests/test_monitor_metrics.py
           python3 extended-build/tests/test_monitor_export.py
           python3 extended-build/tests/test_training_storage.py

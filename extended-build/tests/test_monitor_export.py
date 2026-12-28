@@ -31,6 +31,10 @@ def test_export():
         write_json(old / "config.json", {"games": 384})
         write_json(old / "neural-training-report.json", {"strength": .4, "nested": {"control_token": "PRIVATE-TOKEN"}})
         write_json(old / "selection.json", {"chosen": "abc"})
+        write_json(old / "ppo-metrics.json", {"rows": [{"ppo_games": 64, "entropy": .8, "critic_mae": .15}]})
+        write_json(old / "validation.json", {"rows": [{"ppo_games":64,"metrics":{"matches":8,"wins_by_territory":2}}]})
+        write_json(old / "evaluation-current.json", {"stage":2,"ppo_games":128,"target":8,"collected":3,"complete":False,
+                    "scenarios":[{"map_size":1,"factions":2,"matches":3,"wins_by_territory":1}]})
         (old / "progress.json").write_text('{"bad":NaN}')
         write_json(run / "config.json", {"backend": "cuda", "minibatch": 2048})
         write_json(run / "progress.json", {"ppo_games": 64, "ppo_samples": 12345})
@@ -81,6 +85,10 @@ def test_export():
                 assert "history" not in data["status"]
                 assert data["metadata"]["initial-model.json"]["path"] == "$TRAINING_DIR/champion.bin"
                 assert len(data["runs"]) == 2
+                diag=next(r for r in data["status"]["diagnostics_runs"] if r["run"]=="old")
+                assert diag["ppo"][0]["entropy"]==.8 and diag["validation"][0]["matches"]==8
+                assert not diag["scenario_source"]["complete"] and diag["scenarios"][0]["matches"]==3
+                assert data["runs"][1]["evaluation-current.json"]["collected"]==3
                 assert data["runs"][1]["selection.json"]["chosen"] == "abc"
                 assert len(data["benchmarks"]) == len(data["leagues"]) == 2
                 for private in (token.encode(), str(root).encode(), b"PRIVATE-SECRET", b"PRIVATE-TOKEN",

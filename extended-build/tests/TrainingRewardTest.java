@@ -13,6 +13,14 @@ public class TrainingRewardTest {
         b=country();b.enemyArmy=5;b.enemyLand=35;check(r.combatReward(a,b)>0);
         b=country();b.land=20;a.army=5;b.army=1;check(r.combatReward(a,b)<0);
         check(r.terminal(a,true,2)>r.terminal(a,false,2));
+        TrainingReward.State good=country(),redundant=country(),exposed=country();
+        good.towers=3;good.usefulFortCoverage=12;good.fortifiedWeight=12;good.protectedWeight=12;good.farms=5;
+        redundant.towers=9;redundant.usefulFortCoverage=12;redundant.fortifiedWeight=12;redundant.protectedWeight=12;redundant.farms=5;
+        exposed.towers=3;exposed.usefulFortCoverage=12;exposed.fortifiedWeight=12;exposed.protectedWeight=12;exposed.farms=5;exposed.exposedFarmWeight=4;
+        check(r.potential(good)>r.potential(redundant));
+        check(r.potential(good)>r.potential(exposed));
+        check(TrainingReward.quality(good)==TrainingReward.quality(redundant));
+        check(TrainingReward.quality(good)==TrainingReward.quality(exposed));
         System.out.println("TRAINING REWARD TEST PASS");
     }
 }

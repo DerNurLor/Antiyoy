@@ -17,6 +17,7 @@ public final class TrainingReward {
         public int land,total,farms,towers,army,provinces,insolvent,enemyLand,enemyArmy;
         public long cash,profit,debt;
         public double borderWeight,fortifiedWeight,protectedWeight;
+        public double usefulFortCoverage,exposedFarmWeight;
         public State(int total){this.total=Math.max(1,total);}
         public double share(){return (double)land/total;}
         public double farmDensity(){return land<=0?0:(double)farms/land;}
@@ -31,6 +32,15 @@ public final class TrainingReward {
                    .28*Math.tanh((double)(cash-debt)/Math.max(15,land*5.0))-.85*insolvency());
         }
         public double defenses(){return scale()*(.70*fortified()+.30*protection());}
+        /** Marginal useful tower coverage, saturated per threatened hex; quiet/redundant
+         * towers dilute the reward. A defended farm is not penalized merely for being near a border. */
+        public double placement(){
+            if(land<=0)return 0;
+            double coverage=borderWeight>0?Math.min(1,usefulFortCoverage/borderWeight):0;
+            double efficiency=towers>0?Math.min(1,usefulFortCoverage/(towers*4.0)):0;
+            double exposed=farms>0?Math.min(1,exposedFarmWeight/farms):0;
+            return scale()*(.65*coverage+.35*efficiency-.5*exposed);
+        }
         public double armyReady(){
             if(land<=0)return 0;
             double solvency=1-insolvency(),income=profit>=0?1:Math.max(0,Math.min(1,(cash+profit*3.0)/Math.max(10,land*2.0)));
@@ -39,7 +49,7 @@ public final class TrainingReward {
     }
     public double potential(State s){
         if(s.land<=0)return -1;
-        return territory*s.share()+farms*s.development(farmTarget)+economy*s.economic()+defense*s.defenses()+military*s.armyReady();
+        return territory*s.share()+farms*s.development(farmTarget)+economy*s.economic()+defense*(s.defenses()+.45*s.placement())+military*s.armyReady();
     }
     /** Gains caused by our nation's actual turn, not losses suffered in wars between third parties. */
     public double combatReward(State before,State after){

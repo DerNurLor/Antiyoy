@@ -304,6 +304,7 @@ class Compactor:
             if name in recent or row.get('promoted') or row.get('candidate_sha256') in important or selected in keep:
                 self.seal(selected,'optimizers')
             else:self.remove(selected,keep)
+            for p in run.glob('pipeline-*.bin'):self.remove(p,keep)
             for name2 in ('start-optimizer.pt','frozen-ayn4.bin','imitation-ayn4.bin'):
                 self.remove(run/name2,keep)
             if completed and regular(candidate):

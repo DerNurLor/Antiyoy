@@ -178,21 +178,25 @@ public final class AiNeural extends AiStrategic {
             if(h.containsUnit())s.army+=h.unit.strength;
             if(h.objectInside==Obj.FARM)s.farms++;
             if(h.objectInside==Obj.TOWER||h.objectInside==Obj.STRONG_TOWER)s.towers++;
-            boolean hostile=false;int threat=2,fort=fortStrength(h);
+            boolean hostile=false;int threat=2,fort=fortStrength(h),natural=naturalDefense(h);
             for(int d=0;d<6;d++){
                 Hex n=h.getAdjacentHex(d);if(n==null||!n.active)continue;
-                if(n.fraction==f){fort=Math.max(fort,fortStrength(n));continue;}
+                if(n.fraction==f){fort=Math.max(fort,fortStrength(n));natural=Math.max(natural,naturalDefense(n));continue;}
                 if(n.fraction==GameRules.NEUTRAL_FRACTION||n.fraction<0)continue;
                 hostile=true;if(n.containsUnit())threat=Math.max(threat,Math.min(3,n.unit.strength));
             }
             if(hostile){
                 s.borderWeight+=threat;
                 s.fortifiedWeight+=Math.min(fort,threat);
-                s.protectedWeight+=Math.min(h.getDefenseNumber(),threat);
+                int defense=Math.max(fort,natural);
+                s.protectedWeight+=Math.min(defense,threat);
+                s.usefulFortCoverage+=Math.max(0,Math.min(fort,threat)-Math.min(natural,threat));
+                if(h.objectInside==Obj.FARM&&defense<threat)s.exposedFarmWeight+=1;
             }
         }
         return s;
     }
+    private static int naturalDefense(Hex h){return Math.max(h.objectInside==Obj.TOWN?1:0,h.containsUnit()?h.unit.strength:0);}
     private static int fortStrength(Hex h){return h.objectInside==Obj.STRONG_TOWER?3:h.objectInside==Obj.TOWER?2:0;}
     public static double score(GameController gc,int f){
         return NeuralRuntime.session==null?TrainingReward.balanced().potential(measure(gc,f)):

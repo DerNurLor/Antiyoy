@@ -70,7 +70,10 @@ def proof(root):
                 a[:,FIELDS:FIELDS+180]=c.numpy().reshape(-1)
             path=root/f"{device}-{kind}.bin";a.tofile(path);files.append((path,kind))
         opt=Optimizer(model,device,32,2,False,4)
+        kl=opt.behavior_kl(files);assert kl is not None and abs(kl)<1e-5,kl
         rollout=Rollouts(files);assert opt.train(rollout)==96;rollout.close()
+        assert 0<=opt.last_entropy<=1 and opt.last_critic_mae>=0
+        assert opt.last_explained_variance is None # identical return targets
         trained=root/f"{device}-trained.bin";sha=opt.model.export(trained)
         assert not np.array_equal(read_ayn4(model),read_ayn4(trained))
         adam=root/f"{device}.pt";opt.save(adam,sha)
@@ -133,6 +136,10 @@ def integration(root,seed):
                 tele=json.loads((run/"parallel.json").read_text());assert tele["telemetry_version"]==2 and tele["phase"]=="complete" and tele["rollout_mib"]==0
                 assert tele["performance"]["collected_ppo_games"]==8
                 assert r["fixed_candidate"]["matches"]==8 and r["fixed_reference"]["matches"]==8
+                assert sum(x["matches"] for x in r["fixed_candidate"]["scenarios"])==8
+                assert r["ppo_metrics"] and 0<=r["ppo_metrics"][-1]["entropy"]<=1
+                assert (run/"validation.json").is_file() and (run/"evaluations.json").is_file()
+                assert sum(r["training_scenarios"].values())==8
                 assert r["benchmark_id"]=="classic-v1-p8-r12" and h["backend"]=="cpu"
                 assert (run/"selected-optimizer.pt").is_file()
                 assert not list((run/"workers").glob("*/*-ayn4.bin")), "Worker checkpoint copies were not cleaned"

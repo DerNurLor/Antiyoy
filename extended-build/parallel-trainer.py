@@ -78,9 +78,19 @@ def merge_metrics(parts):
         for i,key in enumerate(("farm_density","fortified_border","economy","army_ready","quality","profit")):
             if i<4:out[prefix+"mean_"+key]=round(s[letter+"Stats"][i]/max(1,seats),6)
             out[prefix+"survivor_mean_"+key]=round(s[letter+"SurvivorStats"][i]/survivors,6) if survivors else None
+        if letter+"Placement" in s:
+            out[prefix+"mean_placement"]=round(s[letter+"Placement"]/max(1,seats),6)
         for key,item in (("farms","Farms"),("towers","Towers")):
             out[prefix+key+"_built_per_100_rounds"]=round(100*s[letter+item]/max(1,s[letter+"Rounds"]),4)
     return out
+
+def scenario_metrics(results):
+    groups=collections.defaultdict(list)
+    for row in results:
+        if "map_size" in row and "factions" in row:
+            groups[(row["map_size"],row["factions"])].append(row["metrics"])
+    return [dict(map_size=size,factions=factions,**merge_metrics(parts)) for (size,factions),parts in sorted(groups.items())]
+
 
 def objective(m):
     return m["wins_by_territory"]/m["matches"]+m["model_mean_territory"]-m["baseline_mean_territory"]+.65*(m["model_mean_quality"]-m["baseline_mean_quality"])
@@ -122,10 +132,13 @@ class Worker:
         result=read(self.path/"result.json")
         if not result or result.get("id")!=self.job["id"]:return None
         if result.get("stage")!=self.job["stage"]:raise ValueError("Worker phase mismatch")
+        if result.get("actor_id")!=self.job["actor_id"] or result.get("frozen_id")!=self.job["frozen_id"] or result.get("policy_version")!=self.job["policy_version"]:
+            raise ValueError("Worker policy identity mismatch")
         if result.get("invalid_actions")!=0:raise ValueError("Illegal neural action in rollout")
         job=self.job;self.job=None
         result["index"]=job["index"]
         result["worker"]=self.index
+        result["policy_version"]=job["policy_version"]
         result["paths"]=[(self.path/(job["id"]+"-"+head+".bin"),i) for i,head in enumerate(("family","spatial"))] if job["stage"]<2 else []
         return result
 
@@ -187,6 +200,14 @@ class Coordinator:
         self.league=self.config.get("league")
         self.opponent_rollouts=collections.Counter()
         self.optimizer_restored=False
+        self.policy_version=0
+        self.prefetch_indices=set()
+        self.prefetch_paths=[]
+        self.prefetch_replayed=0
+        self.prefetch_used=0
+        self.learning_metrics=[]
+        self.training_scenarios=collections.Counter();self.training_opponents=collections.Counter()
+        self.eval_history=[]
         self.opt_cls=Optimizer;self.digest=digest
 
     def check_deadline(self):
@@ -244,7 +265,10 @@ class Coordinator:
              optimization_target=self.optimization_target,optimization_samples=self.optimization_samples,optimization_steps=self.optimization_steps,optimization_samples_per_second=opt_rate,
              eval_stage=self.eval_stage,eval_target=self.eval_target,eval_collected=self.eval_collected,
              tf32=self.args.tf32 and self.device=="cuda",gpu=gpu,minibatch=self.args.minibatch,epochs=self.args.epochs,amp=self.args.amp and self.device=="cuda",
-             loss=self.last_loss,inference=self.inference.stats() if self.inference else {"mode":"local"},architecture=self.architecture,kl=opt.last_kl if opt else None,clip_fraction=opt.last_clip if opt else None,ppo_epochs=opt.last_epochs if opt else 0,optimizer_restored=self.optimizer_restored,worker_states=[dict(id=w.index,job=w.job and {k:w.job[k] for k in ("stage","index","id")}) for w in self.workers],performance=perf))
+             loss=self.last_loss,inference=self.inference.stats() if self.inference else {"mode":"local"},architecture=self.architecture,kl=opt.last_kl if opt else None,clip_fraction=opt.last_clip if opt else None,ppo_epochs=opt.last_epochs if opt else 0,optimizer_restored=self.optimizer_restored,policy_version=self.policy_version,prefetch_pending=len(self.prefetch_indices),
+             prefetch_used=self.prefetch_used,prefetch_replayed=self.prefetch_replayed,
+             entropy=opt.last_entropy if opt else None,critic_mae=opt.last_critic_mae if opt else None,
+             critic_explained_variance=opt.last_explained_variance if opt else None,worker_states=[dict(id=w.index,job=w.job and {k:w.job[k] for k in ("stage","index","id")}) for w in self.workers],performance=perf))
     def pause_if_needed(self):
         self.check_deadline()
         request=self.root/".play-pause"
@@ -302,7 +326,7 @@ class Coordinator:
             if time.monotonic()>deadline:raise TimeoutError("Game workers did not initialize")
             self.pause_if_needed();time.sleep(.12)
         for w in self.workers:
-            if read(w.path/"ready.json",{}).get("protocol")!=1:raise ValueError("Worker protocol mismatch")
+            if read(w.path/"ready.json",{}).get("protocol")!=2:raise ValueError("Worker protocol mismatch")
         self.last_model=self.run/"workers/0/start-ayn4.bin"
         self.reference=self.run/"workers/0/reference-ayn4.bin"
         self.initial=self.run/"workers/0/initial-ayn4.bin"
@@ -320,17 +344,19 @@ class Coordinator:
         self.optimizer.save(self.run/"progress-optimizer.pt",sha)
         self.last_model=self.run/"progress-policy.bin"
         save(self.run/"progress.json",dict(teacher_games=self.warmup,ppo_games=self.games,teacher_samples=0,
-                 ppo_samples=self.total_samples,optimized_samples=self.optimized_samples,rollout_packets=len(self.rollout_packets),seed=self.config["seed"],model_sha256=sha,backend=self.device))
+                 ppo_samples=self.total_samples,optimized_samples=self.optimized_samples,rollout_packets=len(self.rollout_packets),seed=self.config["seed"],model_sha256=sha,backend=self.device,policy_version=self.policy_version,training_scenarios=dict(self.training_scenarios),training_opponents=dict(self.training_opponents)))
 
-    def matches(self,stage,indices,actor,frozen,frozen_by_index=None):
+    def matches(self,stage,indices,actor,frozen,frozen_by_index=None,next_indices=(),next_mapping=None):
         self.set_phase("rollout" if stage<2 else "evaluation")
+        indices=list(indices);current=set(indices)
         if stage>=2:self.eval_stage=stage;self.eval_target=len(indices);self.eval_collected=0
-        jobs=collections.deque(indices);results=[]
-        # Hash each immutable actor exactly once per packet. More than one
-        # opponent may be dispatched concurrently without changing the learner.
-        mapping=frozen_by_index or {}
-        model_ids={}
-        for path in dict.fromkeys([actor,frozen,*mapping.values()]):
+        if self.prefetch_indices and (stage!=1 or not self.prefetch_indices.issubset(current)):
+            raise ValueError("Prefetch crossed an evaluation boundary")
+        previous=set(self.prefetch_indices)
+        jobs=collections.deque(k for k in indices if k not in previous)
+        results=[];next_jobs=collections.deque(next_indices);new_prefetch=set()
+        mapping=frozen_by_index or {};next_mapping=next_mapping or {};model_ids={}
+        for path in dict.fromkeys([actor,frozen,*mapping.values(),*next_mapping.values()]):
             sha=self.digest(path);model_ids[path]=sha
             if self.inference:self.inference.register(path,sha)
         if stage<2:
@@ -338,58 +364,112 @@ class Coordinator:
             if free<1024*1048576:raise RuntimeError("Less than 1 GiB free disk space for rollout files")
             disk_limit=min(self.args.rollout_max_mib*1048576,free-512*1048576)
             self.rollout_target=len(indices);self.rollout_collected=0;self.rollout_bytes=0;disk_free=free;disk_checked=0.
-        while jobs or any(w.job is not None for w in self.workers):
-            self.pause_if_needed()
-            now=time.monotonic()
+        else:disk_limit=0
+        drained=False;prefetch_actor=None;prefetch_frozen=None;prefetch_limit=min(self.max_workers,max(0,len(indices)//4))
+        # Immutable checkpoint copies survive progress-policy.bin replacement. They are
+        # retained only until every prefetched match has returned/replayed.
+        old_paths=self.prefetch_paths;self.prefetch_paths=[]
+        def dispatch(w,k,a,opponent,version):
+            self.serial+=1
+            w.dispatch(dict(id=str(self.serial),stage=stage,index=k,actor=str(a),frozen=str(opponent),
+                            actor_id=model_ids[a],frozen_id=model_ids[opponent],policy_version=version,
+                            ppo_games=self.games,match_total=self.settings["games"] if stage==1 else self.settings["teacher_games"] if stage==0 else len(indices)))
+        def accept(result):
+            results.append(result);self.n_results+=1;self.metrics.result(stage,result.get("samples",0))
+            for k in ("decisions","spatial_decisions","executed_actions","invalid_actions","neural_end_turns","safety_stops"):
+                self.totals[k]+=result[k]
+            if stage<2:
+                self.events.update(result["events"])
+                self.training_scenarios[f'{result.get("map_size",0)}:{result.get("factions",0)}']+=1
+                self.training_opponents[str(result.get("opponent_difficulty",-1))]+=1
+                self.totals["teacher_turns" if stage==0 else "ppo_turns"]+=result["turns"]
+                self.rollout_collected=len(results)
+                self.rollout_bytes+=sum(path.stat().st_size for path,_ in result["paths"])
+            else:
+                self.completed_evals+=1;self.eval_collected+=1
+                # Preserve even an interrupted validation, without treating partial
+                # results as eligible for selection or promotion.
+                save(self.run/"evaluation-current.json",dict(stage=stage,ppo_games=self.games,sha256=model_ids[actor],
+                     target=len(indices),collected=len(results),complete=len(results)==len(indices),
+                     metrics=merge_metrics([r["metrics"] for r in results]),scenarios=scenario_metrics(results)))
+        while jobs or previous or any(w.job is not None and w.job["index"] in current for w in self.workers):
+            self.pause_if_needed();now=time.monotonic()
             if now-self.last_memory_check>=.5:
                 self.last_memory_check=now;self.available_memory=memory_mib()
                 self.guard.update(self.available_memory,now)
             if stage<2 and now-disk_checked>=.5:
                 disk_checked=now;disk_free=shutil.disk_usage(self.run).free
-            # Finish active games; a soft disk/RAM admission limit never kills
-            # running game simulations or discards completed trajectories.
             for w in self.workers:
-                result=w.poll()
+                # A lookahead match belongs to the NEXT call. It may keep running while
+                # the optimizer is working, but cannot enter the current rollout.
+                result=w.poll() if w.job is None or w.job["index"] in current else None
                 if result:
-                    results.append(result);self.n_results+=1;self.metrics.result(stage,result.get("samples",0))
-                    for k in ("decisions","spatial_decisions","executed_actions","invalid_actions","neural_end_turns","safety_stops"):
-                        self.totals[k]+=result[k]
-                    if stage<2:
-                        self.events.update(result["events"])
-                        self.totals["teacher_turns" if stage==0 else "ppo_turns"]+=result["turns"]
-                        self.rollout_collected=len(results)
-                        self.rollout_bytes+=sum(path.stat().st_size for path,_ in result["paths"])
-                    else:self.completed_evals+=1;self.eval_collected+=1
-                if stage<2 and jobs and (self.rollout_bytes>=disk_limit or disk_free<512*1048576):
+                    index=result["index"];version=result["policy_version"]
+                    if index in previous:
+                        previous.remove(index)
+                        if version!=self.policy_version-1:raise ValueError("Prefetch policy lag exceeded")
+                        # Sample actual behavior likelihoods before accepting stale experience.
+                        kl=self.optimizer.behavior_kl(result["paths"])
+                        if kl is None or kl>.012:
+                            for path,_ in result["paths"]:path.unlink(missing_ok=True)
+                            jobs.appendleft(index);self.prefetch_replayed+=1
+                        else:
+                            self.prefetch_used+=1;accept(result)
+                    else:
+                        if version!=self.policy_version:raise ValueError("Unexpected rollout policy version")
+                        accept(result)
+                if stage<2 and jobs and not previous and not self.prefetch_indices and (self.rollout_bytes>=disk_limit or disk_free<512*1048576):
                     if results or any(x.job is not None for x in self.workers):
-                        print(f"Rollout disk limit: draining {sum(x.job is not None for x in self.workers)} active matches",flush=True)
-                        jobs.clear()
+                        jobs.clear();drained=True;next_jobs.clear()
                     else:raise RuntimeError("Not enough disk space for a rollout")
-                if w.job is None and jobs and sum(x.job is not None for x in self.workers)<min(self.active_workers,self.guard.limit):
-                    if self.available_memory<512 and any(x.job is not None for x in self.workers):continue
-                    self.serial+=1;k=jobs.popleft();opponent=mapping.get(k,frozen)
-                    w.dispatch(dict(id=str(self.serial),stage=stage,index=k,actor=str(actor),frozen=str(opponent),
-                                    actor_id=model_ids[actor],frozen_id=model_ids[opponent],ppo_games=self.games,match_total=(self.settings["games"] if stage==1 else self.settings["teacher_games"] if stage==0 else len(indices))))
+                if stage<2 and disk_free<512*1048576 and jobs and self.prefetch_indices:
+                    raise RuntimeError("Insufficient disk space for pipelined rollout; committed checkpoint retained")
+                if w.job is not None or sum(x.job is not None for x in self.workers)>=min(self.active_workers,self.guard.limit):continue
+                if self.available_memory<512 and any(x.job is not None for x in self.workers):continue
+                if jobs:
+                    k=jobs.popleft();dispatch(w,k,actor,mapping.get(k,frozen),self.policy_version)
+                elif (stage==1 and next_jobs and not drained and len(new_prefetch)<prefetch_limit
+                      and self.args.async_rollout and not previous and self.rollout_bytes<disk_limit*.75 and disk_free>=1024*1048576
+                      and any(x.job is not None and x.job["index"] in current for x in self.workers)):
+                    if prefetch_actor is None:
+                        prefetch_actor=self.run/f"pipeline-{self.policy_version}-actor.bin"
+                        prefetch_frozen=self.run/f"pipeline-{self.policy_version}-frozen.bin"
+                        for src,dst in ((actor,prefetch_actor),(frozen,prefetch_frozen)):
+                            shutil.copyfile(src,dst);model_ids[dst]=model_ids[src];self.prefetch_paths.append(dst)
+                    k=next_jobs.popleft();new_prefetch.add(k)
+                    dispatch(w,k,prefetch_actor,next_mapping.get(k,prefetch_frozen),self.policy_version)
             self.peak_workers=max(self.peak_workers,sum(w.job is not None for w in self.workers))
-            self.telemetry();time.sleep(.025)
+            self.telemetry();time.sleep(.012)
+        for path in old_paths:path.unlink(missing_ok=True)
+        self.prefetch_indices=new_prefetch
         return sorted(results,key=lambda r:r["index"])
 
-    def update(self,stage,start,count):
-        from torch_policy import Rollouts
-        tune=stage==1 and bool(self.tune_levels) and count>=self.max_workers
-        if tune:self.active_workers=self.tune_levels[0]
-        began=time.monotonic();paused_before=self.paused_time
-        frozen=self.frozen;mapping={};opponents={}
+    def opponent_mapping(self,stage,indices):
+        mapping={};opponents={}
         if stage==1 and self.league:
             pool=self.league["pool"]
-            for k,slot in resources.opponent_slots(range(start,start+count),len(pool)).items():
+            for k,slot in resources.opponent_slots(indices,len(pool)).items():
                 if slot:
                     opponent=pool[slot-1];path=self.root/opponent["path"]
                     if path not in opponents:
                         if self.digest(path)!=opponent["sha256"]:raise ValueError("League opponent changed")
                         opponents[path]=opponent["sha256"]
                     mapping[k]=path
-        results=self.matches(stage,range(start,start+count),self.last_model,frozen,mapping)
+        return mapping,opponents
+
+    def update(self,stage,start,count):
+        from torch_policy import Rollouts
+        tune=stage==1 and bool(self.tune_levels) and count>=self.max_workers
+        if tune:self.active_workers=self.tune_levels[0]
+        began=time.monotonic();paused_before=self.paused_time
+        frozen=self.frozen
+        mapping,opponents=self.opponent_mapping(stage,range(start,start+count))
+        # One-packet lookahead only between validation checkpoints; no stale eval jobs.
+        total=self.settings["games"];boundary=max(8,self.args.rollout_games,total//16*4)
+        limit=min(total,((start//boundary)+1)*boundary)
+        next_indices=range(start+count,min(limit,start+count+self.args.rollout_games)) if stage==1 and not tune else range(0)
+        next_mapping,_=self.opponent_mapping(stage,next_indices)
+        results=self.matches(stage,range(start,start+count),self.last_model,frozen,mapping,next_indices,next_mapping)
         actual=len(results)
         if actual<=0:raise ValueError("Empty rollout packet")
         if [r["index"] for r in results]!=list(range(start,start+actual)):raise ValueError("Noncontiguous rollout packet")
@@ -422,7 +502,13 @@ class Coordinator:
                                          optimized=self.optimizer.last_optimized if samples else 0,mib=round(self.rollout_bytes/1048576,2)))
         self.optimization_samples=self.optimizer.last_optimized;self.optimization_steps=self.optimizer.last_steps;self.optimization_target=0
         self.last_packet_mib=round(self.rollout_bytes/1048576,1);self.rollout_bytes=0
+        self.policy_version+=1
         self.progress()
+        self.learning_metrics.append(dict(ppo_games=self.games,teacher_games=self.warmup,policy_version=self.policy_version,
+             model_sha256=self.digest(self.last_model),entropy=self.optimizer.last_entropy,critic_mae=self.optimizer.last_critic_mae,
+             critic_explained_variance=self.optimizer.last_explained_variance,kl=self.optimizer.last_kl,clip_fraction=self.optimizer.last_clip,
+             samples=samples,lagged_matches=sum(r["policy_version"]<self.policy_version-1 for r in results)))
+        save(self.run/"ppo-metrics.json",{"rows":self.learning_metrics})
         # The self-play opponent remains frozen within the entire packet.
         # With the historical 4-game configuration, retain the 8-game cadence.
         if stage==1 and (self.args.rollout_games>=8 or self.games//8!=start//8):shutil.copyfile(self.last_model,self.frozen)
@@ -430,7 +516,12 @@ class Coordinator:
         print(f"PARALLEL PPO games={self.games} warmup={self.warmup} packet={actual}/{count} samples={self.samples} loss={self.last_loss}",flush=True)
 
     def evaluate(self,stage,count,actor,frozen=None):
-        return merge_metrics([r["metrics"] for r in self.matches(stage,range(count),actor,frozen or self.frozen)])
+        results=self.matches(stage,range(count),actor,frozen or self.frozen)
+        m=merge_metrics([r["metrics"] for r in results])
+        m["scenarios"]=scenario_metrics(results)
+        self.eval_history.append(dict(stage=stage,ppo_games=self.games,sha256=self.digest(actor),metrics=m))
+        save(self.run/"evaluations.json",{"rows":self.eval_history})
+        return m
 
     def run_cycle(self):
         from torch_policy import read_model
@@ -448,7 +539,8 @@ class Coordinator:
             self.update(1,self.games,resources.next_rollout(self.games,total,checkpoint,self.args.rollout_games))
             if self.games%checkpoint==0 or self.games==total:
                 m=self.evaluate(2,self.settings["validation"],self.last_model)
-                validations.append(dict(ppo_games=self.games,metrics=m))
+                validations.append(dict(ppo_games=self.games,metrics=m,sha256=self.digest(self.last_model)))
+                save(self.run/"validation.json",{"rows":validations})
                 score=objective(m)
                 if self.league:
                     path=self.run/"checkpoints"/("at-%d.bin"%self.games)
@@ -520,7 +612,7 @@ class Coordinator:
             benchmark_id=suite,fixed_candidate=fixed_c,fixed_reference=fixed_r,fixed_archive=archives,
             seed_override=self.config["seed"],round_limit=self.settings["rounds"],large_maps=self.config["large_maps"])
         report["inference"]=self.inference.stats() if self.inference else {"mode":"local"}
-        report.update(rollout_packets=self.rollout_packets,optimized_samples=self.optimized_samples,resource_mode=self.args.resource_mode,tf32=self.args.tf32 and self.device=="cuda",performance=self.metrics.snapshot(),minibatch=self.args.minibatch,epochs=self.args.epochs,rollout_games=self.args.rollout_games)
+        report.update(training_scenarios=dict(self.training_scenarios),training_opponents=dict(self.training_opponents),ppo_metrics=self.learning_metrics,prefetch_used=self.prefetch_used,prefetch_replayed=self.prefetch_replayed,rollout_packets=self.rollout_packets,optimized_samples=self.optimized_samples,resource_mode=self.args.resource_mode,tf32=self.args.tf32 and self.device=="cuda",performance=self.metrics.snapshot(),minibatch=self.args.minibatch,epochs=self.args.epochs,rollout_games=self.args.rollout_games)
         if self.league:report.update(league_shortlist=shortlist,league_matches=league_matches,league_rollout_opponents=dict(self.opponent_rollouts))
         save(self.run/"neural-training-report.json",report)
         self.set_phase("complete");self.telemetry(True)
@@ -543,6 +635,7 @@ class Coordinator:
             p,_=self.gpu_probe
             if p.poll() is None:p.kill()
             p.communicate()
+        for path in self.run.glob("pipeline-*.bin"):path.unlink(missing_ok=True)
         shutil.rmtree(self.run/"native-lwjgl",ignore_errors=True)
 
 def main():
@@ -551,6 +644,7 @@ def main():
     parser.add_argument("--backend",choices=("cpu","cuda","auto"),required=True)
     parser.add_argument("--workers",type=int,default=0)
     parser.add_argument("--worker-heap",default="768m")
+    parser.add_argument("--async-rollout",action=argparse.BooleanOptionalAction,default=True)
     parser.add_argument("--rollout-games",type=int,choices=resources.ROLLOUT_CHOICES,default=8)
     parser.add_argument("--rollout-max-mib",type=int,default=4096)
     parser.add_argument("--resource-mode",choices=("balanced","intensive"),default="balanced")

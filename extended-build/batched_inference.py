@@ -50,11 +50,14 @@ class InferenceServer:
     def register(self,path,sha=None):
         sha=sha or digest(path)
         with self.lock:
-            if sha not in self.models:
-                model=load_policy(path).to(self.device).eval()
-                self.models[sha]=model
+            if sha in self.models:
+                self.models.move_to_end(sha);return sha
+        model=load_policy(path).to(self.device).eval()
+        with self.lock:
+            self.models[sha]=model
             self.models.move_to_end(sha)
-            while len(self.models)>8:self.models.popitem(last=False)
+            # At most two in-flight actors, two frozen actors and three rivals.
+            while len(self.models)>12:self.models.popitem(last=False)
         return sha
     def accept(self):
         while not self.closed.is_set():
@@ -103,9 +106,13 @@ class InferenceServer:
                 try:
                     with self.lock:model=self.models[key]
                     with torch.inference_mode():
-                        x=torch.from_numpy(np.stack([r.x for r in items])).to(self.device)
-                        masks=torch.tensor([r.mask for r in items],device=self.device,dtype=torch.long)
-                        temps=torch.tensor([r.temp for r in items],device=self.device)[:,None]
+                        host=np.empty((len(items),INPUTS+2),dtype=np.float32)
+                        for i,r in enumerate(items):
+                            host[i,:INPUTS]=r.x;host[i,INPUTS]=r.mask;host[i,INPUTS+1]=r.temp
+                        tensor=torch.from_numpy(host).to(self.device)
+                        x=tensor[:,:INPUTS].contiguous()
+                        masks=tensor[:,INPUTS].long()
+                        temps=tensor[:,INPUTS+1:]
                         # Encode every request for this checkpoint together, even
                         # when some ask for actions and others for spatial targets.
                         encoded=model.encode(x)
