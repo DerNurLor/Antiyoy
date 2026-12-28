@@ -10,6 +10,7 @@ import socket
 import struct
 import zlib
 import shutil
+import threading
 import numpy as np
 HERE=pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(HERE))
@@ -98,9 +99,17 @@ def proof(root,source,torch_test=True):
         print("AYN5 PYTORCH PPO, ADAM AND EXPORT TO JAVA PASS",width,flush=True)
     if torch_test:
         from batched_inference import InferenceServer,HEADER,RESPONSE,receive
-        from torch_policy import load_policy
+        from torch_policy import load_policy,grow_checkpoint
         import torch
-        path=root/"trained-256.bin";srv=InferenceServer("cpu",4,.3)
+        source=root/"trained-256.bin";grown=root/"grown-1024.bin"
+        grow_checkpoint(source,grown,1024,173)
+        old,new=load_policy(source),load_policy(grown)
+        x,c=fixture();x=torch.from_numpy(x[None]);c=torch.from_numpy(c[None])
+        for mask,candidates in ((torch.tensor([37]),None),(torch.tensor([7]),c)):
+            a,v=old(x,mask,candidates);b,w=new(x,mask,candidates)
+            assert torch.allclose(a,b,rtol=3e-5,atol=3e-6) and torch.allclose(v,w,rtol=3e-5,atol=3e-6)
+        print("FUNCTION-PRESERVING AYN5 GROWTH 256 TO 1024 PASS",flush=True)
+        path=root/"trained-256.bin";srv=InferenceServer("cpu",4,50.)
         try:
             sha=srv.register(path);x,c=fixture();model=load_policy(path)
             s=socket.socket(socket.AF_UNIX);s.connect(srv.path)
@@ -114,6 +123,19 @@ def proof(root,source,torch_test=True):
                     assert status==0 and abs(val-expected.item())<2e-6
                     assert np.allclose(prob[:logits.shape[1]],logits.softmax(-1).detach().numpy()[0],atol=2e-6)
                 assert srv.stats()["requests"]==2
+            # Simultaneous family and spatial requests must share a single encode.
+            barrier=threading.Barrier(2);responses=[]
+            def simultaneous(mask,candidates):
+                with socket.socket(socket.AF_UNIX) as sock:
+                    sock.connect(srv.path);n=0 if candidates is None else len(candidates)
+                    data=x if n==0 else np.concatenate((x,candidates.reshape(-1)))
+                    barrier.wait()
+                    sock.sendall(HEADER.pack(bytes.fromhex(sha),mask,n,1.)+data.astype(">f4").tobytes())
+                    responses.append(RESPONSE.unpack(receive(sock,RESPONSE.size))[0])
+            threads=[threading.Thread(target=simultaneous,args=(37,None)),threading.Thread(target=simultaneous,args=(7,c))]
+            for t in threads:t.start()
+            for t in threads:t.join(5)
+            assert responses==[0,0] and srv.stats()["mixed_batches"]>=1
         finally:srv.close()
         print("PRIVATE BATCHED INFERENCE PROTOCOL PASS",flush=True)
 
@@ -121,20 +143,23 @@ def integration(root,rival):
     # A real random AYN5 compact learner, mixed with previous AYN4 model.
     cmd=[sys.executable,str(HERE/"train-forever.py"),"--data-dir",str(root),"--backend","cpu","--architecture","compact",
          "--fresh-model","--model-seed","5157","--cycles","1","--workers","2","--worker-heap","512m",
-         "--minibatch","128","--epochs","1","--games","8","--teacher-games","0","--rounds","12","--validation","8","--test","8",
+         "--minibatch","128","--epochs","1","--games","32","--rollout-games","32","--teacher-games","0","--rounds","12","--validation","8","--test","8",
          "--benchmark-games","8","--benchmark-rounds","12","--nice","0","--league","--shortlist","1","--league-games","4",
          "--league-rival",str(rival),"--inference","batched"]
     subprocess.run(cmd,check=True,timeout=600)
-    state=json.loads((root/"state.json").read_text());assert state["ppo_games"]==8
+    state=json.loads((root/"state.json").read_text());assert state["ppo_games"]==32
     runs=list((root/"runs").iterdir());assert len(runs)==1
     run=runs[0];report=json.loads((run/"neural-training-report.json").read_text())
     assert report["model_format"]==5 and report["model_width"]==128 and report["parameters"]==model_format.deep_weights(128)
     assert report["invalid_actions"]==0 and report["ppo_samples"]>100 and report["spatial_decisions"]>0
     assert report["inference"]["requests"]>0 and report["inference"]["batches"]>0
+    assert len(report["rollout_packets"])==1 and report["rollout_packets"][0]["games"]==32
+    assert report["optimized_samples"]>0
     sha=hashlib.sha256(rival.read_bytes()).hexdigest()
     assert any(x["opponent"]==sha for x in report["league_matches"])
+    assert report["league_rollout_opponents"].get(sha,0)>0
     assert (root/"initial-policy.bin").read_bytes()[:4]==b"AYN5" and (run/"neural-policy.bin").read_bytes()[:4]==b"AYN5"
-    print("REAL AYN5 RANDOM START, PPO, AYN4 RIVAL AND BATCHED INFERENCE PASS",flush=True)
+    print("REAL AYN5 32-GAME PPO PACKET, OLD RIVAL ROLLOUTS AND BATCHED INFERENCE PASS",flush=True)
 
 if __name__=="__main__":
     p=argparse.ArgumentParser()

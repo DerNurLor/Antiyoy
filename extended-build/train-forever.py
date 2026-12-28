@@ -20,6 +20,7 @@ import training_profile as profiles
 import benchmark
 import neural_league as league
 import model_format as formats
+import resource_plan as resources
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -391,7 +392,17 @@ def train(args):
             if (root / "champion.bin").exists() or (root / "working-policy.bin").exists():
                 raise SystemExit("Existing models without state. Use another --data-dir or restore state.json.")
             initial=args.seed_model or REPO/"assets/ai/neural-policy.bin"
-            if args.fresh_model or (args.architecture not in ("auto","ayn4") and not args.seed_model):
+            if args.grow_from_model:
+                from torch_policy import grow_checkpoint
+                width=formats.ARCHITECTURES[args.architecture]
+                source=args.grow_from_model.expanduser()
+                initial=root/"initial-policy.bin"
+                random_seed=args.model_seed if args.model_seed is not None else secrets.randbits(32)
+                source_info=formats.details(source)
+                grow_checkpoint(source,initial,width,random_seed)
+                save_json(root/"initial-model.json",dict(seed=random_seed,grown_from=source_info,**formats.details(initial)))
+                print("Expanded existing policy into wider architecture:",initial,flush=True)
+            elif args.fresh_model or (args.architecture not in ("auto","ayn4") and not args.seed_model):
                 from torch_policy import random_checkpoint
                 width=formats.ARCHITECTURES["deep" if args.architecture=="auto" else args.architecture]
                 initial=root/"initial-policy.bin"
@@ -417,7 +428,7 @@ def train(args):
             raise ValueError("Existing directory has another architecture. Use a new --data-dir.")
         if args.backend=="java" and (active_model["format"]==5 or champion_model["format"]==5):
             raise ValueError("AYN5 requires --backend cuda, cpu or auto")
-        if args.fresh_model and statefile.exists() and state["completed_cycles"]:
+        if (args.fresh_model or args.grow_from_model) and statefile.exists() and state["completed_cycles"]:
             print("Existing run resumed; --fresh-model never resets saved data.",flush=True)
         rivals=[]
         for rival in args.league_rival:
@@ -485,7 +496,7 @@ def train(args):
                 "rounds": settings["rounds"], "validation_games": settings["validation"], "test_games": settings["test"],
                 "large_maps": any(x>=9 for x in settings["maps"]), "profile": settings,
                 "league":league_config,"benchmark_id":suite,"benchmark_archive":archives,"experiment":experiment,"experiment_focus":focus,
-                "architecture":formats.details(run/"start-policy.bin"),"backend":args.backend,"workers":args.workers,"minibatch":args.minibatch,"epochs":args.epochs,"worker_heap":args.worker_heap})
+                "architecture":formats.details(run/"start-policy.bin"),"backend":args.backend,"workers":args.workers,"minibatch":args.minibatch,"epochs":args.epochs,"worker_heap":args.worker_heap,"rollout_games":args.rollout_games,"rollout_max_mib":args.rollout_max_mib,"resource_mode":args.resource_mode,"auto_worker_cap":args.auto_worker_cap,"ram_reserve_mib":args.ram_reserve_mib,"inference_batch":args.inference_batch,"inference_wait_ms":args.inference_wait_ms,"tf32":args.tf32})
             state["active"] = name
             save_json(statefile, state)
             env = os.environ.copy()
@@ -505,8 +516,11 @@ def train(args):
             else:
                 cmd=[sys.executable,str(HERE/"parallel-trainer.py"),"--run",str(run),"--backend",args.backend,
                      "--workers",str(args.workers),"--worker-heap",args.worker_heap,"--inference",args.inference,"--rollout-games",str(args.rollout_games),
+                     "--resource-mode",args.resource_mode,"--auto-worker-cap",str(args.auto_worker_cap),"--ram-reserve-mib",str(args.ram_reserve_mib),
+                     "--rollout-max-mib",str(args.rollout_max_mib),"--inference-batch",str(args.inference_batch),"--inference-wait-ms",str(args.inference_wait_ms),
                      "--minibatch",str(args.minibatch),"--epochs",str(args.epochs),"--gradle",args.gradle,"--max-minutes",str(args.max_minutes)]
                 if args.amp:cmd.append("--amp")
+                if args.tf32:cmd.append("--tf32")
             if not args.display:
                 cmd = ["xvfb-run", "-a"] + cmd
             if args.nice:
@@ -544,13 +558,20 @@ def main():
     parser.add_argument("--backend",choices=("java","auto","cuda","cpu"),default="java",help="legacy Java or parallel PyTorch (auto selects CUDA if available)")
     parser.add_argument("--workers",type=int,default=0,help="parallel game JVMs; 0 = automatic CPU/RAM sizing")
     parser.add_argument("--worker-heap",default="768m",help="per-worker JVM heap, e.g. 768m")
-    parser.add_argument("--rollout-games",type=int,choices=(4,8),default=8,help="games per frozen-policy PPO update")
+    parser.add_argument("--rollout-games",type=int,choices=resources.ROLLOUT_CHOICES,default=8,help="games per immutable PPO rollout packet")
+    parser.add_argument("--rollout-max-mib",type=int,default=4096,help="soft maximum temporary rollout data, MiB")
+    parser.add_argument("--resource-mode",choices=("balanced","intensive"),default="balanced",help="auto workers: physical-core estimate or logical cores")
+    parser.add_argument("--auto-worker-cap",type=int,default=0,help="auto mode maximum, 0 selects 6 balanced / 12 intensive")
+    parser.add_argument("--ram-reserve-mib",type=int,default=1536,help="reserve available RAM and throttle admissions under pressure")
     parser.add_argument("--minibatch",type=int,default=512,help="PyTorch PPO minibatch")
     parser.add_argument("--epochs",type=int,default=2,help="PPO passes per rollout")
     parser.add_argument("--league",action="store_true",help="independent adaptive PPO branches, shortlist and historical league")
     parser.add_argument("--shortlist",type=int,default=3,help="number of validation checkpoints for fixed evaluation")
     parser.add_argument("--league-games",type=int,default=8,help="paired league games per opponent")
     parser.add_argument("--inference",choices=("local","batched"),default="local",help="batched worker inference on PyTorch device (experimental)")
+    parser.add_argument("--inference-batch",type=int,default=0,help="maximum batched requests, 0=number of workers")
+    parser.add_argument("--inference-wait-ms",type=float,default=.35,help="maximum time collecting extra inference requests")
+    parser.add_argument("--tf32",action="store_true",help="opt-in fast FP32 matrix multiplication on Ampere or newer CUDA")
     parser.add_argument("--amp",action="store_true",help="opt-in CUDA FP16 mixed precision")
     parser.add_argument("--heap", default="3g", help="Java heap, e.g. 3g or 6g")
     parser.add_argument("--nice", type=int, default=10, help="CPU niceness 0–19")
@@ -558,8 +579,9 @@ def main():
     parser.add_argument("--pause", type=int, default=0, help="seconds between cycles")
     parser.add_argument("--display", action="store_true", help="use existing display rather than Xvfb")
     parser.add_argument("--gradle", default="gradle", help="Gradle executable")
-    parser.add_argument("--architecture",choices=("auto",*formats.ARCHITECTURES),default="auto",help="AYN5 compact/deep/large (new data directory), auto retains existing architecture")
+    parser.add_argument("--architecture",choices=("auto",*formats.ARCHITECTURES),default="auto",help="AYN5 width selection (new data directory), auto retains existing architecture")
     parser.add_argument("--fresh-model",action="store_true",help="initialize random weights only for a new data directory; safe to resume")
+    parser.add_argument("--grow-from-model",type=Path,help="initialize wider AYN5 from a narrower AYN5 in a NEW data directory")
     parser.add_argument("--model-seed",type=int,help="reproducible random initialization seed")
     parser.add_argument("--league-rival",type=Path,action="append",default=[],help="immutable external model opponent (may be AYN4 or AYN5)")
     parser.add_argument("--seed-model", type=Path, help="initial model (only for a new training directory)")
@@ -571,8 +593,12 @@ def main():
     import re
     match=re.fullmatch(r"(\d+)([mMgG])",args.worker_heap)
     worker_mib=int(match[1])*(1024 if match[2].lower()=="g" else 1) if match else 0
-    if not 0<=args.workers<=16 or not 256<=worker_mib<=4096 or not 32<=args.minibatch<=8192 or not 1<=args.epochs<=10:
+    if not 0<=args.workers<=16 or not 256<=worker_mib<=4096 or not 32<=args.minibatch<=16384 or not 1<=args.epochs<=10:
         parser.error("invalid parallel worker or optimizer settings")
+    if not 0<=args.auto_worker_cap<=16 or not 512<=args.ram_reserve_mib<=16384 or not 128<=args.rollout_max_mib<=32768 or not 0<=args.inference_batch<=64 or not 0<=args.inference_wait_ms<=10:
+        parser.error("invalid resource or batching settings")
+    if args.grow_from_model and (args.fresh_model or args.seed_model or args.architecture in ("auto","ayn4") or args.backend=="java"):
+        parser.error("--grow-from-model requires explicit wider AYN5 architecture and a PyTorch backend, without other initializers")
     if not 1<=args.shortlist<=4 or not 4<=args.league_games<=48 or args.league_games%2:
         parser.error("invalid league shortlist or game count")
     if args.league and args.backend=="java":parser.error("--league requires a PyTorch backend")

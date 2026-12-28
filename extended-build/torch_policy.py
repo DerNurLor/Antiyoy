@@ -92,8 +92,9 @@ class Policy(nn.Module):
         atomic(path, encode_ayn4(flat))
         return digest(path)
 
-    def forward(self, x, mask, candidates=None):
-        h = torch.tanh(self.hidden(x))
+    def encode(self,x):
+        return torch.tanh(self.hidden(x))
+    def heads(self,h,mask,candidates=None):
         y = self.head(h)
         if candidates is None:
             logits = y[:, :ACTIONS]
@@ -103,8 +104,9 @@ class Policy(nn.Module):
             features = F.linear(candidates, self.pointer.weight[:, HIDDEN:])
             logits = self.spatial_score(torch.tanh(context[:, None, :] + features)).squeeze(-1)
         logits = logits.float()
-        allowed = (mask[:, None] & (1 << torch.arange(logits.shape[1], device=x.device))) != 0
+        allowed = (mask[:, None] & (1 << torch.arange(logits.shape[1], device=h.device))) != 0
         return logits.masked_fill(~allowed, -1e9), y[:, ACTIONS].float()
+    def forward(self,x,mask,candidates=None):return self.heads(self.encode(x),mask,candidates)
 
 
 class DeepPolicy(nn.Module):
@@ -132,12 +134,12 @@ class DeepPolicy(nn.Module):
     @staticmethod
     def attention(q,keys,valid):
         # q=[B,Q,64]; keys=[B,K,64]; invalid/padded keys never influence the answer.
-        z=(q.float() @ keys.float().transpose(1,2))/8.
+        z=((q.float() @ keys.float().transpose(1,2))/8.).float()
         z=z.masked_fill(~valid[:,None,:],-1e9)
         w=z.softmax(-1)*valid[:,None,:]
         w=w/w.sum(-1,keepdim=True).clamp_min(1e-8)
         return (w @ keys.float()).to(keys.dtype)
-    def forward(self,x,mask,candidates=None):
+    def encode(self,x):
         l=self.layers;local=x[:,:64];countries=x[:,64:].reshape(-1,16,52)
         present=countries[:,:,0]>0
         a=torch.tanh(l[0](countries));e=torch.tanh(l[1](a)+a)
@@ -148,18 +150,21 @@ class DeepPolicy(nn.Module):
         q=torch.tanh(l[2](torch.cat((local,own),-1)))
         attended=self.attention(q[:,None],others,valid).squeeze(1)
         h=torch.tanh(l[3](torch.cat((local,own,mean,maxv,attended),-1)))
-        h=torch.tanh(l[4](h)+h);h=torch.tanh(l[5](h))
+        h=torch.tanh(l[4](h)+h);return torch.tanh(l[5](h))
+    def heads(self,h,mask,candidates=None):
+        l=self.layers
         value=l[9](torch.tanh(l[8](h))).squeeze(-1).float()
         if candidates is None:
             logits=l[7](torch.tanh(l[6](h))).float()
         else:
             c=torch.tanh(l[10](candidates));c=torch.tanh(l[11](c)+c)
-            valid=(mask[:,None] & (1 << torch.arange(c.shape[1],device=x.device)))!=0
+            valid=(mask[:,None] & (1 << torch.arange(c.shape[1],device=h.device)))!=0
             peers=self.attention(c,c,valid)
             context=torch.tanh(l[12](h))[:,None,:].expand(-1,c.shape[1],-1)
             logits=l[14](torch.tanh(l[13](torch.cat((c,peers,context),-1)))).squeeze(-1).float()
-        allowed=(mask[:,None] & (1 << torch.arange(logits.shape[1],device=x.device)))!=0
+        allowed=(mask[:,None] & (1 << torch.arange(logits.shape[1],device=h.device)))!=0
         return logits.masked_fill(~allowed,-1e9),value
+    def forward(self,x,mask,candidates=None):return self.heads(self.encode(x),mask,candidates)
 
 def new_policy(width):
     return Policy() if width==64 else DeepPolicy(width)
@@ -175,6 +180,25 @@ def random_checkpoint(path,width,seed):
         torch.manual_seed(seed)
         model=new_policy(width)
         return model.export(path)
+
+def grow_checkpoint(source,destination,width,seed):
+    """Expand AYN5 without changing the existing policy at initialization.
+
+    Added neurons have random incoming connections. Old outputs initially ignore
+    new channels, so the expanded policy matches the old one; gradients can then
+    train the added channels. Adam must be freshly initialized for this layout.
+    """
+    version,old_width,_=read_model(source)
+    if version!=5 or width<=old_width:raise ValueError("Growth requires a strictly wider AYN5 architecture")
+    old=load_policy(source)
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(seed);new=DeepPolicy(width)
+    with torch.no_grad():
+        for a,b in zip(old.layers,new.layers):
+            b.weight[:a.out_features,:].zero_()
+            b.weight[:a.out_features,:a.in_features].copy_(a.weight)
+            b.bias[:a.out_features].copy_(a.bias)
+    return new.export(destination)
 
 class Rollouts:
     """Only minibatches in RAM/VRAM; each immutable match file stays memory-mapped."""
@@ -210,6 +234,7 @@ class Rollouts:
                 sq_adv += np.dot(advantage, advantage)
             self.groups[kind].append((self.counts[kind], self.counts[kind]+n, data))
             self.counts[kind] += n
+        self.ends=[np.array([hi for _,hi,_ in group],dtype=np.int64) for group in self.groups]
         self.total = sum(self.counts)
         self.mean = sum_adv / max(1, self.total)
         self.sd = math.sqrt(max(1e-5, sq_adv / max(1, self.total) - self.mean**2))
@@ -224,10 +249,13 @@ class Rollouts:
                 if not len(selection):
                     continue
                 batch = np.empty((len(selection), SIZES[kind]), dtype=np.float32)
-                for lo, hi, data in self.groups[kind]:
-                    take = (selection >= lo) & (selection < hi)
-                    if take.any():
-                        batch[take] = data[selection[take]-lo]
+                group_ids=np.searchsorted(self.ends[kind],selection,side="right")
+                for group_id in np.unique(group_ids):
+                    lo,_,data=self.groups[kind][group_id]
+                    take=np.flatnonzero(group_ids==group_id)
+                    # Read in increasing file-offset order for better disk locality.
+                    take=take[np.argsort(selection[take])]
+                    batch[take]=data[selection[take]-lo]
                 if not np.isfinite(batch).all():
                     raise ValueError("Nonfinite rollout input")
                 heads.append((kind, batch))
@@ -252,7 +280,7 @@ class Optimizer:
         self.amp = bool(amp and self.device.type == "cuda")
         self.scaler = torch.amp.GradScaler("cuda", enabled=self.amp)
         self.last_loss = None
-        self.last_kl=None;self.last_clip=None;self.last_epochs=0
+        self.last_kl=None;self.last_clip=None;self.last_epochs=0;self.last_optimized=0
 
     def restore(self, path, model_sha):
         if not Path(path).is_file():
@@ -278,13 +306,15 @@ class Optimizer:
     def train(self, data, on_step=lambda: None):
         if not data.total:
             return 0
-        total_loss, seen = 0.0, 0
-        self.last_epochs=0
+        total_loss=torch.zeros((),device=self.device);seen=0
+        self.last_epochs=0;self.last_optimized=0;stop=False
         for _ in range(self.epochs):
-            epoch_kl=epoch_clip=0.;epoch_seen=0
+            epoch_kl=torch.zeros((),device=self.device);epoch_clip=torch.zeros((),device=self.device);epoch_seen=0
+            step_count=0
             for count, heads in data.batches(self.minibatch, self.rng):
                 on_step()
                 self.adam.zero_grad(set_to_none=True)
+                step_count+=1
                 for kind, array in heads:
                     t = torch.from_numpy(array).to(self.device)
                     x, meta = t[:, :INPUTS], t[:, INPUTS:FIELDS]
@@ -300,8 +330,8 @@ class Optimizer:
                     ratio = (selected - old.log()).clamp(-30,20).exp()
                     if self.deep:
                         with torch.no_grad():
-                            epoch_kl+=float(((ratio-1)-(selected-old.log())).sum().cpu())
-                            epoch_clip+=float(((ratio-1).abs()>.2).sum().cpu())
+                            epoch_kl+=((ratio-1)-(selected-old.log())).sum()
+                            epoch_clip+=((ratio-1).abs()>.2).sum()
                             epoch_seen+=len(array)
                     policy_loss = -torch.minimum(ratio*advantage, ratio.clamp(.8,1.2)*advantage)
                     entropy = -(prob*logp).sum(-1)
@@ -312,20 +342,28 @@ class Optimizer:
                         valid = (teaching>=0)&(teaching<ACTIONS)&((mask & (1 << label))!=0)
                         loss = loss - .16*torch.where(valid,logp.gather(1,label[:,None]).squeeze(1),0.)
                     self.scaler.scale(loss.sum()/count).backward()
-                    total_loss += float(policy_loss.detach().sum().cpu())
+                    total_loss += policy_loss.detach().sum()
                     seen += len(array)
                 self.scaler.unscale_(self.adam)
-                if self.deep:torch.nn.utils.clip_grad_norm_(self.model.parameters(), .8)
-                else:torch.nn.utils.clip_grad_value_(self.model.parameters(), 2.)
-                if not self.amp and not all(p.grad is None or torch.isfinite(p.grad).all() for p in self.model.parameters()):
-                    raise FloatingPointError("Nonfinite PPO gradient")
+                if self.deep:
+                    torch.nn.utils.clip_grad_norm_(self.model.parameters(),.8,error_if_nonfinite=not self.amp)
+                else:
+                    if not self.amp:
+                        checks=[torch.isfinite(p.grad).all() for p in self.model.parameters() if p.grad is not None]
+                        if checks and not bool(torch.stack(checks).all()):raise FloatingPointError("Nonfinite PPO gradient")
+                    torch.nn.utils.clip_grad_value_(self.model.parameters(),2.)
                 self.scaler.step(self.adam)
                 self.scaler.update()
+                if self.deep and step_count%16==0:
+                    # Long rollouts can have hundreds of optimizer steps in one
+                    # epoch; stop policy drift before spending the full epoch.
+                    if float(epoch_kl/max(1,epoch_seen))>.025:
+                        stop=True;break
             self.last_epochs+=1
             if self.deep:
-                self.last_kl=epoch_kl/max(1,epoch_seen);self.last_clip=epoch_clip/max(1,epoch_seen)
+                self.last_kl=float(epoch_kl/max(1,epoch_seen));self.last_clip=float(epoch_clip/max(1,epoch_seen))
                 # Too large a change in policy means later passes over the same old
                 # trajectories are unsafe. Fresh real games are more valuable.
-                if self.last_kl>.025:break
-        self.last_loss = total_loss/max(1,seen)
+                if stop or self.last_kl>.025:break
+        self.last_loss = float(total_loss/max(1,seen));self.last_optimized=seen
         return data.total

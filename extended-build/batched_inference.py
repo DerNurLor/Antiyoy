@@ -1,4 +1,4 @@
-"""Private Unix-socket worker inference, batched by checkpoint and decision head.
+"""Private Unix-socket worker inference, batched by immutable checkpoint, with shared context across both decision heads.
 
 Real Java engine still computes legal actions and executes the sampled choice.
 The immutable PyTorch actor returns only probabilities and the critic value.
@@ -23,7 +23,7 @@ RESPONSE=struct.Struct(">i20f")
 class Request:
     def __init__(self,key,mask,temp,x,candidates):
         self.key=key;self.mask=mask;self.temp=temp;self.x=x;self.candidates=candidates
-        self.done=threading.Event();self.result=None;self.error=None
+        self.done=threading.Event();self.result=None;self.error=None;self.queued_at=time.monotonic()
 
 def receive(sock,n):
     out=bytearray(n);view=memoryview(out)
@@ -44,16 +44,17 @@ class InferenceServer:
         self.models=collections.OrderedDict();self.lock=threading.Lock()
         self.pending=queue.Queue();self.closed=threading.Event();self.clients=set();self.handlers=[]
         self.requests=0;self.batches=0;self.max_seen=0
+        self.queue_wait=0.;self.service_time=0.;self.mixed_batches=0
         self.acceptor=threading.Thread(target=self.accept,daemon=True);self.acceptor.start()
         self.runner=threading.Thread(target=self.run,daemon=True);self.runner.start()
-    def register(self,path):
-        sha=digest(path)
+    def register(self,path,sha=None):
+        sha=sha or digest(path)
         with self.lock:
             if sha not in self.models:
                 model=load_policy(path).to(self.device).eval()
                 self.models[sha]=model
             self.models.move_to_end(sha)
-            while len(self.models)>4:self.models.popitem(last=False)
+            while len(self.models)>8:self.models.popitem(last=False)
         return sha
     def accept(self):
         while not self.closed.is_set():
@@ -96,36 +97,51 @@ class InferenceServer:
                 try:batch.append(self.pending.get(timeout=max(0,deadline-time.monotonic())))
                 except queue.Empty:break
             groups=collections.defaultdict(list)
-            for r in batch:groups[(r.key,r.candidates is not None)].append(r)
-            for (key,spatial),items in groups.items():
+            for r in batch:groups[r.key].append(r)
+            for key,items in groups.items():
+                began=time.monotonic()
                 try:
                     with self.lock:model=self.models[key]
                     with torch.inference_mode():
                         x=torch.from_numpy(np.stack([r.x for r in items])).to(self.device)
                         masks=torch.tensor([r.mask for r in items],device=self.device,dtype=torch.long)
-                        candidates=None
-                        if spatial:
-                            # Padding is masked by the model. Old and new formats
-                            # both implement a mask over supplied candidate slots.
-                            padded=np.zeros((len(items),CANDIDATES,FEATURES),dtype=np.float32)
-                            for i,r in enumerate(items):padded[i,:len(r.candidates)]=r.candidates
-                            candidates=torch.from_numpy(padded).to(self.device)
-                        logits,v=model(x,masks,candidates)
-                        temp=torch.tensor([r.temp for r in items],device=self.device)[:,None]
-                        # Masked logits are kept masked after temperature scaling.
-                        probs=(logits/temp).softmax(-1).cpu().numpy()
-                        vals=v.cpu().numpy()
+                        temps=torch.tensor([r.temp for r in items],device=self.device)[:,None]
+                        # Encode every request for this checkpoint together, even
+                        # when some ask for actions and others for spatial targets.
+                        encoded=model.encode(x)
+                        combined=torch.zeros((len(items),ACTIONS+1),device=self.device,dtype=torch.float32)
+                        family=[i for i,r in enumerate(items) if r.candidates is None]
+                        spatial=[i for i,r in enumerate(items) if r.candidates is not None]
+                        for selection in (family,spatial):
+                            if not selection:continue
+                            idx=torch.tensor(selection,device=self.device,dtype=torch.long)
+                            candidates=None
+                            if selection is spatial:
+                                padded=np.zeros((len(selection),CANDIDATES,FEATURES),dtype=np.float32)
+                                for j,i in enumerate(selection):
+                                    c=items[i].candidates;padded[j,:len(c)]=c
+                                candidates=torch.from_numpy(padded).to(self.device)
+                            logits,v=model.heads(encoded.index_select(0,idx),masks.index_select(0,idx),candidates)
+                            p=(logits/temps.index_select(0,idx)).softmax(-1)
+                            combined[idx,0]=v
+                            combined[idx,1:1+p.shape[1]]=p
+                        # One GPU-to-host synchronization per checkpoint batch.
+                        output=combined.cpu().numpy()
                     for i,r in enumerate(items):
-                        p=np.zeros(ACTIONS,dtype=np.float32);p[:probs.shape[1]]=probs[i]
-                        r.result=[float(vals[i]),*p.tolist()]
-                        if not np.isfinite(r.result).all() or abs(float(p.sum())-1)>1e-4:raise ValueError("Nonfinite inference")
+                        r.result=output[i].tolist()
+                        if not np.isfinite(r.result).all() or abs(float(output[i,1:].sum())-1)>1e-4:raise ValueError("Nonfinite inference")
                     self.requests+=len(items);self.batches+=1;self.max_seen=max(self.max_seen,len(items))
+                    self.queue_wait+=sum(max(0,began-r.queued_at) for r in items)
+                    self.service_time+=time.monotonic()-began
+                    self.mixed_batches+=bool(family and spatial)
                 except Exception as exc:
                     for r in items:r.error=exc
                 finally:
                     for r in items:r.done.set()
     def stats(self):
-        return dict(requests=self.requests,batches=self.batches,peak_batch=self.max_seen,mean_batch=self.requests/max(1,self.batches))
+        return dict(requests=self.requests,batches=self.batches,peak_batch=self.max_seen,mean_batch=self.requests/max(1,self.batches),
+                    mixed_batches=self.mixed_batches,mean_wait_ms=1000*self.queue_wait/max(1,self.requests),
+                    mean_compute_ms=1000*self.service_time/max(1,self.batches),batch_limit=self.max_batch,wait_limit_ms=self.delay*1000)
     def close(self):
         self.closed.set()
         try:self.sock.close()

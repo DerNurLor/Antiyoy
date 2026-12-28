@@ -6,8 +6,8 @@ import hashlib
 from pathlib import Path
 
 INPUTS, ACTIONS, FEATURES, EMBED = 896, 19, 60, 64
-WIDTHS = (128, 256, 384)
-ARCHITECTURES = {"ayn4":64, "compact":128, "deep":256, "large":384}
+WIDTHS = (128, 256, 384, 512, 768, 1024, 1536)
+ARCHITECTURES = {"ayn4":64, "compact":128, "deep":256, "large":384, "wide":512, "xl":768, "xxl":1024, "ultra":1536}
 # Layer order is the wire format: row-major weights, then bias, for each layer.
 def deep_layers(width):
     if width not in WIDTHS:raise ValueError("Unsupported AYN5 width")

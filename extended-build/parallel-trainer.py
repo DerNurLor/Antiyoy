@@ -18,6 +18,7 @@ import training_profile as profiles
 import benchmark
 import neural_league as league
 import model_format as formats
+import resource_plan as resources
 import native_bootstrap
 
 def save(path, data):
@@ -43,11 +44,10 @@ def heap_mib(value):
     if v.endswith("m"):return int(float(v[:-1]))
     raise ValueError("Worker heap: use e.g. 768m or 1g")
 
-def choose_workers(request, heap):
+def choose_workers(request,heap,reserve=1536,mode="balanced",cap=0):
     cores=len(os.sched_getaffinity(0)) if hasattr(os,"sched_getaffinity") else (os.cpu_count() or 2)
-    # Reserve room for PyTorch and desktop; allow native JVM/GL memory on top of Xmx.
-    ram=max(1,(memory_mib()-1536)//(heap_mib(heap)+320))
-    return request or max(1,min(6, max(1,cores//2),ram))
+    return request or resources.worker_capacity(cores,memory_mib(),heap_mib(heap),reserve,mode,cap)
+
 
 def merge_metrics(parts):
     """Exact sums before division, equivalent to Java Metrics.json across matches."""
@@ -156,11 +156,14 @@ class Coordinator:
         self.settings=profiles.validate(self.config["profile"])
         self.config.update(self.settings)
         self.config["large_maps"]=any(x>=9 for x in self.settings["maps"])
-        self.max_workers=choose_workers(args.workers,args.worker_heap)
-        if args.workers and self.max_workers*(heap_mib(args.worker_heap)+320)+1536>memory_mib():
+        self.max_workers=choose_workers(args.workers,args.worker_heap,args.ram_reserve_mib,args.resource_mode,args.auto_worker_cap)
+        self.guard=resources.MemoryGuard(self.max_workers,args.ram_reserve_mib)
+        self.last_memory_check=0.;self.available_memory=memory_mib()
+        if args.workers and self.max_workers*(heap_mib(args.worker_heap)+320)+args.ram_reserve_mib>memory_mib():
             print("Warning: requested workers may exceed available RAM; use --workers 0 for automatic limit",flush=True)
         self.device=("cuda" if torch.cuda.is_available() else "cpu") if args.backend=="auto" else args.backend
         if self.device=="cuda" and not torch.cuda.is_available():raise RuntimeError("CUDA unavailable: check torch.cuda.is_available() in your virtualenv.")
+        if self.device=="cuda" and args.tf32:torch.set_float32_matmul_precision("high")
         torch.set_num_threads(1 if self.device=="cuda" else max(1,min(3,(os.cpu_count() or 2)//2)))
         self.workers=[];self.serial=0
         self.started=time.monotonic();self.deadline=self.started+args.max_minutes*60 if args.max_minutes else math.inf
@@ -170,13 +173,14 @@ class Coordinator:
         self.completed_evals=0;self.n_results=0;self.last_telemetry=0;self.last_gpu=0;self.gpu={}
         self.totals=collections.Counter();self.events=collections.Counter()
         self.optimizer=None
+        self.rollout_target=0;self.rollout_collected=0;self.rollout_bytes=0;self.rollout_packets=[];self.optimized_samples=0
         self.inference=None
         self.architecture=self.config.get("architecture") or formats.details(self.last_model)
         self.peak_workers=0
         self.active_workers=self.max_workers
         # Compare actual rollout throughput at bounded concurrency levels. All games are used
         # for PPO; no artificial benchmark or extra training samples are added.
-        self.tune_levels=sorted(set([max(1,self.max_workers//2),self.max_workers])) if args.workers==0 else []
+        self.tune_levels=sorted(set([max(1,self.max_workers-2 if args.resource_mode=="intensive" else self.max_workers//2),self.max_workers])) if args.workers==0 else []
         self.tune_rates={}
         self.league=self.config.get("league")
         self.opponent_rollouts=collections.Counter()
@@ -205,10 +209,10 @@ class Coordinator:
                         self.gpu.update(utilization=int(first[0]),temperature=int(first[1]))
                 except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):pass
         elapsed=max(.1,now-self.started-self.paused_time)
-        save(self.run/"parallel.json",dict(backend=self.device,phase=self.phase,workers=len(self.workers),active_workers=self.active_workers,autotune=self.tune_rates,busy=sum(w.job is not None for w in self.workers),
+        save(self.run/"parallel.json",dict(backend=self.device,phase=self.phase,workers=len(self.workers),active_workers=min(self.active_workers,self.guard.limit),target_workers=self.active_workers,memory_limit=self.guard.limit,resource_mode=self.args.resource_mode,autotune=self.tune_rates,busy=sum(w.job is not None for w in self.workers),
              games=self.games,samples=self.samples,warmup_games=self.warmup,evaluation_games=self.completed_evals,rollout_results=self.n_results,
              games_per_hour=round((self.games+self.warmup)*3600/elapsed,1),samples_per_second=round(self.samples/elapsed,1),
-             available_ram_mib=memory_mib(),gpu=self.gpu,minibatch=self.args.minibatch,epochs=self.args.epochs,amp=self.args.amp and self.device=="cuda",
+             available_ram_mib=memory_mib(),ram_reserve_mib=self.args.ram_reserve_mib,rollout_target=self.rollout_target,rollout_collected=self.rollout_collected,rollout_mib=round(self.rollout_bytes/1048576,1),rollout_max_mib=self.args.rollout_max_mib,rollout_packets=len(self.rollout_packets),optimized_samples=self.optimized_samples,tf32=self.args.tf32 and self.device=="cuda",gpu=self.gpu,minibatch=self.args.minibatch,epochs=self.args.epochs,amp=self.args.amp and self.device=="cuda",
              loss=self.last_loss,inference=self.inference.stats() if self.inference else {"mode":"local"},architecture=self.architecture,kl=self.optimizer.last_kl if self.optimizer else None,clip_fraction=self.optimizer.last_clip if self.optimizer else None,ppo_epochs=self.optimizer.last_epochs if self.optimizer else 0,optimizer_restored=self.optimizer_restored,worker_states=[dict(id=w.index,job=w.job and {k:w.job[k] for k in ("stage","index")}) for w in self.workers]))
         # Compatibility: default live.json shows a worker snapshot rather than a synthetic game.
         for w in self.workers:
@@ -262,7 +266,7 @@ class Coordinator:
         env.pop("NEURAL_INFERENCE_SOCKET",None)
         if self.args.inference=="batched":
             from batched_inference import InferenceServer
-            self.inference=InferenceServer(self.device,max_batch=self.max_workers)
+            self.inference=InferenceServer(self.device,max_batch=min(self.max_workers,self.args.inference_batch or self.max_workers),delay_ms=self.args.inference_wait_ms)
             env["NEURAL_INFERENCE_SOCKET"]=self.inference.path
         # Browser control lease is handled by this coordinator rather than each isolated JVM.
         print(f"PARALLEL TRAIN device={self.device} workers={self.max_workers} heap={self.args.worker_heap}",flush=True)
@@ -292,16 +296,33 @@ class Coordinator:
         self.optimizer.save(self.run/"progress-optimizer.pt",sha)
         self.last_model=self.run/"progress-policy.bin"
         save(self.run/"progress.json",dict(teacher_games=self.warmup,ppo_games=self.games,teacher_samples=0,
-                 ppo_samples=self.total_samples,seed=self.config["seed"],model_sha256=sha,backend=self.device))
+                 ppo_samples=self.total_samples,optimized_samples=self.optimized_samples,rollout_packets=len(self.rollout_packets),seed=self.config["seed"],model_sha256=sha,backend=self.device))
 
-    def matches(self,stage,indices,actor,frozen):
+    def matches(self,stage,indices,actor,frozen,frozen_by_index=None):
         self.phase="rollout" if stage<2 else "evaluation"
         jobs=collections.deque(indices);results=[]
-        ids={}
-        if self.inference:ids=dict(actor_id=self.inference.register(actor),frozen_id=self.inference.register(frozen))
+        # Hash each immutable actor exactly once per packet. More than one
+        # opponent may be dispatched concurrently without changing the learner.
+        mapping=frozen_by_index or {}
+        model_ids={}
+        for path in dict.fromkeys([actor,frozen,*mapping.values()]):
+            sha=self.digest(path);model_ids[path]=sha
+            if self.inference:self.inference.register(path,sha)
+        if stage<2:
+            free=shutil.disk_usage(self.run).free
+            if free<1024*1048576:raise RuntimeError("Less than 1 GiB free disk space for rollout files")
+            disk_limit=min(self.args.rollout_max_mib*1048576,free-512*1048576)
+            self.rollout_target=len(indices);self.rollout_collected=0;self.rollout_bytes=0;disk_free=free;disk_checked=0.
         while jobs or any(w.job is not None for w in self.workers):
             self.pause_if_needed()
-            # Persistent workers; don't change the policy until all sampled trajectories arrive.
+            now=time.monotonic()
+            if now-self.last_memory_check>=.5:
+                self.last_memory_check=now;self.available_memory=memory_mib()
+                self.guard.update(self.available_memory,now)
+            if stage<2 and now-disk_checked>=.5:
+                disk_checked=now;disk_free=shutil.disk_usage(self.run).free
+            # Finish active games; a soft disk/RAM admission limit never kills
+            # running game simulations or discards completed trajectories.
             for w in self.workers:
                 result=w.poll()
                 if result:
@@ -311,13 +332,19 @@ class Coordinator:
                     if stage<2:
                         self.events.update(result["events"])
                         self.totals["teacher_turns" if stage==0 else "ppo_turns"]+=result["turns"]
+                        self.rollout_collected=len(results)
+                        self.rollout_bytes+=sum(path.stat().st_size for path,_ in result["paths"])
                     else:self.completed_evals+=1
-                if w.job is None and jobs and sum(x.job is not None for x in self.workers)<self.active_workers:
-                    # If the system starts running out of RAM, drain to one game rather than
-                    # launch more heavy maps. Never stop an already running game mid-turn.
-                    if memory_mib()<768 and any(x.job is not None for x in self.workers):continue
-                    self.serial+=1
-                    w.dispatch(dict(id=str(self.serial),stage=stage,index=jobs.popleft(),actor=str(actor),frozen=str(frozen),ppo_games=self.games,match_total=len(indices),**ids))
+                if stage<2 and jobs and (self.rollout_bytes>=disk_limit or disk_free<512*1048576):
+                    if results or any(x.job is not None for x in self.workers):
+                        print(f"Rollout disk limit: draining {sum(x.job is not None for x in self.workers)} active matches",flush=True)
+                        jobs.clear()
+                    else:raise RuntimeError("Not enough disk space for a rollout")
+                if w.job is None and jobs and sum(x.job is not None for x in self.workers)<min(self.active_workers,self.guard.limit):
+                    if self.available_memory<512 and any(x.job is not None for x in self.workers):continue
+                    self.serial+=1;k=jobs.popleft();opponent=mapping.get(k,frozen)
+                    w.dispatch(dict(id=str(self.serial),stage=stage,index=k,actor=str(actor),frozen=str(opponent),
+                                    actor_id=model_ids[actor],frozen_id=model_ids[opponent],ppo_games=self.games,match_total=len(indices)))
             self.peak_workers=max(self.peak_workers,sum(w.job is not None for w in self.workers))
             self.telemetry();time.sleep(.025)
         return sorted(results,key=lambda r:r["index"])
@@ -327,18 +354,25 @@ class Coordinator:
         tune=stage==1 and bool(self.tune_levels) and count>=self.max_workers
         if tune:self.active_workers=self.tune_levels[0]
         began=time.monotonic();paused_before=self.paused_time
-        frozen=self.frozen
+        frozen=self.frozen;mapping={};opponents={}
         if stage==1 and self.league:
             pool=self.league["pool"]
-            slot=(start//8)%(len(pool)+1)
-            if slot:
-                opponent=pool[slot-1];frozen=self.root/opponent["path"]
-                if self.digest(frozen)!=opponent["sha256"]:raise ValueError("League opponent changed")
-                self.opponent_rollouts[opponent["sha256"]]+=sum(k%4==1 for k in range(start,start+count))
-        results=self.matches(stage,range(start,start+count),self.last_model,frozen)
+            for k,slot in resources.opponent_slots(range(start,start+count),len(pool)).items():
+                if slot:
+                    opponent=pool[slot-1];path=self.root/opponent["path"]
+                    if path not in opponents:
+                        if self.digest(path)!=opponent["sha256"]:raise ValueError("League opponent changed")
+                        opponents[path]=opponent["sha256"]
+                    mapping[k]=path
+        results=self.matches(stage,range(start,start+count),self.last_model,frozen,mapping)
+        actual=len(results)
+        if actual<=0:raise ValueError("Empty rollout packet")
+        if [r["index"] for r in results]!=list(range(start,start+actual)):raise ValueError("Noncontiguous rollout packet")
+        for r in results:
+            k=r["index"]
+            if k%4==1 and k in mapping:self.opponent_rollouts[opponents[mapping[k]]]+=1
         if tune:
             elapsed=max(.001,time.monotonic()-began-(self.paused_time-paused_before))
-            # Normalize by completed neural decisions, not game count (maps vary).
             self.tune_rates[str(self.active_workers)]=round(sum(x["decisions"] for x in results)/elapsed,2)
             self.tune_levels.pop(0)
             if not self.tune_levels:
@@ -352,13 +386,18 @@ class Coordinator:
             samples=self.optimizer.train(data,self.pause_if_needed)
         finally:
             data.close()
-        if stage==0:self.warmup+=count
-        else:self.games+=count
+        if stage==0:self.warmup+=actual
+        else:self.games+=actual
         self.samples+=samples;self.total_samples+=samples;self.last_loss=self.optimizer.last_loss
+        self.optimized_samples+=self.optimizer.last_optimized if samples else 0
+        self.rollout_packets.append(dict(stage=stage,start=start,planned=count,games=actual,samples=samples,
+                                         optimized=self.optimizer.last_optimized if samples else 0,mib=round(self.rollout_bytes/1048576,2)))
         self.progress()
-        if stage==1 and self.games%8==0:shutil.copyfile(self.last_model,self.frozen)
+        # The self-play opponent remains frozen within the entire packet.
+        # With the historical 4-game configuration, retain the 8-game cadence.
+        if stage==1 and (self.args.rollout_games>=8 or self.games//8!=start//8):shutil.copyfile(self.last_model,self.frozen)
         self.telemetry(True)
-        print(f"PARALLEL PPO games={self.games} warmup={self.warmup} samples={self.samples} loss={self.last_loss}",flush=True)
+        print(f"PARALLEL PPO games={self.games} warmup={self.warmup} packet={actual}/{count} samples={self.samples} loss={self.last_loss}",flush=True)
 
     def evaluate(self,stage,count,actor,frozen=None):
         return merge_metrics([r["metrics"] for r in self.matches(stage,range(count),actor,frozen or self.frozen)])
@@ -367,17 +406,16 @@ class Coordinator:
         from torch_policy import read_model
         import numpy as np
         self.setup()
-        # Preserve the old stages, paired seed schedule, and frozen opponent refresh every 8 games.
+        # Preserve validation boundaries and fixed seeds; learner is frozen within each complete rollout.
         while self.warmup<self.settings["teacher_games"]:
             self.update(0,self.warmup,min(self.args.rollout_games,self.settings["teacher_games"]-self.warmup))
         imitation=self.run/"imitation-ayn4.bin";shutil.copyfile(self.last_model,imitation);shutil.copyfile(self.last_model,self.frozen)
-        total=self.settings["games"];checkpoint=max(8,total//16*4)
+        total=self.settings["games"];checkpoint=max(8,self.args.rollout_games,total//16*4)
         validations=[];best=-math.inf;selected_at=0;selected=self.run/"neural-policy.bin"
         checkpoints=[];shortlist=[];league_matches=[]
         if self.league:(self.run/"checkpoints").mkdir(exist_ok=True)
         while self.games<total:
-            boundary=min(total,((self.games//checkpoint)+1)*checkpoint,((self.games//8)+1)*8)
-            self.update(1,self.games,min(self.args.rollout_games,boundary-self.games))
+            self.update(1,self.games,resources.next_rollout(self.games,total,checkpoint,self.args.rollout_games))
             if self.games%checkpoint==0 or self.games==total:
                 m=self.evaluate(2,self.settings["validation"],self.last_model)
                 validations.append(dict(ppo_games=self.games,metrics=m))
@@ -452,6 +490,7 @@ class Coordinator:
             benchmark_id=suite,fixed_candidate=fixed_c,fixed_reference=fixed_r,fixed_archive=archives,
             seed_override=self.config["seed"],round_limit=self.settings["rounds"],large_maps=self.config["large_maps"])
         report["inference"]=self.inference.stats() if self.inference else {"mode":"local"}
+        report.update(rollout_packets=self.rollout_packets,optimized_samples=self.optimized_samples,resource_mode=self.args.resource_mode,tf32=self.args.tf32 and self.device=="cuda")
         if self.league:report.update(league_shortlist=shortlist,league_matches=league_matches,league_rollout_opponents=dict(self.opponent_rollouts))
         save(self.run/"neural-training-report.json",report)
         self.phase="complete";self.telemetry(True)
@@ -478,10 +517,17 @@ def main():
     parser.add_argument("--backend",choices=("cpu","cuda","auto"),required=True)
     parser.add_argument("--workers",type=int,default=0)
     parser.add_argument("--worker-heap",default="768m")
-    parser.add_argument("--rollout-games",type=int,default=8)
+    parser.add_argument("--rollout-games",type=int,choices=resources.ROLLOUT_CHOICES,default=8)
+    parser.add_argument("--rollout-max-mib",type=int,default=4096)
+    parser.add_argument("--resource-mode",choices=("balanced","intensive"),default="balanced")
+    parser.add_argument("--auto-worker-cap",type=int,default=0)
+    parser.add_argument("--ram-reserve-mib",type=int,default=1536)
     parser.add_argument("--minibatch",type=int,default=512)
     parser.add_argument("--epochs",type=int,default=2)
     parser.add_argument("--inference",choices=("local","batched"),default="local")
+    parser.add_argument("--inference-batch",type=int,default=0)
+    parser.add_argument("--inference-wait-ms",type=float,default=.35)
+    parser.add_argument("--tf32",action="store_true")
     parser.add_argument("--amp",action="store_true")
     parser.add_argument("--gradle",default="gradle")
     parser.add_argument("--max-minutes",type=int,default=0)

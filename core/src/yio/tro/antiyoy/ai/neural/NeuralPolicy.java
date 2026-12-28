@@ -16,10 +16,10 @@ public final class NeuralPolicy {
     private static final int LEGACY_N=(LEGACY_INPUTS+1)*HIDDEN+(HIDDEN+1)*OUTPUTS;
     public static final int LEGACY_BYTES=16+LEGACY_N*4+8;
     public static final int PREVIOUS_BYTES=16+BASE_N*4+8, MODEL_BYTES=16+N*4+8;
-    public static final int MAX_MODEL_BYTES=24+4*new DeepLayout(384).count;
+    public static final int MAX_MODEL_BYTES=24+4*new DeepLayout(1536).count;
     public static boolean supportsSize(long size){
         if(size==MODEL_BYTES||size==PREVIOUS_BYTES||size==LEGACY_BYTES)return true;
-        for(int w:new int[]{128,256,384})if(size==24L+4L*new DeepLayout(w).count)return true;
+        for(int w:new int[]{128,256,384,512,768,1024,1536})if(size==24L+4L*new DeepLayout(w).count)return true;
         return false;
     }
     private final DeepLayout deep;
@@ -50,7 +50,7 @@ public final class NeuralPolicy {
     private static final class DeepLayout{
         final int width,count;final Layer[] layers;
         DeepLayout(int w){
-            if(w!=128&&w!=256&&w!=384)throw new IllegalArgumentException("Invalid AYN5 width");
+            if(w!=128&&w!=256&&w!=384&&w!=512&&w!=768&&w!=1024&&w!=1536)throw new IllegalArgumentException("Invalid AYN5 width");
             width=w;int h=w/2,offset=0;
             int[][] dims={{52,64},{64,64},{128,64},{320,w},{w,w},{w,h},{h,h},{h,ACTIONS},{h,h},{h,1},{CANDIDATE_FEATURES,64},{64,64},{h,64},{192,64},{64,1}};
             layers=new Layer[dims.length];

@@ -127,6 +127,19 @@ public final class NeuralTrainingLauncher {
         String jobId;
         NeuralPolicy jobActor,jobFrozen;
         private WorkerInference inference;
+        private final LinkedHashMap<String,NeuralPolicy> workerActors=new LinkedHashMap<>(16,.75f,true);
+        private long workerActorBytes;
+        private NeuralPolicy readCachedActor(String path,String expected)throws Exception{
+            if(!expected.matches("[a-f0-9]{64}"))throw new IOException("Invalid checkpoint identity");
+            NeuralPolicy cached=workerActors.get(expected);if(cached!=null)return cached;
+            verifyJobHash(path,expected);NeuralPolicy p=readJobModel(path);
+            long bytes=4L*p.parameterCount(),limit=Math.max(16L<<20,Math.min(96L<<20,Runtime.getRuntime().maxMemory()/8));
+            while(!workerActors.isEmpty()&&(workerActors.size()>=8||workerActorBytes+bytes>limit)){
+                Iterator<Map.Entry<String,NeuralPolicy>> it=workerActors.entrySet().iterator();
+                Map.Entry<String,NeuralPolicy> old=it.next();workerActorBytes-=4L*old.getValue().parameterCount();it.remove();
+            }
+            workerActors.put(expected,p);workerActorBytes+=bytes;return p;
+        }
         /** Persistent local Unix socket; no model decisions are invented by the Java controller. */
         private static final class WorkerInference implements AutoCloseable{
             final java.nio.channels.SocketChannel socket;
@@ -529,13 +542,12 @@ public final class NeuralTrainingLauncher {
                 if(id.equals(jobId))return false;
                 int phase=job.getInt("stage"),k=job.getInt("index");
                 if(phase<0||phase>10||k<0)throw new IOException("Invalid worker task");
-                jobActor=readJobModel(job.getString("actor"));
-                jobFrozen=readJobModel(job.getString("frozen"));
+                String actorId=job.getString("actor_id"),frozenId=job.getString("frozen_id");
+                jobActor=readCachedActor(job.getString("actor"),actorId);
+                jobFrozen=readCachedActor(job.getString("frozen"),frozenId);
                 String server=System.getenv("NEURAL_INFERENCE_SOCKET");
                 if(server!=null&&!server.isEmpty()){
                     if(inference==null)inference=new WorkerInference(server);
-                    String actorId=job.getString("actor_id"),frozenId=job.getString("frozen_id");
-                    verifyJobHash(job.getString("actor"),actorId);verifyJobHash(job.getString("frozen"),frozenId);
                     jobActor.attachInference(inference.forModel(actorId));jobFrozen.attachInference(inference.forModel(frozenId));
                 }
                 jobId=id;stage=phase;index=k;jobMatchTotal=job.getInt("match_total",benchmarkGames);

@@ -114,6 +114,7 @@ button.primary:hover{background:#c2f2c5}button:disabled,select:disabled{opacity:
 <div class="meta"><span id="parallelGPU">—</span><span id="parallelVram">—</span><span id="parallelGpuLoad">—</span><span id="parallelAdam">—</span></div>
 <div class="profile-actions"><label>Наблюдаемая партия <select id="workerSelect" aria-label="Игровой процесс"><option value="0">Процесс 1</option></select></label><small id="workerInfo">—</small></div>
 <div class="meta"><span id="parallelArchitecture">—</span><span id="parallelKL">—</span><span id="parallelClip">—</span></div>
+<div class="meta"><span id="parallelPacket">—</span><span id="parallelDisk">—</span><span id="parallelOptimized">—</span><span id="parallelBatch">—</span></div>
 </section>
 <section id="leaguePanel" class="panel" style="margin-bottom:16px" hidden>
 <div class="panelhead"><h2>Лига обучаемых моделей</h2><small id="leagueMode"></small></div>
@@ -269,12 +270,12 @@ function renderParallel(d){
  const p=d.parallel||{},visible=!!p.backend;
  $('parallelPanel').hidden=!visible;if(!visible)return;
  const phases={startup:'Инициализация',rollout:'Сбор партий',optimization:'Обновление PPO',evaluation:'Контрольные матчи',paused:'Пауза',complete:'Завершено'};
- set('parallelMode','PyTorch · '+p.backend.toUpperCase()+(p.amp?' · AMP':' · FP32'));
+ set('parallelMode','PyTorch · '+p.backend.toUpperCase()+(p.amp?' · AMP':p.tf32?' · TF32':' · FP32')+(p.resource_mode==='intensive'?' · интенсивный':''));
  set('parallelWorkers','Активны '+num(p.busy)+' / '+num(p.active_workers||p.workers)+' из '+num(p.workers)+' процессов');
  set('parallelPhase',phases[p.phase]||p.phase);
  set('parallelRate',num(p.games_per_hour)+' обучающих партий/ч');
  set('parallelSamples',num(p.samples_per_second)+' примеров PPO/с');
- set('parallelRam','Доступно RAM: '+num(p.available_ram_mib)+' МиБ');
+ set('parallelRam','Доступно RAM: '+num(p.available_ram_mib)+' МиБ'+(p.memory_limit<p.target_workers?' · ограничение RAM: '+num(p.memory_limit):''));
  const g=p.gpu||{};
  set('parallelGPU',g.name||'Вычисления на CPU');
  set('parallelVram',g.vram_total_mib?'VRAM '+num(g.vram_used_mib)+' / '+num(g.vram_total_mib)+' МиБ':'');
@@ -284,6 +285,11 @@ function renderParallel(d){
  set('parallelArchitecture',a.format?'AYN'+a.format+' · ширина '+num(a.width)+' · '+num(a.parameters)+' параметров'+(p.inference?.requests?' · пакетный inference: '+num(p.inference.requests)+' запросов, средний пакет '+Number(p.inference.mean_batch).toFixed(2):' · локальный inference'):'');
  set('parallelKL',p.kl==null?'':'KL '+Number(p.kl).toFixed(4)+' · эпох PPO '+num(p.ppo_epochs));
  set('parallelClip',p.clip_fraction==null?'':'Clipping '+pct(p.clip_fraction));
+ set('parallelPacket',p.rollout_target?'Пакет '+num(p.rollout_collected)+' / '+num(p.rollout_target)+' · обновлений '+num(p.rollout_packets):'');
+ set('parallelDisk',p.rollout_target?'Данные пакета: '+num(p.rollout_mib)+' / '+num(p.rollout_max_mib)+' МиБ':'');
+ set('parallelOptimized',p.optimized_samples!=null?'Обработано PPO с повторными эпохами: '+num(p.optimized_samples):'');
+ const inf=p.inference||{};
+ set('parallelBatch',inf.requests?'GPU/CPU batch '+num(inf.peak_batch)+' / '+num(inf.batch_limit)+' · ожидание '+Number(inf.mean_wait_ms||0).toFixed(2)+' мс':'');
  const select=$('workerSelect'),old=Number(select.value)||0;
  if(select.options.length!==p.workers&&p.workers>0){select.replaceChildren();for(let i=0;i<p.workers;i++){const o=document.createElement('option');o.value=i;o.textContent='Процесс '+(i+1);select.append(o)}select.value=Math.min(old,p.workers-1)}
  const job=p.worker_states?.find(w=>w.id===Number(select.value))?.job;
