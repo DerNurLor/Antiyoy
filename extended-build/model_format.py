@@ -38,3 +38,31 @@ def details(path):
     data=Path(path).read_bytes()
     version,width,count=inspect(data)
     return dict(format=version,width=width,parameters=count,sha256=hashlib.sha256(data).hexdigest())
+
+def migrate_legacy(data):
+    """Byte-exact port of NeuralPolicy.read's deterministic AYN2/3 migration.
+    Keep the original file and SHA for provenance, use migrated weights for inference.
+    """
+    ver,width,_=inspect(data)
+    if ver>=4:return data
+    source=data[16:-8];payload=bytearray(MODEL_SIZE-24)
+    if ver==3:payload[:len(source)]=source
+    else:
+        for j in range(64):
+            payload[j*INPUTS*4:j*INPUTS*4+64*4]=source[j*64*4:(j+1)*64*4]
+        offset=INPUTS*64*4
+        payload[offset:offset+len(source)-64*64*4]=source[64*64*4:]
+    # Java Random.nextDouble; the original Java migration initializes only its
+    # pointer head with this seeded generator. All migrated predictions match.
+    seed=(76429381^0x5DEECE66D)&((1<<48)-1)
+    def next_bits(bits):
+        nonlocal seed
+        seed=(seed*0x5DEECE66D+11)&((1<<48)-1)
+        return seed>>(48-bits)
+    def double():
+        return ((next_bits(26)<<27)+next_bits(27))/(1<<53)
+    start=(PREVIOUS_SIZE-24)//4;bias=start+24*(64+FEATURES);end=bias+24
+    scale=math.sqrt(6.0/(64+FEATURES+24))
+    for i in range(start,bias):struct.pack_into(">f",payload,i*4,(double()*2-1)*scale)
+    for i in range(end,end+24):struct.pack_into(">f",payload,i*4,(double()*2-1)*.12)
+    return struct.pack(">4I",0x41594E34,INPUTS,64,ACTIONS)+payload+struct.pack(">Q",zlib.crc32(payload))

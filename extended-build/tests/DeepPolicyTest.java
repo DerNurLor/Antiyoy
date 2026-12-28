@@ -21,6 +21,10 @@ public class DeepPolicyTest {
         return c;
     }
     public static void main(String[] args)throws Exception{
+        if(args[0].equals("convert")){
+            NeuralPolicy p;try(InputStream input=new FileInputStream(args[1])){p=NeuralPolicy.read(input);}
+            try(OutputStream output=new FileOutputStream(args[2])){p.write(output);}return;
+        }
         int width=Integer.parseInt(args[0]);NeuralPolicy p;
         if(args.length>2){try(InputStream s=new FileInputStream(args[2])){p=NeuralPolicy.read(s);}}
         else p=NeuralPolicy.randomDeep(81278123,width);

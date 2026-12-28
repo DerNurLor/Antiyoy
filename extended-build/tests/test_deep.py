@@ -8,6 +8,7 @@ import hashlib
 import json
 import socket
 import struct
+import zlib
 import shutil
 import numpy as np
 HERE=pathlib.Path(__file__).resolve().parents[1]
@@ -50,6 +51,13 @@ def numpy_oracle(path,width):
 def proof(root,source,torch_test=True):
     javac=[shutil.which("javac")] if shutil.which("javac") else ["java","-m","jdk.compiler/com.sun.tools.javac.Main"]
     subprocess.run([*javac,"-d",str(root),str(source/"NeuralPolicy.java"),str(source/"TerritoryGraph.java"),str(HERE/"tests/DeepPolicyTest.java")],check=True)
+    for version,size,inputs in ((2,model_format.LEGACY_SIZE,64),(3,model_format.PREVIOUS_SIZE,896)):
+        payload=np.linspace(-.2,.2,(size-24)//4,dtype=np.float32).astype(">f4").tobytes()
+        data=struct.pack(">4I",0x41594E30+version,inputs,64,19)+payload+struct.pack(">Q",zlib.crc32(payload))
+        src=root/f"legacy-{version}.bin";src.write_bytes(data);dst=root/f"converted-{version}.bin"
+        subprocess.run(["java","-cp",str(root),"DeepPolicyTest","convert",str(src),str(dst)],check=True)
+        assert model_format.migrate_legacy(data)==dst.read_bytes()
+        print("EXACT AYN"+str(version)+" TO AYN4 MIGRATION FOR BATCHED OPPONENTS PASS",flush=True)
     for width in model_format.WIDTHS:
         path=root/f"java-{width}.bin"
         cmd=["java","-cp",str(root),"DeepPolicyTest",str(width)]

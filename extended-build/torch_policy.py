@@ -54,7 +54,8 @@ def encode_ayn4(values):
 def read_model(path):
     data=Path(path).read_bytes()
     version,width,count=formats.inspect(data)
-    if version not in (4,5):raise ValueError("Convert legacy checkpoint through Java first")
+    if version in (2,3):
+        data=formats.migrate_legacy(data);version,width,count=formats.inspect(data)
     return version,width,np.frombuffer(data[16:-8],dtype=">f4").astype(np.float32)
 
 def encode_model(values,width):
@@ -76,7 +77,8 @@ class Policy(nn.Module):
                 self.pointer.weight, self.pointer.bias, self.spatial_score.weight)
 
     def import_weights(self, path):
-        flat = read_ayn4(path)
+        version,width,flat=read_model(path)
+        if version!=4 or width!=64:raise ValueError("Wrong AYN4 architecture")
         offset = 0
         with torch.no_grad():
             for parameter in self.components():

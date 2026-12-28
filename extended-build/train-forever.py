@@ -29,7 +29,10 @@ PREVIOUS_SIZE=formats.PREVIOUS_SIZE
 MODEL_SIZE=formats.MODEL_SIZE
 
 def model_hash(path):
-    return formats.details(path)["sha256"]
+    try:return formats.details(path)["sha256"]
+    except ValueError as exc:
+        if str(exc).startswith(("Invalid AYN","Truncated")):raise ValueError(f"Incorrect AYN2/AYN3/AYN4/AYN5 model format: {path}") from exc
+        raise
 
 def compatible_width(path):
     return formats.details(path)["width"]
