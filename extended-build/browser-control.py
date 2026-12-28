@@ -11,6 +11,7 @@ import subprocess
 import threading
 import time
 import benchmark
+import native_bootstrap
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -208,7 +209,9 @@ class Controller:
                         cp=candidate;java=executable
                 except OSError:pass
                 if cp:
-                    cmd=[java,"-Xmx1g","-Djava.awt.headless=true","-cp",cp,"yio.tro.antiyoy.BrowserPlayLauncher"]+args
+                    native_dir=native_bootstrap.prepare(cp,session/"native-lwjgl")
+                    options=native_bootstrap.jvm_args(session/"tmp",native_dir)
+                    cmd=[java,"-Xmx1g","-Djava.awt.headless=true",*options,"-cp",cp,"yio.tro.antiyoy.BrowserPlayLauncher"]+args
                 elif active_training(root):
                     raise RuntimeError("Тренер запущен со старым или неподтверждённым браузерным движком. Останови обучение, обнови ветку и запусти тренер заново.")
                 else:
@@ -261,6 +264,9 @@ class Controller:
                 try:os.killpg(p.pid,signal.SIGKILL)
                 except ProcessLookupError:pass
                 p.wait(timeout=5)
+        if self.session:
+            shutil.rmtree(self.session/"native-lwjgl",ignore_errors=True)
+            shutil.rmtree(self.session/"tmp",ignore_errors=True)
 
     def resume(self):
         with self.lock:

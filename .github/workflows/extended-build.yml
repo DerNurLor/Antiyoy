@@ -149,6 +149,7 @@ jobs:
         run: |
           python3 extended-build/tests/test_continuous.py assets/ai/neural-policy.bin
           python3 extended-build/tests/test_profile.py
+          python3 extended-build/tests/test_native_bootstrap.py
           javac -d "$RUNNER_TEMP/reward-test" core/src/yio/tro/antiyoy/ai/neural/TrainingReward.java core/src/yio/tro/antiyoy/ai/neural/TrainingEvents.java extended-build/tests/TrainingRewardTest.java extended-build/tests/TrainingEventsTest.java
           java -cp "$RUNNER_TEMP/reward-test" TrainingRewardTest
           java -cp "$RUNNER_TEMP/reward-test" TrainingEventsTest

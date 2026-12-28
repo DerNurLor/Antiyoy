@@ -16,6 +16,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 import training_profile as profiles
 import benchmark
+import native_bootstrap
 
 def save(path, data):
     from torch_policy import atomic
@@ -82,7 +83,7 @@ def objective(m):
     return m["wins_by_territory"]/m["matches"]+m["model_mean_territory"]-m["baseline_mean_territory"]+.65*(m["model_mean_quality"]-m["baseline_mean_quality"])
 
 class Worker:
-    def __init__(self,index,run,classpath,config,heap,env):
+    def __init__(self,index,run,classpath,config,heap,env,java,native_dir):
         self.index=index
         self.path=run/"workers"/str(index)
         self.path.mkdir(parents=True)
@@ -92,8 +93,8 @@ class Worker:
         if index:env.pop("NEURAL_PLAY_RUNTIME",None)
         env.update(NEURAL_ROLLOUT_WORKER="1",LP_NUM_THREADS="1",MESA_GLTHREAD="false")
         self.log=(self.path/"engine.log").open("wb")
-        java=os.path.join(os.environ["JAVA_HOME"],"bin","java") if os.environ.get("JAVA_HOME") else shutil.which("java")
-        self.process=subprocess.Popen([java,"-Xmx"+heap,"-XX:ActiveProcessorCount=2","-XX:+UseSerialGC",
+        options=native_bootstrap.jvm_args(self.path/"tmp",native_dir)
+        self.process=subprocess.Popen([java,"-Xmx"+heap,"-XX:ActiveProcessorCount=2","-XX:+UseSerialGC",*options,
             "-cp",classpath,"yio.tro.antiyoy.NeuralTrainingLauncher",str(self.path),str(config["teacher_games"]),
             str(config["games"]),str(run/"start-policy.bin"),str(run/"reference-policy.bin"),
             str(config["seed"]),str(config["validation"]),str(config["test"]),"0",str(config["rounds"]),
@@ -246,11 +247,16 @@ class Coordinator:
         subprocess.run([self.args.gradle,"--no-daemon","--project-dir",str(HERE/"desktop-build"),
             "-PantiyoyRoot="+str(REPO),"-PworkerClasspathFile="+str(classpath_file),"writeNeuralClasspath"],check=True,cwd=REPO)
         cp=classpath_file.read_text().strip()
+        java=(self.run/"worker-java.txt").read_text().strip()
+        if not Path(java).is_file() or not os.access(java,os.X_OK):
+            raise RuntimeError("Gradle Java toolchain executable is missing: "+java)
+        native_dir=native_bootstrap.prepare(cp,self.run/"native-lwjgl")
+        print(f"Worker JDK: {java}; LWJGL: {native_dir or 'platform loader'}",flush=True)
         env=os.environ.copy()
         # Browser control lease is handled by this coordinator rather than each isolated JVM.
         print(f"PARALLEL TRAIN device={self.device} workers={self.max_workers} heap={self.args.worker_heap}",flush=True)
         for i in range(self.max_workers):
-            self.workers.append(Worker(i,self.run,cp,self.config,self.args.worker_heap,env))
+            self.workers.append(Worker(i,self.run,cp,self.config,self.args.worker_heap,env,java,native_dir))
         deadline=time.monotonic()+120
         while not all((w.path/"ready.json").is_file() for w in self.workers):
             for w in self.workers:w.check()
@@ -396,6 +402,8 @@ class Coordinator:
         for w in self.workers:
             for path in w.path.glob("*-family.bin"):path.unlink(missing_ok=True)
             for path in w.path.glob("*-spatial.bin"):path.unlink(missing_ok=True)
+            shutil.rmtree(w.path/"tmp",ignore_errors=True)
+        shutil.rmtree(self.run/"native-lwjgl",ignore_errors=True)
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)

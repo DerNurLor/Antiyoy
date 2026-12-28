@@ -60,5 +60,7 @@ tasks.register('writeNeuralClasspath') {
         def path = file(providers.gradleProperty('workerClasspathFile').get())
         path.parentFile.mkdirs()
         path.text = sourceSets.main.runtimeClasspath.asPath
+        // The worker must run on the SAME JDK that Gradle's JavaExec uses, not PATH/JAVA_HOME.
+        new File(path.parentFile, 'worker-java.txt').text = javaToolchains.launcherFor(java.toolchain).get().executablePath.asFile.absolutePath
     }
 }
