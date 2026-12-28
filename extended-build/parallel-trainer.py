@@ -16,6 +16,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 import training_profile as profiles
 import benchmark
+import neural_league as league
 import native_bootstrap
 
 def save(path, data):
@@ -174,6 +175,8 @@ class Coordinator:
         # for PPO; no artificial benchmark or extra training samples are added.
         self.tune_levels=sorted(set([max(1,self.max_workers//2),self.max_workers])) if args.workers==0 else []
         self.tune_rates={}
+        self.league=self.config.get("league")
+        self.opponent_rollouts=collections.Counter()
         self.optimizer_restored=False
         self.opt_cls=Optimizer;self.digest=digest
 
@@ -270,7 +273,7 @@ class Coordinator:
         self.optimizer=self.opt_cls(self.last_model,self.device,self.args.minibatch,self.args.epochs,self.args.amp,self.config["seed"])
         # Experiments never inherit another lineage's Adam state.
         if not self.config.get("experiment"):
-            try:self.optimizer_restored=self.optimizer.restore(self.root/"torch-optimizer.pt",self.digest(self.last_model))
+            try:self.optimizer_restored=self.optimizer.restore(self.run/"start-optimizer.pt" if self.league else self.root/"torch-optimizer.pt",self.digest(self.last_model))
             except Exception as exc:print("Ignoring incompatible optimizer state:",exc,flush=True)
         self.frozen=self.run/"frozen-ayn4.bin";shutil.copyfile(self.last_model,self.frozen)
         self.progress()
@@ -304,7 +307,7 @@ class Coordinator:
                     # launch more heavy maps. Never stop an already running game mid-turn.
                     if memory_mib()<768 and any(x.job is not None for x in self.workers):continue
                     self.serial+=1
-                    w.dispatch(dict(id=str(self.serial),stage=stage,index=jobs.popleft(),actor=str(actor),frozen=str(frozen),ppo_games=self.games))
+                    w.dispatch(dict(id=str(self.serial),stage=stage,index=jobs.popleft(),actor=str(actor),frozen=str(frozen),ppo_games=self.games,match_total=len(indices)))
             self.peak_workers=max(self.peak_workers,sum(w.job is not None for w in self.workers))
             self.telemetry();time.sleep(.025)
         return sorted(results,key=lambda r:r["index"])
@@ -314,7 +317,15 @@ class Coordinator:
         tune=stage==1 and bool(self.tune_levels) and count>=self.max_workers
         if tune:self.active_workers=self.tune_levels[0]
         began=time.monotonic();paused_before=self.paused_time
-        results=self.matches(stage,range(start,start+count),self.last_model,self.frozen)
+        frozen=self.frozen
+        if stage==1 and self.league:
+            pool=self.league["pool"]
+            slot=(start//8)%(len(pool)+1)
+            if slot:
+                opponent=pool[slot-1];frozen=self.root/opponent["path"]
+                if self.digest(frozen)!=opponent["sha256"]:raise ValueError("League opponent changed")
+                self.opponent_rollouts[opponent["sha256"]]+=sum(k%4==1 for k in range(start,start+count))
+        results=self.matches(stage,range(start,start+count),self.last_model,frozen)
         if tune:
             elapsed=max(.001,time.monotonic()-began-(self.paused_time-paused_before))
             # Normalize by completed neural decisions, not game count (maps vary).
@@ -352,6 +363,8 @@ class Coordinator:
         imitation=self.run/"imitation-ayn4.bin";shutil.copyfile(self.last_model,imitation);shutil.copyfile(self.last_model,self.frozen)
         total=self.settings["games"];checkpoint=max(8,total//16*4)
         validations=[];best=-math.inf;selected_at=0;selected=self.run/"neural-policy.bin"
+        checkpoints=[];shortlist=[];league_matches=[]
+        if self.league:(self.run/"checkpoints").mkdir(exist_ok=True)
         while self.games<total:
             boundary=min(total,((self.games//checkpoint)+1)*checkpoint,((self.games//8)+1)*8)
             self.update(1,self.games,min(self.args.rollout_games,boundary-self.games))
@@ -359,21 +372,61 @@ class Coordinator:
                 m=self.evaluate(2,self.settings["validation"],self.last_model)
                 validations.append(dict(ppo_games=self.games,metrics=m))
                 score=objective(m)
+                if self.league:
+                    path=self.run/"checkpoints"/("at-%d.bin"%self.games)
+                    shutil.copyfile(self.last_model,path)
+                    self.optimizer.save(path.with_suffix(".pt"),self.digest(path))
+                    checkpoints.append(dict(ppo_games=self.games,sha256=self.digest(path),path=path,metrics=benchmark.summary(m,self.settings["validation"]),objective=score))
                 if score>best:
                     best=score;selected_at=self.games
                     shutil.copyfile(self.last_model,selected)
                     self.optimizer.save(self.run/"selected-optimizer.pt",self.digest(selected))
         test=self.settings["test"]
-        heldout=self.evaluate(3,test,selected);random=self.evaluate(4,test,self.initial)
-        ref=self.evaluate(5,test,self.reference);duel=self.evaluate(6,test,selected,self.reference)
         suite=self.config["benchmark_id"]
         count=int(suite.split("-p")[1].split("-r")[0])
-        fixed_c=self.evaluate(7,count,selected);fixed_r=self.evaluate(8,count,self.reference)
+        fixed_r=self.evaluate(8,count,self.reference)
         archives=[]
         for a in self.config.get("benchmark_archive",[]):
             path=self.root/a["path"]
             if self.digest(path)!=a["sha256"]:raise ValueError("Historical checkpoint changed")
             archives.append(dict(sha256=a["sha256"],metrics=self.evaluate(9,count,path)))
+        if self.league:
+            branch=self.league["branch"]
+            rankings=[sorted(checkpoints,key=lambda x:x["objective"],reverse=True),
+                      sorted(checkpoints,key=lambda x:league.branch_score(x["metrics"],branch),reverse=True),
+                      sorted(checkpoints,key=lambda x:x["metrics"]["quality"]+.4*x["metrics"]["defense"],reverse=True),
+                      list(reversed(checkpoints))]
+            picked=[];seen=set()
+            for rank in rankings:
+                for x in rank:
+                    if x["sha256"] not in seen:
+                        picked.append(x);seen.add(x["sha256"]);break
+                if len(picked)>=self.league["shortlist"]:break
+            index=read(self.root/"benchmarks"/suite/"index.json")
+            for x in picked:
+                m=self.evaluate(7,count,x["path"])
+                _,_,gate=benchmark.evaluate(dict(benchmark_id=suite,fixed_candidate=m,fixed_reference=fixed_r,fixed_archive=archives),
+                    index,suite,x["sha256"],self.config["champion_sha256"],self.run.name,True,False,[a["sha256"] for a in archives])
+                v=gate["fixed_candidate"]
+                gap=sum(max(0,f-v[k])/benchmark.TOLERANCE[k] for k,f in gate["fixed_floors"].items())
+                gap+=max(0,benchmark.scores(gate["fixed_reference"])["overall"]-.035-benchmark.scores(v)["overall"])/.035
+                row=dict(ppo_games=x["ppo_games"],sha256=x["sha256"],fixed_metrics=v,fixed_pass=gate["fixed_pass"],fixed_gate=gate["fixed_gate"],gap=gap,score=league.branch_score(v,branch))
+                shortlist.append(row);x["rank"]=(row["fixed_pass"],-gap,row["score"]);x["fixed_raw"]=m
+            chosen=max(picked,key=lambda x:x["rank"])
+            selected_at=chosen["ppo_games"];fixed_c=chosen["fixed_raw"]
+            shutil.copyfile(chosen["path"],selected)
+            shutil.copyfile(chosen["path"].with_suffix(".pt"),self.run/"selected-optimizer.pt")
+            for row in shortlist:row["selected"]=row["sha256"]==chosen["sha256"]
+            for opponent in self.league["pool"]:
+                if opponent["sha256"]==chosen["sha256"]:continue
+                path=self.root/opponent["path"]
+                if self.digest(path)!=opponent["sha256"]:raise ValueError("League opponent changed")
+                m=self.evaluate(10,self.league["games"],selected,path)
+                benchmark.summary(m,self.league["games"])
+                league_matches.append(dict(opponent=opponent["sha256"],wins=m["wins_by_territory"],losses=m["opponent_wins"],ties=m["ties"]))
+        else:fixed_c=self.evaluate(7,count,selected)
+        heldout=self.evaluate(3,test,selected);random=self.evaluate(4,test,self.initial)
+        ref=self.evaluate(5,test,self.reference);duel=self.evaluate(6,test,selected,self.reference)
         distance=float(np.linalg.norm(read_ayn4(selected)-read_ayn4(imitation)))
         if self.total_samples<100 or distance<=1e-5 or self.totals["spatial_decisions"]<=0 or self.totals["executed_actions"]<=0 or self.totals["invalid_actions"]:
             raise ValueError("No verified learned PPO checkpoint")
@@ -387,6 +440,7 @@ class Coordinator:
             heldout_trained=heldout,heldout_random=random,heldout_imitation=ref,heldout_reference=ref,head_to_head=duel,
             benchmark_id=suite,fixed_candidate=fixed_c,fixed_reference=fixed_r,fixed_archive=archives,
             seed_override=self.config["seed"],round_limit=self.settings["rounds"],large_maps=self.config["large_maps"])
+        if self.league:report.update(league_shortlist=shortlist,league_matches=league_matches,league_rollout_opponents=dict(self.opponent_rollouts))
         save(self.run/"neural-training-report.json",report)
         self.phase="complete";self.telemetry(True)
         print("PARALLEL TRAIN PASS",json.dumps({k:report[k] for k in ("backend","parallel_workers","peak_parallel_workers","ppo_games","ppo_samples","optimizer_restored")}),flush=True)

@@ -114,6 +114,15 @@ button.primary:hover{background:#c2f2c5}button:disabled,select:disabled{opacity:
 <div class="meta"><span id="parallelGPU">—</span><span id="parallelVram">—</span><span id="parallelGpuLoad">—</span><span id="parallelAdam">—</span></div>
 <div class="profile-actions"><label>Наблюдаемая партия <select id="workerSelect" aria-label="Игровой процесс"><option value="0">Процесс 1</option></select></label><small id="workerInfo">—</small></div>
 </section>
+<section id="leaguePanel" class="panel" style="margin-bottom:16px" hidden>
+<div class="panelhead"><h2>Лига обучаемых моделей</h2><small id="leagueMode"></small></div>
+<p class="muted" id="leagueFocus"></p>
+<div class="tablewrap"><table><thead><tr><th>Ветка</th><th>Циклов</th><th>Без улучшения</th><th>Рабочий снимок</th><th>Личный рекорд</th></tr></thead><tbody id="leagueBranches"></tbody></table></div>
+<h2>Контрольные снимки последнего цикла</h2>
+<div class="tablewrap"><table><thead><tr><th>После партий</th><th>Модель</th><th>Сила</th><th>Развитие</th><th>Граница</th><th>Контроль</th></tr></thead><tbody id="leagueShortlist"></tbody></table></div>
+<h2>Рейтинг Elo</h2><p class="muted">Только реальные парные дуэли. До 30 игр рейтинг предварительный.</p>
+<div class="tablewrap"><table><thead><tr><th>Модель</th><th>Elo</th><th>Партии</th><th>П / Пор / Н</th><th>Играть</th></tr></thead><tbody id="leagueRatings"></tbody></table></div>
+</section>
 <section class="top">
 <div class="panel">
 <div class="panelhead"><h2>Текущая партия</h2><div><button id="freeze" type="button" aria-pressed="false">Пауза просмотра</button> <button id="reset" type="button" aria-label="Сброс масштаба карты">Сброс вида</button></div></div>
@@ -149,7 +158,7 @@ const time=t=>new Date(t).toLocaleTimeString('ru-RU',{hour12:false});
 const palette=['#d9aa67','#6bc6ab','#8ca9df','#d6869d','#b2a1e5','#dce38b','#e6ac8b','#75d2e0','#b3c9a1','#c597db'];
 const color=i=>i>=0&&i<palette.length?palette[i]:'#82908c';
 const roles=['Grandmaster','Обучаемая сеть','Замороженная сеть','Учитель','Кандидат','Лучшая сеть'];
-const stages=['Разогрев PPO против Grandmaster','PPO · самообучение','Валидация','Проверка кандидата','Случайная сеть','Проверка лучшей сети','Прямая дуэль','Контрольный тест кандидата','Контрольный тест чемпиона','Повторная проверка архивной модели'];
+const stages=['Разогрев PPO против Grandmaster','PPO · самообучение','Валидация','Проверка кандидата','Случайная сеть','Проверка лучшей сети','Прямая дуэль','Контрольный тест кандидата','Контрольный тест чемпиона','Повторная проверка архивной модели','Лига · нейросеть против нейросети'];
 let view=null,data=null,paused=false,zoom=1,pan={x:0,y:0},mapKey='',geometry=null,drag=null,requesting=false;
 function set(id,v){$(id).textContent=v}
 function bar(id,n){const p=Math.max(0,Math.min(100,Number(n)||0));$(id).firstElementChild.style.width=p+'%';$(id).setAttribute('aria-valuenow',String(Math.round(p)))}
@@ -189,6 +198,27 @@ function drawChart(id,rows,series,percent){
 }
 function charts(){const rows=data?.history||[];drawChart('duelchart',rows,[{color:'#9ee3a8',get:r=>r.duel_wins/(r.duel_wins+r.duel_losses+r.duel_ties)*100},{color:'#e3ba70',get:r=>r.duel_candidate_territory*100}],true);drawChart('scorechart',rows,[{color:'#9ee3a8',get:r=>r.candidate_vs_grandmaster},{color:'#76bbd2',get:r=>r.champion_vs_grandmaster}],false);const fixed=rows.filter(r=>r.benchmark_id===data?.benchmark?.id&&r.fixed_candidate);drawChart('benchGameChart',fixed,[{color:'#9ee3a8',get:r=>r.fixed_candidate.game},{color:'#e3ba70',get:r=>r.fixed_floors?.game}],false);drawChart('benchQualityChart',fixed,[{color:'#9ee3a8',get:r=>r.fixed_candidate.quality*100},{color:'#76bbd2',get:r=>r.fixed_candidate.survivor_quality==null?NaN:r.fixed_candidate.survivor_quality*100},{color:'#e3ba70',get:r=>r.fixed_floors?.quality*100}],true)}
 const benchNames={overall:'Общий рекорд',economy:'Экономика',defense:'Оборона',war:'Военная эффективность'};
+function renderLeague(d){
+ const l=d.league||{},cfg=d.config?.league,visible=!!(cfg||l.id);
+ $('leaguePanel').hidden=!visible;if(!visible)return;
+ const names={overall:'Универсальная',economy:'Экономика',defense:'Оборона',war:'Война'};
+ set('leagueMode',(d.active_run&&cfg?'Сейчас: '+names[cfg.branch]:'Циклов лиги: '+num(l.cycles||0)));
+ const changes=Object.entries(cfg?.changes||{}).map(([k,v])=>k+': '+v.base+' → '+v.effective);
+ set('leagueFocus',cfg?'Фокус: '+cfg.focus.map(k=>names[k]).join(' + ')+' · '+(changes.join(' · ')||'Без изменения наград'):'');
+ function row(body,fields){const r=body.insertRow();for(const v of fields)r.insertCell().textContent=v;return r}
+ const b=$('leagueBranches');b.replaceChildren();
+ for(const [k,n] of Object.entries(names)){const v=l.branches?.[k];row(b,[n,num(v?.attempts||0),num(v?.stale||0),v?.head?.sha256?.slice(0,12)||'—',v?.best?.sha256?.slice(0,12)||'—'])}
+ const c=$('leagueShortlist');c.replaceChildren();
+ for(const v of l.last_result?.league_shortlist||[])row(c,[num(v.ppo_games),v.sha256.slice(0,12)+(v.selected?' · выбрана':''),v.fixed_metrics.game.toFixed(3),pct(v.fixed_metrics.quality),pct(v.fixed_metrics.defense),v.fixed_pass?'Пройден':'Не пройден']);
+ const t=$('leagueRatings'),select=$('playmodel'),old=select.value;t.replaceChildren();
+ for(const option of [...select.options])if(option.value.startsWith('league:'))option.remove();
+ for(const [sha,v] of Object.entries(l.ratings||{}).sort((a,b)=>b[1].elo-a[1].elo)){
+  const r=row(t,[sha.slice(0,12),Math.round(v.elo)+(v.games<30?'*':''),num(v.games),v.wins+' / '+v.losses+' / '+v.ties]);
+  const opt=document.createElement('option');opt.value='league:'+sha;opt.textContent='Лига · '+sha.slice(0,12);select.append(opt);
+  const btn=document.createElement('button');btn.textContent='Выбрать';btn.disabled=!!d.play?.playing||!!d.play?.launching;btn.onclick=()=>{select.value=opt.value;$('startPlay').scrollIntoView({behavior:'smooth',block:'center'})};r.insertCell().append(btn);
+ }
+ if([...select.options].some(o=>o.value===old))select.value=old;
+}
 function renderBenchmark(d){
  const b=d.benchmark||{},r=(d.history||[]).filter(h=>h.benchmark_id===b.id&&h.fixed_candidate).at(-1);
  set('benchId',b.id||'Ожидание первой проверки');
@@ -233,7 +263,7 @@ function renderIntel(intel){
 }
 $('intelPanel').addEventListener('toggle',()=>{if($('intelPanel').open)renderIntel(data?.live?.intelligence)});
 function history(rows){const el=$('history');el.replaceChildren();if(!rows.length){let r=el.insertRow(),c=r.insertCell();c.colSpan=9;c.className='muted';c.textContent='Завершённых циклов пока нет.';return}
- for(const h of rows.slice(-12).reverse()){const row=el.insertRow();const cells=[new Date(h.time).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}),num(h.total_ppo_games),[h.duel_wins,h.duel_losses,h.duel_ties].map(num).join(' / '),pct(h.duel_candidate_territory),pct(h.candidate_quality),pct(h.candidate_farm_density),pct(h.candidate_fortified_border),num(h.candidate_farms_built)+' / '+num(h.candidate_towers_built),h.experiment?(h.candidate_passed?'Эксперимент прошёл':'Эксперимент отклонён'):h.promoted?'Новая лучшая модель':h.rollback_sha256?'Откат рабочей модели':h.fixed_pass===false?'Не прошла контроль':'Оставлена прежняя'];cells.forEach((v,i)=>{const c=row.insertCell();c.textContent=v;if(i===8)c.className=h.promoted?'ok':'no'})}}
+ for(const h of rows.slice(-12).reverse()){const row=el.insertRow();const cells=[new Date(h.time).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}),num(h.total_ppo_games),[h.duel_wins,h.duel_losses,h.duel_ties].map(num).join(' / '),pct(h.duel_candidate_territory),pct(h.candidate_quality),pct(h.candidate_farm_density),pct(h.candidate_fortified_border),num(h.candidate_farms_built)+' / '+num(h.candidate_towers_built),h.experiment?(h.candidate_passed?'Эксперимент прошёл':'Эксперимент отклонён'):h.promoted?'Новая лучшая модель':h.league_rollback?'Откат ветки':h.league_branch?(h.league_improved?'Рекорд ветки':'Продолжение ветки')+' · '+(benchNames[h.league_branch]||h.league_branch):h.rollback_sha256?'Откат рабочей модели':h.fixed_pass===false?'Не прошла контроль':'Оставлена прежняя'];cells.forEach((v,i)=>{const c=row.insertCell();c.textContent=v;if(i===8)c.className=h.promoted?'ok':'no'})}}
 function renderParallel(d){
  const p=d.parallel||{},visible=!!p.backend;
  $('parallelPanel').hidden=!visible;if(!visible)return;
@@ -276,7 +306,7 @@ function render(d){
   bar('roundbar',view?100*view.round/view.round_limit:0);nations(view);renderIntel(view?.intelligence);drawMap();
  }
  const total=d.config?.games||v?.ppo_total;set('cycleprog','PPO в цикле '+num(active?currentGames:v?.ppo_games)+' / '+num(total));bar('gamebar',total?100*(active?currentGames:(v?.ppo_games||0))/total:0);
- history(d.history);renderBenchmark(d);charts();renderPlay(d.play||{});renderProfile(d);
+ history(d.history);renderBenchmark(d);renderLeague(d);charts();renderPlay(d.play||{});renderProfile(d);
 }
 async function refresh(){if(document.hidden||requesting)return;requesting=true;try{const r=await fetch('/api/status?worker='+encodeURIComponent($('workerSelect').value),{cache:'no-store',signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error('HTTP '+r.status);render(await r.json())}catch(e){$('status').className='status wait';set('statuslabel','Нет связи');set('statusdetail','Локальный монитор недоступен. Последние данные сохранены на экране.')}finally{requesting=false}}
 $('workerSelect').onchange=()=>refresh();

@@ -103,7 +103,15 @@ class Controller:
         return self.root/"working-policy.bin"
 
     def selected_path(self, source):
-        if source in benchmark.KINDS:
+        if isinstance(source,str) and source.startswith("league:"):
+            sha=source[7:]
+            suite=(read(self.root/"state.json",{}) or {}).get("benchmark_id")
+            if not benchmark.valid_id(suite) or len(sha)!=64 or any(c not in "0123456789abcdef" for c in sha):raise ValueError("Недопустимая модель лиги")
+            d=read(self.root/"leagues"/suite/"index.json",{}) or {}
+            if sha not in d.get("ratings",{}):raise ValueError("Модель не участвует в лиге")
+            path=self.root/"benchmarks"/suite/"models"/(sha+".bin")
+            if not path.is_file() or weights.model_hash(path)!=sha:raise ValueError("Повреждена модель лиги")
+        elif source in benchmark.KINDS:
             suite=(read(self.root/"state.json",{}) or {}).get("benchmark_id")
             if not benchmark.valid_id(suite):raise ValueError("Нет проверенного контрольного рейтинга")
             index=read(self.root/"benchmarks"/suite/"index.json",{}) or {}
@@ -164,7 +172,7 @@ class Controller:
         rules=options.get("rules","classic");diplomacy=options.get("diplomacy",False);fog=options.get("fog",False)
         if rules not in ("classic","extended") or type(diplomacy) is not bool or type(fog) is not bool:raise ValueError("Invalid game rules")
         if diplomacy:raise ValueError("Neural diplomacy is not implemented")
-        if source not in ("champion","current",*benchmark.KINDS) or type(size) is not int or size not in (1,2,4,9,16) or type(bots) is not int or not 1<=bots<=5:
+        if (source not in ("champion","current",*benchmark.KINDS) and not (isinstance(source,str) and source.startswith("league:"))) or type(size) is not int or size not in (1,2,4,9,16) or type(bots) is not int or not 1<=bots<=5:
             raise ValueError("Invalid match options")
         with self.lock:
             if self.launching or (self.process and self.process.poll() is None):

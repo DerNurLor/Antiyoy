@@ -266,7 +266,7 @@ public final class NeuralTrainingLauncher {
                 if(new File(out,"stop").isFile()){Gdx.app.exit();return;}
                 if(!receiveJob()){try{Thread.sleep(12);}catch(InterruptedException e){Thread.currentThread().interrupt();}return;}
             }
-            if(stage==10){finish();Gdx.app.exit();return;}
+            if(stage==10&&!workerMode){finish();Gdx.app.exit();return;}
             if(!match){createMatch();publishLive();return;}
             publishLive();
             // Batch thousands of real game turns quickly without rendering game graphics.
@@ -282,7 +282,7 @@ public final class NeuralTrainingLauncher {
                     boolean[] living=new boolean[seats.length];
                     for(Province p:gameController.fieldManager.provinces)if(p.getFraction()<seats.length&&p.getFraction()>=0)living[p.getFraction()]=true;
                     for(boolean b:living)if(b)alive++;
-                    if(alive<=1||rounds>=cap){completeMatch(alive<=1);return;}
+                    if(alive<=1||rounds>=cap){publishLive();completeMatch(alive<=1);return;}
                 }
             }
         }
@@ -293,11 +293,11 @@ public final class NeuralTrainingLauncher {
             int seed;
             if(seedOverride==0)seed=evaluating?(stage==2?663100:stage==6?1902300:1302300)+k/2*7919:(stage==0?100300:200700)+k*7919+trainingSeedOffset;
             else seed=(int)((evaluating?(stage==2?500000000L:stage==6?1500000000L:1000000000L):100000000L)+trainingSeedOffset+(long)(evaluating?k/2:k)*7919L);
-            if(fixed)seed=1800000000+k/2*7919;
+            if(fixed)seed=stage==10?1700000000+trainingSeedOffset+k/2*7919:1800000000+k/2*7919;
             if(seed<0)seed=Math.floorMod(seed,1000000000)+100000000;
             int configIndex=evaluating?k/2:k;
             int size=fixed?(new int[]{1,2,4})[configIndex%3]:settings.maps[configIndex%settings.maps.length];
-            int n=fixed?(new int[]{2,4,6})[(configIndex/3+configIndex)%3]:stage==6?2:settings.factions[(configIndex/settings.maps.length+configIndex)%settings.factions.length];
+            int n=stage==10?2:fixed?(new int[]{2,4,6})[(configIndex/3+configIndex)%3]:stage==6?2:settings.factions[(configIndex/settings.maps.length+configIndex)%settings.factions.length];
             p.levelSize=size;p.fractionsQuantity=n;p.difficulty=Difficulty.NEURAL;p.colorOffset=0;p.slayRules=false;
             p.aiStyle=configIndex%3==0?1:0;p.extendedEconomy=!fixed&&(settings.rules.equals("extended")||settings.rules.equals("mixed")&&configIndex%4!=1);p.economyRevision=p.extendedEconomy?3:0;
             p.campaignLevelIndex=seed;p.diplomacy=!fixed&&settings.diplomacy&&n>2;p.fogOfWar=!fixed&&settings.fog;
@@ -315,7 +315,7 @@ public final class NeuralTrainingLauncher {
                     else if(k%4==2)seats[f]=1;
                     else seats[f]=(f+k/4)%3==0?0:1;
                 }
-            }else for(int f=0;f<n;f++)seats[f]=(f+k)%2==0?4:stage==6?5:0;
+            }else for(int f=0;f<n;f++)seats[f]=(f+k)%2==0?4:(stage==6||stage==10)?5:0;
             NeuralPolicy actor=workerMode?jobActor:stage==9?archivedPolicies.get(archiveAt):stage==3||stage==6||stage==7?selectedModel:stage==4?initial:stage==5||stage==8?(reference!=null?reference:imitation):model;
             if(workerMode)actor=jobActor;
             NeuralRuntime.session=new NeuralRuntime.Session(actor,workerMode?jobFrozen:stage==6?reference:frozen,seats,seed^0x6A50^(k%2),settings.reward,settings.eventWeights);
@@ -340,7 +340,7 @@ public final class NeuralTrainingLauncher {
             if(stamp==0||wall-stamp>7000||stamp-wall>1000)return;
             try{
                 int n=seats.length,k=stage==0?completedTeacher:stage==1?completedTrain:index;
-                int length=stage==0?teacherGames:stage==1?trainGames:stage==2?validationGames:stage>=7?benchmarkGames:testGames;
+                int length=stage==10?jobMatchTotal:stage==0?teacherGames:stage==1?trainGames:stage==2?validationGames:stage>=7?benchmarkGames:testGames;
                 StringBuilder b=new StringBuilder(32768);
                 b.append("{\"format\":1,\"timestamp_ms\":").append(wall)
                     .append(",\"stage\":").append(stage).append(",\"match_index\":").append(k+1)
@@ -384,13 +384,15 @@ public final class NeuralTrainingLauncher {
                         .append(",\"cash\":").append(cash[f]).append(",\"profit\":").append(profit[f]).append(",\"events\":").append(NeuralRuntime.session.events.json(f)).append('}');
                 }
                 b.append("]");
+                boolean hasIntel=false;
                 for(int f=0;f<n;f++){
                     if(!(gameController.getAiList().get(f) instanceof AiNeural))continue;
                     float[] features=((AiNeural)gameController.getAiList().get(f)).latestNationFeatures();if(features==null)continue;
                     b.append(",\"intelligence\":{\"observer\":").append(f).append(",\"inputs\":").append(NeuralPolicy.INPUTS).append(",\"fields\":[");
                     for(int i=0;i<NationObservation.NAMES.length;i++){if(i>0)b.append(',');b.append('"').append(NationObservation.NAMES[i]).append('"');}
-                    b.append("],\"values\":[");for(int i=0;i<features.length;i++){if(i>0)b.append(',');b.append(features[i]);}b.append("]}");break;
+                    b.append("],\"values\":[");for(int i=0;i<features.length;i++){if(i>0)b.append(',');b.append(features[i]);}b.append("]}");hasIntel=true;break;
                 }
+                if(!hasIntel)nextWatchNanos=now;
                 b.append('}');
                 java.nio.file.Path tmp=new File(out,"live.json.tmp").toPath(),dst=new File(out,"live.json").toPath();
                 java.nio.file.Files.write(tmp,b.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -477,6 +479,7 @@ public final class NeuralTrainingLauncher {
         private NeuralPolicy readJobModel(String path)throws IOException{
             try(InputStream in=new FileInputStream(path)){return NeuralPolicy.read(in);}
         }
+        private int jobMatchTotal;
         private boolean receiveJob(){
             File request=new File(out,"request.json");
             if(!request.isFile())return false;
@@ -486,10 +489,10 @@ public final class NeuralTrainingLauncher {
                 if(!id.matches("[0-9]+"))throw new IOException("Invalid job id");
                 if(id.equals(jobId))return false;
                 int phase=job.getInt("stage"),k=job.getInt("index");
-                if(phase<0||phase>9||k<0)throw new IOException("Invalid worker task");
+                if(phase<0||phase>10||k<0)throw new IOException("Invalid worker task");
                 jobActor=readJobModel(job.getString("actor"));
                 jobFrozen=readJobModel(job.getString("frozen"));
-                jobId=id;stage=phase;index=k;
+                jobId=id;stage=phase;index=k;jobMatchTotal=job.getInt("match_total",benchmarkGames);
                 completedTeacher=stage==0?k:teacherGames;
                 completedTrain=stage==1?k:job.getInt("ppo_games",0);
                 return true;

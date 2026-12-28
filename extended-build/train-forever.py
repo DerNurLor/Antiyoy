@@ -18,6 +18,7 @@ import time
 import zlib
 import training_profile as profiles
 import benchmark
+import neural_league as league
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -41,6 +42,7 @@ def model_hash(path):
 
 def atomic_write(path, data):
     path = Path(path)
+    path.parent.mkdir(parents=True,exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     with tmp.open("wb") as file:
         file.write(data)
@@ -234,7 +236,22 @@ def finish_cycle(root, state, run):
         save_json(benchmark_dir(root,suite)/"index.json",index)
         if state.get("benchmark_id")!=suite:state["degradation_streak"]=0
         state["benchmark_id"]=suite
-    if not experiment:
+    if meta.get("league"):
+        for item in report["league_shortlist"]:
+            path=run/"checkpoints"/("at-%d.bin"%item["ppo_games"])
+            archive_file(root,suite,path,item["sha256"])
+        for opponent in meta["league"]["pool"]:
+            archive_file(root,suite,root/opponent["path"],opponent["sha256"])
+        d,result=league.finish(root,meta,report,details,run,model_hash)
+        save_json(league.path(root,suite),d)
+        details.update(result)
+        if accepted:
+            copy_model(candidate,root/"champion.bin")
+            copy_model(candidate,root/"working-policy.bin")
+            save_json(root/"champion-report.json",report)
+            state["rejections"]=state["degradation_streak"]=0
+            preserve_optimizer(root,run)
+    elif not experiment:
         if accepted:
             copy_model(candidate,root/"champion.bin")
             save_json(root/"champion-report.json",report)
@@ -289,12 +306,21 @@ def recover(root, state):
     if progress.is_file():
         try:
             config=read_json(run/"config.json") if (run/"config.json").is_file() else {}
-            if config.get("experiment"):model_hash(progress)
+            if config.get("league"):
+                suite=config["benchmark_id"];d=league.load(root,suite)
+                b=d["branches"].setdefault(config["league"]["branch"],{"attempts":0,"stale":0,"decline":0})
+                snapshot=read_json(run/"progress.json")
+                e=league.entry(root,progress,model_hash,optimizer=run/"progress-optimizer.pt")
+                if e["sha256"]!=snapshot.get("model_sha256"):raise ValueError("Incomplete league checkpoint")
+                if not b.get("best") and config["league"]["seed"].get("metrics"):b["best"]=config["league"]["seed"]
+                b["head"]=e
+                save_json(league.path(root,suite),d)
+            elif config.get("experiment"):model_hash(progress)
             else:
                 copy_model(progress, root / "working-policy.bin")
                 preserve_optimizer(root,run)
             recovered = True
-        except ValueError as exc:
+        except (ValueError,OSError) as exc:
             print(f"Skipped damaged progress; saved working model retained: {exc}", file=sys.stderr)
     partial = {}
     if (run / "progress.json").is_file():
@@ -393,7 +419,7 @@ def train(args):
             wait_browser_pause(root)
             settings=profiles.load(root)
             suite=benchmark.suite_id(args.benchmark_games,args.benchmark_rounds)
-            experiment=settings["auto_experiments"] and (state["completed_cycles"]+1)%4==0
+            experiment=not args.league and settings["auto_experiments"] and (state["completed_cycles"]+1)%4==0
             focus=None
             if experiment:
                 settings,focus=benchmark.experiment_profile(settings,benchmark_index(root,suite),state["completed_cycles"]+1)
@@ -403,13 +429,30 @@ def train(args):
             run = root / "runs" / name
             run.mkdir()
             seed = secrets.randbelow(98_999_999) + 1
-            copy_model(root / ("champion.bin" if experiment else "working-policy.bin"), run / "start-policy.bin")
+            league_config=None
+            if args.league:
+                settings,league_config=league.plan(root,suite,settings,benchmark_index(root,suite),model_hash,args.shortlist,args.league_games)
+                settings=profiles.validate(settings)
+                origin=league.verified(root,league_config["seed"],model_hash)
+                if origin is None:raise ValueError("Invalid league seed")
+                copy_model(origin,run/"start-policy.bin")
+                opt=league_config["seed"].get("optimizer")
+                if opt:
+                    optpath=(root/opt).resolve()
+                    if optpath.is_relative_to(root) and optpath.is_file():atomic_write(run/"start-optimizer.pt",optpath.read_bytes())
+                for i,e in enumerate(league_config["pool"]):
+                    dest=run/("league-opponent-%d.bin"%i)
+                    copy_model(root/e["path"],dest)
+                    e["path"]=str(dest.relative_to(root))
+                print("LEAGUE",league_config["branch"],"focus",league_config["focus"],flush=True)
+            else:
+                copy_model(root / ("champion.bin" if experiment else "working-policy.bin"), run / "start-policy.bin")
             copy_model(root / "champion.bin", run / "reference-policy.bin")
             save_json(run / "config.json", {"games": settings["games"], "seed": seed,
                 "champion_sha256": model_hash(run / "reference-policy.bin"), "start_sha256": model_hash(run / "start-policy.bin"),
                 "rounds": settings["rounds"], "validation_games": settings["validation"], "test_games": settings["test"],
                 "large_maps": any(x>=9 for x in settings["maps"]), "profile": settings,
-                "benchmark_id":suite,"benchmark_archive":archives,"experiment":experiment,"experiment_focus":focus,
+                "league":league_config,"benchmark_id":suite,"benchmark_archive":archives,"experiment":experiment,"experiment_focus":focus,
                 "backend":args.backend,"workers":args.workers,"minibatch":args.minibatch,"epochs":args.epochs,"worker_heap":args.worker_heap})
             state["active"] = name
             save_json(statefile, state)
@@ -472,6 +515,9 @@ def main():
     parser.add_argument("--rollout-games",type=int,choices=(4,8),default=8,help="games per frozen-policy PPO update")
     parser.add_argument("--minibatch",type=int,default=512,help="PyTorch PPO minibatch")
     parser.add_argument("--epochs",type=int,default=2,help="PPO passes per rollout")
+    parser.add_argument("--league",action="store_true",help="independent adaptive PPO branches, shortlist and historical league")
+    parser.add_argument("--shortlist",type=int,default=3,help="number of validation checkpoints for fixed evaluation")
+    parser.add_argument("--league-games",type=int,default=8,help="paired league games per opponent")
     parser.add_argument("--amp",action="store_true",help="opt-in CUDA FP16 mixed precision")
     parser.add_argument("--heap", default="3g", help="Java heap, e.g. 3g or 6g")
     parser.add_argument("--nice", type=int, default=10, help="CPU niceness 0–19")
@@ -490,6 +536,9 @@ def main():
     worker_mib=int(match[1])*(1024 if match[2].lower()=="g" else 1) if match else 0
     if not 0<=args.workers<=16 or not 256<=worker_mib<=4096 or not 32<=args.minibatch<=8192 or not 1<=args.epochs<=10:
         parser.error("invalid parallel worker or optimizer settings")
+    if not 1<=args.shortlist<=4 or not 4<=args.league_games<=48 or args.league_games%2:
+        parser.error("invalid league shortlist or game count")
+    if args.league and args.backend=="java":parser.error("--league requires a PyTorch backend")
     if args.backend!="java":
         import importlib.util
         if importlib.util.find_spec("torch") is None or importlib.util.find_spec("numpy") is None:
