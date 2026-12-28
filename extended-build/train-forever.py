@@ -21,6 +21,7 @@ import benchmark
 import neural_league as league
 import model_format as formats
 import resource_plan as resources
+import training_storage as storage
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -173,7 +174,7 @@ def archive_file(root,suite,path,sha):
     dest=store/(sha+".bin")
     if dest.exists():
         if model_hash(dest)!=sha:raise ValueError("Corrupt benchmark archive")
-    elif copy_model(path,dest)!=sha:raise ValueError("Wrong benchmark archive")
+    elif storage.snapshot(root,path,dest,expected=sha)[0]!=sha:raise ValueError("Wrong benchmark archive")
 
 def preserve_optimizer(root, run):
     """Adam checkpoint follows exactly the selected/working AYN4 hash, not the latest attempt."""
@@ -377,6 +378,37 @@ def wait_browser_pause(root):
         time.sleep(.25)
 
 
+def manage_storage(root,state,config):
+    try:
+        result=storage.compact(root,state,config)
+    except (OSError,ValueError,TypeError,KeyError) as exc:
+        # Never guess about references when an index is missing or malformed.
+        info=storage.allocated(root);limit=int(config['limit_gib']*storage.GIB)
+        result=dict(**info,limit_bytes=limit,keep_recent=config['keep_recent'],reclaimed_bytes=0,removed_files=0,linked_files=0,
+            over_limit=bool(limit and info['allocated_bytes']>=limit),warnings=[str(exc)],timestamp_ms=int(time.time()*1000))
+        storage.atomic_json(root/'storage-status.json',result)
+    print('STORAGE',json.dumps(result,ensure_ascii=False),flush=True)
+    if result['over_limit']:
+        print('Storage limit reached; protected checkpoints preserved. Increase --storage-limit-gib or move the training directory.',flush=True)
+    return result
+
+
+def standalone_storage(args):
+    root=args.data_dir.expanduser().resolve()
+    if not root.is_dir():raise ValueError('Training directory does not exist')
+    config=storage.settings(root,args.storage_limit_gib,args.storage_keep_recent)
+    if args.storage_report:
+        info=storage.allocated(root);limit=int(config['limit_gib']*storage.GIB)
+        print(json.dumps(dict(**info,limit_bytes=limit,keep_recent=config['keep_recent'],over_limit=bool(limit and info['allocated_bytes']>=limit)),ensure_ascii=False,indent=2));return 0
+    with (root/'.lock').open('a') as lock:
+        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:raise ValueError('Stop training before standalone cleanup.')
+        state=read_json(root/'state.json')
+        storage.atomic_json(root/'storage-settings.json',config)
+        manage_storage(root,state,config)
+    return 0
+
+
 def train(args):
     root = args.data_dir.expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -426,6 +458,9 @@ def train(args):
             record(root, {"event": "initialized", "champion_sha256": h})
         # Do not silently downgrade an existing deep run or overwrite its weights.
         recover(root, state)
+        storage_config=storage.settings(root,args.storage_limit_gib,args.storage_keep_recent)
+        storage.atomic_json(root/"storage-settings.json",storage_config)
+        if manage_storage(root,state,storage_config)["over_limit"]:return 0
         active_model=formats.details(root/"working-policy.bin")
         champion_model=formats.details(root/"champion.bin")
         desired=formats.ARCHITECTURES.get(args.architecture)
@@ -438,7 +473,7 @@ def train(args):
         rivals=[]
         for rival in args.league_rival:
             sha=model_hash(rival.expanduser());target=root/"rivals"/(sha+".bin")
-            if not target.is_file():copy_model(rival.expanduser(),target)
+            if not target.is_file():storage.snapshot(root,rival.expanduser().resolve(),target,expected=sha)
             elif model_hash(target)!=sha:raise ValueError("Stored rival checksum mismatch")
             rivals.append(dict(path=str(target.relative_to(root)),sha256=sha))
         # Persist external rivals as immutable snapshots so restarting without the
@@ -484,19 +519,19 @@ def train(args):
                 origin=league.verified(root,league_config["seed"],model_hash)
                 if origin is None:raise ValueError("Invalid league seed")
                 if compatible_width(origin)!=active_model["width"]:raise ValueError("League training branch architecture mismatch")
-                copy_model(origin,run/"start-policy.bin")
+                storage.snapshot(root,origin,run/"start-policy.bin",expected=league_config["seed"]["sha256"])
                 opt=league_config["seed"].get("optimizer")
                 if opt:
                     optpath=(root/opt).resolve()
                     if optpath.is_relative_to(root) and optpath.is_file():atomic_write(run/"start-optimizer.pt",optpath.read_bytes())
                 for i,e in enumerate(league_config["pool"]):
                     dest=run/("league-opponent-%d.bin"%i)
-                    copy_model(root/e["path"],dest)
+                    storage.snapshot(root,root/e["path"],dest,expected=e["sha256"])
                     e["path"]=str(dest.relative_to(root))
                 print("LEAGUE",league_config["branch"],"focus",league_config["focus"],flush=True)
             else:
-                copy_model(root / ("champion.bin" if experiment else "working-policy.bin"), run / "start-policy.bin")
-            copy_model(root / "champion.bin", run / "reference-policy.bin")
+                storage.snapshot(root,root / ("champion.bin" if experiment else "working-policy.bin"),run / "start-policy.bin")
+            storage.snapshot(root,root / "champion.bin",run / "reference-policy.bin")
             save_json(run / "config.json", {"games": settings["games"], "seed": seed,
                 "champion_sha256": model_hash(run / "reference-policy.bin"), "start_sha256": model_hash(run / "start-policy.bin"),
                 "rounds": settings["rounds"], "validation_games": settings["validation"], "test_games": settings["test"],
@@ -538,6 +573,7 @@ def train(args):
                 return result
             finish_cycle(root, state, run)
             completed += 1
+            if manage_storage(root,state,storage_config)["over_limit"]:return 0
             if args.pause > 0:
                 time.sleep(args.pause)
         return 0
@@ -547,6 +583,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=Path.home()/".local/share/antiyoy-training")
     parser.add_argument("--cycles", type=int, default=0, help="0 = unlimited")
+    parser.add_argument("--storage-limit-gib",type=float,help="stop safely between cycles at this allocated size; 0=unlimited; default 30, persisted")
+    parser.add_argument("--storage-keep-recent",type=int,help="keep extra progress/Adam of this many recent runs; default 2, persisted")
+    group=parser.add_mutually_exclusive_group()
+    group.add_argument("--storage-cleanup",action="store_true",help="compact finalized runs without starting training (requires trainer stopped)")
+    group.add_argument("--storage-report",action="store_true",help="print allocated storage without modifying it")
     parser.add_argument("--games", type=int, default=None, help="PPO matches per cycle (multiple of 4)")
     parser.add_argument("--rounds", type=int, default=None, help="max national rounds per match")
     parser.add_argument("--validation", type=int, default=None, help="validation matches per checkpoint (even)")
@@ -596,6 +637,9 @@ def main():
     if args.check_model:
         print(model_hash(args.check_model))
         return 0
+    if args.storage_cleanup or args.storage_report:
+        try:return standalone_storage(args)
+        except (ValueError,OSError) as exc:parser.error(str(exc))
     import re
     match=re.fullmatch(r"(\d+)([mMgG])",args.worker_heap)
     worker_mib=int(match[1])*(1024 if match[2].lower()=="g" else 1) if match else 0

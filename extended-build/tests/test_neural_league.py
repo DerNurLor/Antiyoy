@@ -65,6 +65,8 @@ def integration(root,seed):
         assert r["invalid_actions"]==0 and config["league"]["branch"]==kind
         for x in r["league_shortlist"]:
             assert (root/"benchmarks"/d["id"]/"models"/(x["sha256"]+".bin")).is_file()
+        assert not list((run/"checkpoints").glob("at-*")), "Unneeded validation files retained"
+        assert (root/e["optimizer"]).is_file() and league.verified(root,e,digest)
     assert d["ratings"] and all(r["games"]==r["wins"]+r["losses"]+r["ties"] for r in d["ratings"].values())
     state=json.loads((root/"state.json").read_text())
     assert state["ppo_games"]==32

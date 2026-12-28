@@ -135,6 +135,7 @@ def integration(root,seed):
                 assert r["fixed_candidate"]["matches"]==8 and r["fixed_reference"]["matches"]==8
                 assert r["benchmark_id"]=="classic-v1-p8-r12" and h["backend"]=="cpu"
                 assert (run/"selected-optimizer.pt").is_file()
+                assert not list((run/"workers").glob("*/*-ayn4.bin")), "Worker checkpoint copies were not cleaned"
                 assert np.isfinite(read_ayn4(run/"neural-policy.bin")).all()
             if (root/"torch-optimizer.pt").is_file():
                 assert json.loads((root/"torch-optimizer.json").read_text())["model_sha256"]==digest(root/"working-policy.bin")

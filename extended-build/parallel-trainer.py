@@ -94,7 +94,7 @@ class Worker:
         for name in ("NEURAL_PAUSE_REQUEST","NEURAL_PAUSE_ACK","NEURAL_BENCHMARK_ARCHIVE"):
             env.pop(name,None)
         if index:env.pop("NEURAL_PLAY_RUNTIME",None)
-        env.update(NEURAL_ROLLOUT_WORKER="1",LP_NUM_THREADS="1",MESA_GLTHREAD="false",NEURAL_WATCH_FILE=str(self.path/".monitor-heartbeat"))
+        env.update(NEURAL_ROLLOUT_WORKER="1",NEURAL_WORKER_WRITE_CHECKPOINTS="1" if index==0 else "0",LP_NUM_THREADS="1",MESA_GLTHREAD="false",NEURAL_WATCH_FILE=str(self.path/".monitor-heartbeat"))
         self.log=(self.path/"engine.log").open("wb")
         options=native_bootstrap.jvm_args(self.path/"tmp",native_dir)
         self.process=subprocess.Popen([java,"-Xmx"+heap,"-XX:ActiveProcessorCount=2","-XX:+UseSerialGC",*options,

@@ -7,6 +7,7 @@ import importlib.util
 import json
 import training_profile as profiles
 import benchmark
+import training_storage
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -88,6 +89,22 @@ def safe_run(root, name):
     return child if child.parent == runs and child.is_dir() else None
 
 
+@lru_cache(maxsize=8)
+def storage_usage(root,bucket):
+    # Counting directory entries and unique inodes can cost I/O on long runs.
+    return training_storage.allocated(root)
+
+
+def storage_status(root):
+    try:
+        usage=storage_usage(root,int(time.monotonic()//20))
+        previous=read_json(root/'storage-status.json',{})
+        config=training_storage.settings(root)
+        limit=int(config['limit_gib']*training_storage.GIB)
+        return dict(previous,**dict(usage,limit_bytes=limit,keep_recent=config['keep_recent'],over_limit=bool(limit and usage['allocated_bytes']>=limit)))
+    except (OSError,ValueError,TypeError):return None
+
+
 def status(root, worker=0, history_rev=None):
     now = int(time.time() * 1000)
     state = read_json(root / "state.json", {})
@@ -142,7 +159,7 @@ def status(root, worker=0, history_rev=None):
     bench=read_json(root/"benchmarks"/suite/"index.json",{}) if benchmark.valid_id(suite) else {}
     league_suite=config.get("benchmark_id") if config.get("league") else suite
     league_data=read_json(root/"leagues"/league_suite/"index.json",{},limit=16*1024*1024) if benchmark.valid_id(league_suite) else {}
-    d=dict(league=league_data,parallel=parallel,parallel_fresh=parallel_fresh,parallel_age_ms=parallel_age,selected_worker=selected_worker,benchmark=bench,profile=profile,profile_error=profile_error,presets={name:profiles.preset(name) for name in profiles.WEIGHTS},now_ms=now, running=running, live_fresh=actual_live, state=state,
+    d=dict(storage=storage_status(root),league=league_data,parallel=parallel,parallel_fresh=parallel_fresh,parallel_age_ms=parallel_age,selected_worker=selected_worker,benchmark=bench,profile=profile,profile_error=profile_error,presets={name:profiles.preset(name) for name in profiles.WEIGHTS},now_ms=now, running=running, live_fresh=actual_live, state=state,
                 active_run=active, viewed_run=name, config=config, progress=progress,live=live,history_revision=rev)
     if history_rev!=rev:d['history']=history
     return d

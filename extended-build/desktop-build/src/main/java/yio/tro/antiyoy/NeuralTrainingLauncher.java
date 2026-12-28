@@ -302,9 +302,13 @@ public final class NeuralTrainingLauncher {
                 SettingsManager.musicEnabled=false;SettingsManager.replaysEnabled=false;MusicManager.getInstance().stop();
                 ready=true;System.out.println("NEURAL TRAIN START teacher="+teacherGames+" PPO="+trainGames);
                 if(workerMode){
-                    writeCheckpoint(model,"start-ayn4.bin");
-                    writeCheckpoint(reference==null?model:reference,"reference-ayn4.bin");
-                    writeCheckpoint(initial,"initial-ayn4.bin");
+                    // Only the coordinator's first worker publishes the shared canonical snapshots.
+                    // Each other worker still loads and verifies its own in-memory policies.
+                    if(!"0".equals(System.getenv("NEURAL_WORKER_WRITE_CHECKPOINTS"))){
+                        writeCheckpoint(model,"start-ayn4.bin");
+                        writeCheckpoint(reference==null?model:reference,"reference-ayn4.bin");
+                        writeCheckpoint(initial,"initial-ayn4.bin");
+                    }
                     writeText("ready.json","{\"protocol\":1,\"model_format\":\""+model.format()+"\",\"width\":"+model.width()+"}");
                 }
                 return;

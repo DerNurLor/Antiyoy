@@ -119,6 +119,11 @@ button.primary:hover{background:#c2f2c5}button:disabled,select:disabled{opacity:
 <div class="meta"><span id="parallelPacket">—</span><span id="parallelDisk">—</span><span id="parallelOptimized">—</span><span id="parallelBatch">—</span></div>
 <div class="roundprog"><span id="parallelWork">—</span><span id="parallelAge">—</span></div><div class="progress" id="parbar" role="progressbar" aria-label="Прогресс текущей фазы" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div></div></div>
 </section>
+<section id="storagePanel" class="panel" style="margin-bottom:16px" hidden>
+<div class="panelhead"><h2>Хранилище обучения</h2><small id="storageState">—</small></div>
+<div class="roundprog"><span id="storageUsed">—</span><span id="storageFree">—</span></div><div class="progress" id="storageBar" role="progressbar" aria-label="Лимит хранилища" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div></div></div>
+<div class="meta" style="margin-top:12px"><span id="storageAlias">—</span><span id="storageCleanup">—</span><span id="storageKeep">—</span></div><p class="muted" id="storageWarning" hidden></p>
+</section>
 <section id="leaguePanel" class="panel" style="margin-bottom:16px" hidden>
 <div class="panelhead"><h2>Лига обучаемых моделей</h2><small id="leagueMode"></small></div>
 <p class="muted" id="leagueFocus"></p>
@@ -313,8 +318,20 @@ function renderParallel(d){
  const job=p.worker_states?.find(w=>w.id===Number(select.value))?.job;
  set('workerInfo',job&&fresh?(stages[job.stage]||'Этап '+job.stage)+' · партия '+(job.index+1):d.live?'Последний снимок выбранного процесса':'У выбранного процесса нет снимка');
 }
+function renderStorage(d){
+ const s=d.storage;$('storagePanel').hidden=!s;if(!s)return;
+ const gib=n=>Number.isFinite(n)?(n/1073741824).toLocaleString('ru-RU',{maximumFractionDigits:2})+' ГиБ':'—';
+ const mib=n=>Number.isFinite(n)?(n/1048576).toLocaleString('ru-RU',{maximumFractionDigits:1})+' МиБ':'—';
+ set('storageUsed','Фактически занято: '+gib(s.allocated_bytes)+' / '+(s.limit_bytes?gib(s.limit_bytes):'без лимита'));
+ set('storageFree','Свободно на диске: '+gib(s.free_bytes));bar('storageBar',s.limit_bytes?100*s.allocated_bytes/s.limit_bytes:0);
+ set('storageState',s.over_limit?'Лимит достигнут: остановка между циклами':'Размер обновляется раз в 20 секунд');
+ set('storageAlias','Логический объём: '+gib(s.logical_bytes)+' · файлов: '+num(s.files));
+ set('storageCleanup',s.timestamp_ms?'Последняя очистка: освобождено '+mib(s.reclaimed_bytes)+' · удалено файлов '+num(s.removed_files)+' · объединено '+num(s.linked_files):'Очистка ещё не выполнялась');
+ set('storageKeep','Дополнительные снимки последних циклов: '+num(s.keep_recent));
+ const warning=$('storageWarning');warning.hidden=!s.warnings?.length;if(!warning.hidden)warning.textContent='Предупреждения: '+s.warnings.join(' · ');
+}
 function render(d){
- if(!d.history)d.history=data?.history||[];data=d;renderParallel(d);const s=d.state||{},v=d.live,p=d.progress||{},active=!!d.active_run,par=d.parallel||{};
+ if(!d.history)d.history=data?.history||[];data=d;renderParallel(d);renderStorage(d);const s=d.state||{},v=d.live,p=d.progress||{},active=!!d.active_run,par=d.parallel||{};
  const live=d.live_fresh&&active&&!d.play?.paused, phaseName={startup:'Инициализация',rollout:'Сбор партий',optimization:'Обновление PPO',evaluation:'Проверка',paused:'Обучение на паузе',complete:'Сохранение результатов'},status=d.play?.paused&&d.running?'Обучение на паузе':live?'В эфире':d.running?(d.parallel_fresh?(phaseName[par.phase]||'Обучение'):'Ожидание снимка'):'Обучение не запущено';
  $('status').className='status '+(live?'live':d.running?'wait':'');set('statuslabel',status);
  set('statusdetail',d.running?(d.active_run?'Цикл '+(Number(s.completed_cycles||0)+1)+' · '+d.active_run:'Пауза между циклами'):'Последние сохранённые результаты');
