@@ -6,6 +6,9 @@ import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration;
 import yio.tro.antiyoy.ai.Difficulty;
 import yio.tro.antiyoy.gameplay.DebugFlags;
 import yio.tro.antiyoy.gameplay.LevelSize;
+import yio.tro.antiyoy.gameplay.Hex;
+import java.util.ArrayDeque;
+import java.util.HashSet;
 import yio.tro.antiyoy.gameplay.TerrainSettings;
 import yio.tro.antiyoy.gameplay.WorldNavigationProbe;
 import yio.tro.antiyoy.gameplay.game_view.GraphicsProbe;
@@ -35,6 +38,23 @@ public final class DesktopSmokeLauncher {
         int iterations, turns, tiles;
         int beforeTurn;
         SmokeGame(String mode) { this.mode = mode; }
+
+        private void assertConnectedTerrain() {
+            HashSet<Hex> reached = new HashSet<>();
+            ArrayDeque<Hex> queue = new ArrayDeque<>();
+            Hex first = gameController.fieldManager.activeHexes.get(0);
+            reached.add(first);
+            queue.add(first);
+            while(!queue.isEmpty()) {
+                Hex h=queue.removeFirst();
+                for(int dir=0;dir<6;dir++) {
+                    Hex next=h.getAdjacentHex(dir);
+                    if(next!=null&&!next.isNullHex()&&next.active&&reached.add(next))queue.addLast(next);
+                }
+            }
+            if(reached.size()!=tiles)throw new AssertionError("Disconnected generated terrain: "+reached.size()+"/"+tiles);
+            System.out.println("ENGINE TERRAIN PASS: "+tiles+" connected cells");
+        }
 
         @Override public void render() {
             if (System.nanoTime() > deadline) throw new IllegalStateException("Engine test deadline exceeded");
@@ -80,6 +100,7 @@ public final class DesktopSmokeLauncher {
                 if (!GameRules.usesNationalEconomy()) throw new AssertionError("Wrong economy revision");
                 tiles = gameController.fieldManager.activeHexes.size();
                 if (tiles <= 0) throw new AssertionError("Empty generated map");
+                assertConnectedTerrain();
                 if(mode.equals("graphics")) { GraphicsProbe.run(gameView); Gdx.app.exit(); return; }
                 if(mode.equals("world"))WorldNavigationProbe.run(gameController);
                 beforeTurn = gameController.turn;

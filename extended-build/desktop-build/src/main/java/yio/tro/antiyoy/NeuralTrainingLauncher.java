@@ -360,7 +360,8 @@ public final class NeuralTrainingLauncher {
             p.levelSize=size;p.fractionsQuantity=n;p.difficulty=Difficulty.NEURAL;p.colorOffset=0;p.slayRules=false;
             p.aiStyle=configIndex%3==0?1:0;p.extendedEconomy=!fixed&&(settings.rules.equals("extended")||settings.rules.equals("mixed")&&configIndex%4!=1);p.economyRevision=p.extendedEconomy?3:0;
             p.campaignLevelIndex=seed;p.diplomacy=!fixed&&settings.diplomacy&&n>2;p.fogOfWar=!fixed&&settings.fog;
-            p.terrainSettings=new TerrainSettings(60+(seed%11),40+(seed%40),15+seed%22,seed%3,40+seed%50);
+            // Preserve classic-v1/Elo test maps; training and ordinary duels use connected land.
+            p.terrainSettings=new TerrainSettings(60+(seed%11),40+(seed%40),15+seed%22,seed%3,40+seed%50,!fixed);
             p.treesPercentageIndex=configIndex%4;p.genProvinces=1;
             seats=new int[n];livingScratch=new boolean[n];
             if(stage==0){for(int f=0;f<n;f++)seats[f]=(f+k)%2==0?1:0;}

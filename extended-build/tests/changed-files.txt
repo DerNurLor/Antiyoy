@@ -33,6 +33,7 @@ core/src/yio/tro/antiyoy/gameplay/MapGeneratorGeneric.java
 core/src/yio/tro/antiyoy/gameplay/Province.java
 core/src/yio/tro/antiyoy/gameplay/SnapshotManager.java
 core/src/yio/tro/antiyoy/gameplay/TerrainNoise.java
+core/src/yio/tro/antiyoy/gameplay/TerrainConnectivity.java
 core/src/yio/tro/antiyoy/gameplay/TerrainSettings.java
 core/src/yio/tro/antiyoy/gameplay/data_storage/DecodeManager.java
 core/src/yio/tro/antiyoy/gameplay/data_storage/EncodeManager.java
