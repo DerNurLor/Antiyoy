@@ -11,7 +11,8 @@ import yio.tro.antiyoy.gameplay.rules.*;
  */
 public final class AiNeural extends AiStrategic {
     private final NationObservation intelligence=new NationObservation();
-    private float[] nationFeatures;
+    private float[] nationFeatures,graphFeatures;
+    private static final int[] GRAPH_FIELDS={2,3,15,16,18,19,21,27,28,31,32,33,45};
     private int ownTurns, selected;
     public long neuralDecisions,neuralPurchases,neuralOperations,neuralFiscal,neuralBank;
     public long neuralSpatialDecisions,neuralExecuted,neuralInvalid,neuralEndedTurns,neuralSafetyStops;
@@ -41,7 +42,53 @@ public final class AiNeural extends AiStrategic {
         for(int i=0;i<4;i++)x[55+i]=log(o.byType[i+9].size(),9);
         x[59]=norm((double)o.cash/n,10);x[60]=norm(FiscalPolicy.get(GameRules.fiscalPolicyCode,fraction),2);
         x[61]=norm(o.army,2*n);x[62]=norm(o.empty,n);x[63]=norm(GameRules.countryLedger.interest(fraction),n);
+        if(graphFeatures!=null)for(int i=0;i<GRAPH_FIELDS.length;i++)x[GRAPH_FIELDS[i]]=graphFeatures[i];
         if(nationFeatures!=null)System.arraycopy(nationFeatures,0,x,NeuralPolicy.LEGACY_INPUTS,nationFeatures.length);
+        return x;
+    }
+    /** Full own-territory graph, real connectivity and hostile frontier.
+     * Computed once per national turn. Never reveals hidden remote enemies.
+     * These fields are populated only for AYN5 so older weights see their original inputs.
+     */
+    private float[] graphObservation(){
+        ArrayList<Hex> own=new ArrayList<>();IdentityHashMap<Hex,Integer> ids=new IdentityHashMap<>();
+        for(Hex h:fieldManager.activeHexes)if(h.fraction==fraction){ids.put(h,own.size());own.add(h);}
+        int n=own.size();float[] x=new float[GRAPH_FIELDS.length];if(n==0)return x;
+        int[][] edges=new int[n][6];boolean[] frontier=new boolean[n],exposed=new boolean[n];
+        int borders=0,weak=0,threatSum=0,farms=0,weakFarms=0,capitals=0,weakCapitals=0,forts=0,weakForts=0,pressure=0,ready=0,readyFront=0;
+        for(int i=0;i<n;i++){
+            Hex h=own.get(i);Arrays.fill(edges[i],-1);int threat=0;
+            if(h.containsUnit()&&h.unit.isReadyToMove())ready+=h.unit.strength;
+            for(int d=0;d<6;d++){
+                Hex other=h.getAdjacentHex(d);if(other==null||!other.active)continue;
+                Integer j=ids.get(other);if(j!=null){edges[i][d]=j;continue;}
+                if(other.fraction==GameRules.NEUTRAL_FRACTION||other.fraction<0)continue;
+                // Neural training uses ordinary rules without diplomacy; in extended
+                // mode share the same visible border information, not hidden treasury.
+                threat=Math.max(threat,other.containsUnit()?other.unit.strength:1);
+                if(other.containsUnit()&&other.unit.isReadyToMove())pressure+=other.unit.strength;
+            }
+            if(threat>0){
+                frontier[i]=true;borders++;threatSum+=threat;
+                exposed[i]=h.getDefenseNumber()<Math.max(2,threat);
+                if(exposed[i])weak++;
+                if(h.containsUnit()&&h.unit.isReadyToMove())readyFront+=h.unit.strength;
+            }
+            if(h.objectInside==Obj.FARM){farms++;if(exposed[i])weakFarms++;}
+            if(h.objectInside==Obj.TOWN){capitals++;if(exposed[i])weakCapitals++;}
+            if(h.objectInside==Obj.TOWER||h.objectInside==Obj.STRONG_TOWER){forts++;if(exposed[i])weakForts++;}
+        }
+        TerritoryGraph.Result g=TerritoryGraph.analyze(edges,frontier);
+        int cuts=0,weakCuts=0,near=0,deep=0;
+        for(int i=0;i<n;i++){
+            if(g.cut[i]){cuts++;if(exposed[i])weakCuts++;}
+            if(g.distance[i]>=0&&g.distance[i]<=2)near++;
+            if(g.distance[i]<0||g.distance[i]>2)deep++;
+        }
+        x[0]=norm(borders,n);x[1]=norm(weak,borders);x[2]=norm(threatSum,4*Math.max(1,borders));
+        x[3]=norm(weakFarms,farms);x[4]=norm(weakCapitals,capitals);x[5]=norm(weakForts,forts);
+        x[6]=norm(cuts,n);x[7]=norm(weakCuts,cuts);x[8]=norm(near,n);x[9]=norm(deep,n);
+        x[10]=norm(g.largest,n);x[11]=norm(pressure,24*Math.max(1,borders));x[12]=norm(readyFront,ready);
         return x;
     }
     private static int compareHex(Hex a,Hex b){
@@ -81,6 +128,8 @@ public final class AiNeural extends AiStrategic {
         if(session==null&&model==null)return;
         if(session!=null&&session.learning(fraction))session.observe(fraction,session.reward.potential(measure(gameController,fraction)));
         ownTurns++;selected=0;nationFeatures=intelligence.collect(gameController,fraction);
+        NeuralPolicy acting=session==null?model:session.actor(fraction);
+        graphFeatures=acting.isDeep()?graphObservation():null;
         boolean fiscalUsed=false,loanUsed=false;
         NeuralLegalActions.Options o=NeuralLegalActions.enumerate(gameController,fraction,false,false);
         // Watchdog only: does not choose a replacement action or run strategic AI.

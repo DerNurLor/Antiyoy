@@ -15,7 +15,7 @@ import native_bootstrap
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
-PLAY_PROTOCOL = 2
+PLAY_PROTOCOL = 3
 spec = importlib.util.spec_from_file_location("training_weights", HERE/"train-forever.py")
 weights = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(weights)
@@ -60,6 +60,7 @@ class Controller:
         self.model = None
         self.model_hash = None
         self.model_source = None
+        self.expected_policy_format = None
         self.generation = 0
         self.thread = threading.Thread(target=self.renew, daemon=True)
         self.thread.start()
@@ -136,7 +137,7 @@ class Controller:
         fields=("policy_decisions","ai_decisions","spatial_decisions","executed_actions","end_turns","invalid_actions")
         if (not isinstance(game, dict) or game.get("play_protocol") != PLAY_PROTOCOL
                 or game.get("loaded_model_sha256") != self.model_hash
-                or game.get("model_verified") is not True or game.get("policy_format") != "AYN4"
+                or game.get("model_verified") is not True or game.get("policy_format") != self.expected_policy_format
                 or game.get("neural_bots") != game.get("bots")
                 or any(type(game.get(k)) is not int or game[k] < 0 for k in fields)
                 or game["policy_decisions"] != game["ai_decisions"] + game["spatial_decisions"]
@@ -200,6 +201,7 @@ class Controller:
                 session=root/"play-sessions"/secrets.token_hex(10)
                 session.mkdir(parents=True)
                 model=session/"model.bin";self.model_hash=weights.copy_model(path,model)
+                self.expected_policy_format="AYN5" if model.read_bytes()[:4]==b"AYN5" else "AYN4"
                 if self.model_hash != expected:
                     raise RuntimeError("Выбранная модель изменилась во время копирования")
                 self.model_source=str(path.relative_to(root))

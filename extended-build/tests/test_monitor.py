@@ -150,7 +150,7 @@ def integration(root):
                             if intel["values"][x]:assert intel["values"][x+1]==1
                     seen.add(d["active_run"]);stages.add(v["stage"]);max_decisions=max(max_decisions,v["decisions"])
                     last=max(last,v["timestamp_ms"])
-                    if not played and v["stage"]==1:
+                    if not played and intel and v["decisions"]>0:
                         played=True;token=d["play"]["control_token"];run=d["active_run"]
                         post(base,"start",token,{"model":"current","size":1,"bots":1})
                         deadline=time.monotonic()+120

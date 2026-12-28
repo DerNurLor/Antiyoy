@@ -113,6 +113,7 @@ button.primary:hover{background:#c2f2c5}button:disabled,select:disabled{opacity:
 <div class="meta"><span id="parallelWorkers">—</span><span id="parallelPhase">—</span><span id="parallelRate">—</span><span id="parallelSamples">—</span><span id="parallelRam">—</span></div>
 <div class="meta"><span id="parallelGPU">—</span><span id="parallelVram">—</span><span id="parallelGpuLoad">—</span><span id="parallelAdam">—</span></div>
 <div class="profile-actions"><label>Наблюдаемая партия <select id="workerSelect" aria-label="Игровой процесс"><option value="0">Процесс 1</option></select></label><small id="workerInfo">—</small></div>
+<div class="meta"><span id="parallelArchitecture">—</span><span id="parallelKL">—</span><span id="parallelClip">—</span></div>
 </section>
 <section id="leaguePanel" class="panel" style="margin-bottom:16px" hidden>
 <div class="panelhead"><h2>Лига обучаемых моделей</h2><small id="leagueMode"></small></div>
@@ -279,6 +280,10 @@ function renderParallel(d){
  set('parallelVram',g.vram_total_mib?'VRAM '+num(g.vram_used_mib)+' / '+num(g.vram_total_mib)+' МиБ':'');
  set('parallelGpuLoad',g.utilization!=null?'GPU '+num(g.utilization)+'% · '+num(g.temperature)+'°C':'');
  set('parallelAdam',p.optimizer_restored?'Adam восстановлен':'Adam: новая сессия');
+ const a=p.architecture||{};
+ set('parallelArchitecture',a.format?'AYN'+a.format+' · ширина '+num(a.width)+' · '+num(a.parameters)+' параметров'+(p.inference?.requests?' · пакетный inference: '+num(p.inference.requests)+' запросов, средний пакет '+Number(p.inference.mean_batch).toFixed(2):' · локальный inference'):'');
+ set('parallelKL',p.kl==null?'':'KL '+Number(p.kl).toFixed(4)+' · эпох PPO '+num(p.ppo_epochs));
+ set('parallelClip',p.clip_fraction==null?'':'Clipping '+pct(p.clip_fraction));
  const select=$('workerSelect'),old=Number(select.value)||0;
  if(select.options.length!==p.workers&&p.workers>0){select.replaceChildren();for(let i=0;i<p.workers;i++){const o=document.createElement('option');o.value=i;o.textContent='Процесс '+(i+1);select.append(o)}select.value=Math.min(old,p.workers-1)}
  const job=p.worker_states?.find(w=>w.id===Number(select.value))?.job;

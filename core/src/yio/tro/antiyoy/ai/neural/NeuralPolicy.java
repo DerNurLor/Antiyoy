@@ -12,14 +12,137 @@ public final class NeuralPolicy {
     public static final int CANDIDATE_FEATURES=60, POINTER_WIDTH=16, SPATIAL_HIDDEN=24;
     static final int W1=0, B1=INPUTS*HIDDEN, W2=B1+HIDDEN, B2=W2+HIDDEN*OUTPUTS, BASE_N=B2+OUTPUTS;
     static final int S1=BASE_N, SD=HIDDEN+CANDIDATE_FEATURES, SB=S1+SPATIAL_HIDDEN*SD, S2=SB+SPATIAL_HIDDEN, N=S2+SPATIAL_HIDDEN;
-    private static final int MAGIC=0x41594e34, PREVIOUS_MAGIC=0x41594e33, LEGACY_MAGIC=0x41594e32;
+    private static final int DEEP_MAGIC=0x41594e35, MAGIC=0x41594e34, PREVIOUS_MAGIC=0x41594e33, LEGACY_MAGIC=0x41594e32;
     private static final int LEGACY_N=(LEGACY_INPUTS+1)*HIDDEN+(HIDDEN+1)*OUTPUTS;
     public static final int LEGACY_BYTES=16+LEGACY_N*4+8;
     public static final int PREVIOUS_BYTES=16+BASE_N*4+8, MODEL_BYTES=16+N*4+8;
-    public static boolean supportsSize(long size){return size==MODEL_BYTES||size==PREVIOUS_BYTES||size==LEGACY_BYTES;}
+    public static final int MAX_MODEL_BYTES=24+4*new DeepLayout(384).count;
+    public static boolean supportsSize(long size){
+        if(size==MODEL_BYTES||size==PREVIOUS_BYTES||size==LEGACY_BYTES)return true;
+        for(int w:new int[]{128,256,384})if(size==24L+4L*new DeepLayout(w).count)return true;
+        return false;
+    }
+    private final DeepLayout deep;
+    /** Optional desktop worker-only inference backend. Android keeps local inference. */
+    public interface Inference {Output evaluate(float[] x,int mask,float[][] candidates,double temperature);}
+    private transient Inference inference;
+    public void attachInference(Inference backend){inference=backend;}
+    public boolean isDeep(){return deep!=null;}
+    public int width(){return deep==null?HIDDEN:deep.width;}
+    public String format(){return deep==null?"AYN4":"AYN5";}
+    public int parameterCount(){return weights.length;}
+    public static NeuralPolicy randomDeep(long seed,int width){
+        DeepLayout d=new DeepLayout(width);float[] w=new float[d.count];Random rnd=new Random(seed);
+        for(int k=0;k<d.layers.length;k++){
+            Layer layer=d.layers[k];double scale=Math.sqrt(6.0/(layer.in+layer.out));
+            if(k==7||k==9||k==14)scale*=.1;
+            for(int i=layer.offset;i<layer.bias;i++)w[i]=(float)((rnd.nextDouble()*2-1)*scale);
+        }
+        return new NeuralPolicy(w,d);
+    }
+    // AYN5: shared country encoder, masked attention over opponents, residual
+    // strategic trunk, distinct actor/critic, contextual attention over legal targets.
+    // The model never chooses an illegal action: masks are provided by the engine.
+    private static final class Layer {
+        final int in,out,offset,bias;
+        Layer(int in,int out,int offset){this.in=in;this.out=out;this.offset=offset;this.bias=offset+in*out;}
+    }
+    private static final class DeepLayout{
+        final int width,count;final Layer[] layers;
+        DeepLayout(int w){
+            if(w!=128&&w!=256&&w!=384)throw new IllegalArgumentException("Invalid AYN5 width");
+            width=w;int h=w/2,offset=0;
+            int[][] dims={{52,64},{64,64},{128,64},{320,w},{w,w},{w,h},{h,h},{h,ACTIONS},{h,h},{h,1},{CANDIDATE_FEATURES,64},{64,64},{h,64},{192,64},{64,1}};
+            layers=new Layer[dims.length];
+            for(int i=0;i<dims.length;i++){Layer l=new Layer(dims[i][0],dims[i][1],offset);layers[i]=l;offset=l.bias+l.out;}
+            count=offset;
+        }
+    }
+    private float[] deepLinear(int index,float[] input,boolean activation,float[] residual){
+        Layer l=deep.layers[index];float[] out=new float[l.out];
+        for(int j=0;j<l.out;j++){
+            float v=weights[l.bias+j];int base=l.offset+j*l.in;
+            for(int i=0;i<l.in;i++)v+=weights[base+i]*input[i];
+            if(residual!=null)v+=residual[j];
+            out[j]=activation?(float)Math.tanh(v):v;
+        }
+        return out;
+    }
+    private static float[] join(float[]... vectors){
+        int n=0;for(float[] v:vectors)n+=v.length;float[] x=new float[n];int p=0;
+        for(float[] v:vectors){System.arraycopy(v,0,x,p,v.length);p+=v.length;}return x;
+    }
+    // Softmax attention only over actual visible countries / legal candidates;
+    // absent countries and padding never influence the result.
+    private static float[] attend(float[] query,float[][] keys){
+        float[] out=new float[64];if(keys.length==0)return out;
+        double[] scores=new double[keys.length];double max=-Double.MAX_VALUE,denom=0;
+        for(int i=0;i<keys.length;i++){
+            float sum=0;for(int j=0;j<64;j++)sum+=query[j]*keys[i][j];
+            scores[i]=sum/8.0;max=Math.max(max,scores[i]);
+        }
+        for(int i=0;i<keys.length;i++){scores[i]=Math.exp(scores[i]-max);denom+=scores[i];}
+        for(int i=0;i<keys.length;i++){float f=(float)(scores[i]/denom);for(int j=0;j<64;j++)out[j]+=f*keys[i][j];}
+        return out;
+    }
+    private static final class CountryCache{
+        final float[] input,own,mean,max;final float[][] others;
+        CountryCache(float[] input,float[] own,float[] mean,float[] max,float[][] others){this.input=input;this.own=own;this.mean=mean;this.max=max;this.others=others;}
+    }
+    private transient volatile CountryCache countryCache;
+    private CountryCache countryState(float[] x){
+        CountryCache cached=countryCache;
+        if(cached!=null){
+            boolean same=true;for(int i=LEGACY_INPUTS;i<INPUTS;i++)if(cached.input[i-LEGACY_INPUTS]!=x[i]){same=false;break;}
+            if(same)return cached;
+        }
+        float[] own=new float[64],mean=new float[64],max=new float[64];Arrays.fill(max,-Float.MAX_VALUE);
+        ArrayList<float[]> other=new ArrayList<>();
+        for(int i=0;i<COUNTRY_SLOTS;i++){
+            int off=LEGACY_INPUTS+i*COUNTRY_FEATURES;if(x[off]<=0)continue;
+            float[] a=deepLinear(0,Arrays.copyOfRange(x,off,off+COUNTRY_FEATURES),true,null);
+            float[] b=deepLinear(1,a,true,a);
+            if(i==0){own=b;continue;}
+            other.add(b);for(int j=0;j<64;j++){mean[j]+=b[j];max[j]=Math.max(max[j],b[j]);}
+        }
+        if(other.isEmpty())Arrays.fill(max,0);else for(int j=0;j<64;j++)mean[j]/=other.size();
+        CountryCache c=new CountryCache(Arrays.copyOfRange(x,LEGACY_INPUTS,INPUTS),own,mean,max,other.toArray(new float[0][]));countryCache=c;return c;
+    }
+    private float[] deepContext(float[] x){
+        if(x.length!=INPUTS)throw new IllegalArgumentException("Invalid observation");
+        float[] local=Arrays.copyOf(x,LEGACY_INPUTS);CountryCache c=countryState(x);
+        float[] q=deepLinear(2,join(local,c.own),true,null);
+        float[] a=deepLinear(3,join(local,c.own,c.mean,c.max,attend(q,c.others)),true,null);
+        float[] b=deepLinear(4,a,true,a);return deepLinear(5,b,true,null);
+    }
+    private static void normalize(Output o,float[] logits,int mask,double temperature){
+        double max=-Double.MAX_VALUE,scale=1/Math.max(.15,temperature);
+        for(int a=0;a<logits.length;a++)if((mask&(1<<a))!=0){o.probabilities[a]=(float)(logits[a]*scale);max=Math.max(max,o.probabilities[a]);}
+        double sum=0;for(int a=0;a<logits.length;a++)if((mask&(1<<a))!=0){o.probabilities[a]=(float)Math.exp(o.probabilities[a]-max);sum+=o.probabilities[a];}
+        if(!(sum>0)||!Double.isFinite(sum))throw new IllegalStateException("Nonfinite AYN5 policy");
+        for(int a=0;a<logits.length;a++)o.probabilities[a]/=(float)sum;
+    }
+    private Output deepForward(float[] x,int mask,float[][] candidates,double temperature){
+        float[] h=deepContext(x);Output o=new Output();
+        o.value=deepLinear(9,deepLinear(8,h,true,null),false,null)[0];
+        if(candidates==null){
+            normalize(o,deepLinear(7,deepLinear(6,h,true,null),false,null),mask,temperature);return o;
+        }
+        float[] context=deepLinear(12,h,true,null),logits=new float[candidates.length];
+        float[][] tokens=new float[candidates.length][];
+        for(int i=0;i<tokens.length;i++){
+            if(candidates[i].length!=CANDIDATE_FEATURES)throw new IllegalArgumentException("Invalid candidate observation");
+            float[] a=deepLinear(10,candidates[i],true,null);tokens[i]=deepLinear(11,a,true,a);
+        }
+        for(int i=0;i<tokens.length;i++){
+            float[] z=deepLinear(13,join(tokens[i],attend(tokens[i],tokens),context),true,null);
+            logits[i]=deepLinear(14,z,false,null)[0];
+        }
+        normalize(o,logits,mask,temperature);return o;
+    }
     private final float[] weights;
     public NeuralPolicy(long seed){
-        weights=new float[N]; Random rnd=new Random(seed);
+        deep=null;weights=new float[N]; Random rnd=new Random(seed);
         double a=Math.sqrt(6.0/(INPUTS+HIDDEN)),b=Math.sqrt(6.0/(HIDDEN+OUTPUTS));
         for(int i=W1;i<B1;i++)weights[i]=(float)((rnd.nextDouble()*2-1)*a);
         for(int i=W2;i<B2;i++)weights[i]=(float)((rnd.nextDouble()*2-1)*b*.25);
@@ -30,10 +153,12 @@ public final class NeuralPolicy {
         for(int i=S1;i<SB;i++)w[i]=(float)((random.nextDouble()*2-1)*scale);
         for(int i=S2;i<N;i++)w[i]=(float)((random.nextDouble()*2-1)*.12);
     }
-    private NeuralPolicy(float[] w){weights=w;}
-    public NeuralPolicy copy(){return new NeuralPolicy(weights.clone());}
+    private NeuralPolicy(float[] w){this(w,null);}
+    private NeuralPolicy(float[] w,DeepLayout d){weights=w;deep=d;}
+    public NeuralPolicy copy(){return new NeuralPolicy(weights.clone(),deep);}
     public double distance(NeuralPolicy other){
-        double sum=0;for(int i=0;i<N;i++){double d=weights[i]-other.weights[i];sum+=d*d;}return Math.sqrt(sum);
+        if(weights.length!=other.weights.length||width()!=other.width())throw new IllegalArgumentException("Incompatible checkpoint distance");
+        double sum=0;for(int i=0;i<weights.length;i++){double d=weights[i]-other.weights[i];sum+=d*d;}return Math.sqrt(sum);
     }
     public static final class Output {
         public final float[] hidden=new float[HIDDEN], probabilities=new float[ACTIONS];
@@ -54,6 +179,8 @@ public final class NeuralPolicy {
     }
     public Output forward(float[] x,int mask,double temperature){
         if(mask==0)throw new IllegalArgumentException("Empty action mask");
+        if(inference!=null)return inference.evaluate(x,mask,null,temperature);
+        if(deep!=null)return deepForward(x,mask,null,temperature);
         Output out=encode(x);
         double max=-Double.MAX_VALUE, scale=1/Math.max(.15,temperature);
         for(int a=0;a<OUTPUTS;a++){
@@ -75,6 +202,8 @@ public final class NeuralPolicy {
      * irrelevant: the same parameters score every target, unit or coordinate group. */
     public Output forwardSpatial(float[] x,float[][] candidates,double temperature){
         if(candidates.length<1||candidates.length>POINTER_WIDTH)throw new IllegalArgumentException("Invalid pointer width");
+        if(inference!=null)return inference.evaluate(x,pointerMask(candidates.length),candidates,temperature);
+        if(deep!=null)return deepForward(x,pointerMask(candidates.length),candidates,temperature);
         Output out=encode(x);out.spatial=new float[candidates.length][SPATIAL_HIDDEN];
         float[] context=new float[SPATIAL_HIDDEN];
         for(int j=0;j<SPATIAL_HIDDEN;j++){
@@ -112,7 +241,7 @@ public final class NeuralPolicy {
     }
     public void write(OutputStream dest) throws IOException {
         DataOutputStream d=new DataOutputStream(new BufferedOutputStream(dest));
-        d.writeInt(MAGIC);d.writeInt(INPUTS);d.writeInt(HIDDEN);d.writeInt(ACTIONS);
+        d.writeInt(deep==null?MAGIC:DEEP_MAGIC);d.writeInt(INPUTS);d.writeInt(width());d.writeInt(ACTIONS);
         java.util.zip.CRC32 crc=new java.util.zip.CRC32();
         for(float w:weights){int bits=Float.floatToIntBits(w);d.writeInt(bits);crc.update(bits>>>24);crc.update(bits>>>16);crc.update(bits>>>8);crc.update(bits);}
         d.writeLong(crc.getValue());d.flush();
@@ -121,10 +250,14 @@ public final class NeuralPolicy {
         DataInputStream d=new DataInputStream(new BufferedInputStream(src));
         int magic=d.readInt(),inputs=d.readInt(),hidden=d.readInt(),actions=d.readInt();
         boolean legacy=magic==LEGACY_MAGIC&&inputs==LEGACY_INPUTS,previous=magic==PREVIOUS_MAGIC&&inputs==INPUTS;
-        if((!legacy&&!previous&&(magic!=MAGIC||inputs!=INPUTS))||hidden!=HIDDEN||actions!=ACTIONS)throw new IOException("Wrong model format");
-        float[] w=new float[legacy?LEGACY_N:previous?BASE_N:N];java.util.zip.CRC32 crc=new java.util.zip.CRC32();
+        boolean modern=magic==DEEP_MAGIC&&inputs==INPUTS;
+        if(actions!=ACTIONS||(!modern&&((!legacy&&!previous&&(magic!=MAGIC||inputs!=INPUTS))||hidden!=HIDDEN)))throw new IOException("Wrong model format");
+        DeepLayout layout=null;
+        if(modern){try{layout=new DeepLayout(hidden);}catch(IllegalArgumentException ex){throw new IOException("Wrong AYN5 width",ex);}}
+        float[] w=new float[modern?layout.count:legacy?LEGACY_N:previous?BASE_N:N];java.util.zip.CRC32 crc=new java.util.zip.CRC32();
         for(int i=0;i<w.length;i++){int bits=d.readInt();crc.update(bits>>>24);crc.update(bits>>>16);crc.update(bits>>>8);crc.update(bits);w[i]=Float.intBitsToFloat(bits);if(Float.isNaN(w[i])||Float.isInfinite(w[i]))throw new IOException("Nonfinite weight");}
         if(d.readLong()!=crc.getValue()||d.read()!=-1)throw new IOException("Model checksum mismatch");
+        if(modern)return new NeuralPolicy(w,layout);
         if(!legacy&&!previous)return new NeuralPolicy(w);
         // Warm start: copy the first 64 fields of every hidden neuron and all biases/heads.
         // New opponent-statistics weights are exactly zero, retaining old predictions before training.
@@ -178,6 +311,7 @@ public final class NeuralPolicy {
         public double lastLoss;
         public Trainer(NeuralPolicy model,long seed){p=model;rng=new Random(seed);}
         public void train(List<Step> batch,boolean teacher,int epochs){
+            if(p.isDeep())throw new IllegalStateException("AYN5 training requires PyTorch");
             if(batch.isEmpty())return;
             double mean=0,var=0;
             for(Step s:batch){mean+=s.advantage;var+=(double)s.advantage*s.advantage;}

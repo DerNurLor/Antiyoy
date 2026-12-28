@@ -48,7 +48,7 @@ public final class AndroidLauncher extends AndroidApplication {
             ByteArrayOutputStream bytes=new ByteArrayOutputStream(NeuralPolicy.MODEL_BYTES);
             byte[] buf=new byte[4096];int r;
             while((r=input.read(buf))!=-1){
-                if(bytes.size()+r>NeuralPolicy.MODEL_BYTES)throw new IOException("Wrong model size");
+                if(bytes.size()+r>NeuralPolicy.MAX_MODEL_BYTES)throw new IOException("Wrong model size");
                 bytes.write(buf,0,r);
             }
             byte[] payload=bytes.toByteArray();

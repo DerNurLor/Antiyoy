@@ -126,13 +126,44 @@ public final class NeuralTrainingLauncher {
         final boolean workerMode="1".equals(System.getenv("NEURAL_ROLLOUT_WORKER"));
         String jobId;
         NeuralPolicy jobActor,jobFrozen;
+        private WorkerInference inference;
+        /** Persistent local Unix socket; no model decisions are invented by the Java controller. */
+        private static final class WorkerInference implements AutoCloseable{
+            final java.nio.channels.SocketChannel socket;
+            final DataInputStream in;final DataOutputStream out;
+            WorkerInference(String path)throws IOException{
+                socket=java.nio.channels.SocketChannel.open(java.net.StandardProtocolFamily.UNIX);
+                socket.connect(java.net.UnixDomainSocketAddress.of(path));
+                in=new DataInputStream(new BufferedInputStream(java.nio.channels.Channels.newInputStream(socket)));
+                out=new DataOutputStream(new BufferedOutputStream(java.nio.channels.Channels.newOutputStream(socket)));
+            }
+            NeuralPolicy.Inference forModel(String sha){
+                byte[] key=java.util.HexFormat.of().parseHex(sha);
+                if(key.length!=32)throw new IllegalArgumentException("Invalid inference checkpoint hash");
+                return (x,mask,candidates,temperature)->{
+                    try{
+                        int count=candidates==null?0:candidates.length;
+                        out.write(key);out.writeInt(mask);out.writeInt(count);out.writeFloat((float)temperature);
+                        for(float v:x)out.writeFloat(v);
+                        if(candidates!=null)for(float[] row:candidates)for(float v:row)out.writeFloat(v);
+                        out.flush();
+                        if(in.readInt()!=0)throw new IOException("Batched inference rejected request");
+                        NeuralPolicy.Output result=new NeuralPolicy.Output();result.value=in.readFloat();float sum=0;
+                        for(int i=0;i<NeuralPolicy.ACTIONS;i++){float p=in.readFloat();if(!Float.isFinite(p)||p<0||((mask&(1<<i))==0&&p!=0))throw new IOException("Invalid policy likelihood");result.probabilities[i]=p;sum+=p;}
+                        if(!Float.isFinite(result.value)||Math.abs(sum-1)>1e-4)throw new IOException("Invalid policy value");
+                        return result;
+                    }catch(IOException e){throw new IllegalStateException("PyTorch batched inference disconnected",e);}
+                };
+            }
+            public void close()throws IOException{socket.close();}
+        }
         final File out;final int teacherGames,trainGames,trainingSeedOffset,seedOverride,validationGames,testGames,roundLimit;
         final int benchmarkGames,benchmarkRounds;final String benchmarkId;
         final ArrayList<NeuralPolicy> archivedPolicies=new ArrayList<>();
         final ArrayList<String> archivedHashes=new ArrayList<>(),archiveResults=new ArrayList<>();
         int archiveAt;
         final boolean largeMaps;final TrainingSettings settings;final NeuralPolicy reference;
-        final NeuralPolicy initial=new NeuralPolicy(81278123),model;
+        final NeuralPolicy initial,model;
         final NeuralPolicy.Trainer trainer;
         NeuralPolicy frozen,selectedModel,imitation;
         final ArrayList<NeuralPolicy.Step> batch=new ArrayList<>();
@@ -144,6 +175,7 @@ public final class NeuralTrainingLauncher {
         boolean runtimePublished;
         final File watchHeartbeat;
         long nextWatchNanos;
+        int lastWatchStage=-1;
         int liveSeed, liveSize;
         double best=-Double.MAX_VALUE,selectedDistance;
         int completedTeacher,completedTrain,validationAt,selectedAt,stage,index,checkpointEvery;
@@ -173,6 +205,8 @@ public final class NeuralTrainingLauncher {
                 }
             }catch(Exception e){throw new IllegalArgumentException("Invalid historical benchmark",e);}
             this.out=out;teacherGames=teacher;trainGames=train;checkpointEvery=Math.max(8,train/4/4*4);
+            initial=start!=null&&start.isDeep()?NeuralPolicy.randomDeep(81278123,start.width()):new NeuralPolicy(81278123);
+            if(!workerMode&&start!=null&&start.isDeep())throw new IllegalArgumentException("AYN5 training requires PyTorch");
             model=start==null?initial.copy():start.copy();frozen=model.copy();trainer=new NeuralPolicy.Trainer(model,719323L+seed);
             reference=champion!=null?champion.copy():start==null?null:start.copy();
             seedOverride=seed;validationGames=validation;testGames=test;roundLimit=maxRounds;largeMaps=large;settings=new TrainingSettings(large);
@@ -258,7 +292,7 @@ public final class NeuralTrainingLauncher {
                     writeCheckpoint(model,"start-ayn4.bin");
                     writeCheckpoint(reference==null?model:reference,"reference-ayn4.bin");
                     writeCheckpoint(initial,"initial-ayn4.bin");
-                    writeText("ready.json","{\"protocol\":1}");
+                    writeText("ready.json","{\"protocol\":1,\"model_format\":\""+model.format()+"\",\"width\":"+model.width()+"}");
                 }
                 return;
             }
@@ -334,8 +368,8 @@ public final class NeuralTrainingLauncher {
         private void publishLive(){
             if(watchHeartbeat==null||!match||NeuralRuntime.session==null)return;
             long now=System.nanoTime();
-            if(now<nextWatchNanos)return;
-            nextWatchNanos=now+750_000_000L;
+            if(now<nextWatchNanos&&stage==lastWatchStage)return;
+            nextWatchNanos=now+750_000_000L;lastWatchStage=stage;
             long wall=System.currentTimeMillis(),stamp=watchHeartbeat.lastModified();
             if(stamp==0||wall-stamp>7000||stamp-wall>1000)return;
             try{
@@ -479,6 +513,11 @@ public final class NeuralTrainingLauncher {
         private NeuralPolicy readJobModel(String path)throws IOException{
             try(InputStream in=new FileInputStream(path)){return NeuralPolicy.read(in);}
         }
+        private static void verifyJobHash(String path,String expected)throws Exception{
+            byte[] data=java.nio.file.Files.readAllBytes(new File(path).toPath());
+            String actual=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(data));
+            if(!actual.equals(expected))throw new IOException("Inference weights changed");
+        }
         private int jobMatchTotal;
         private boolean receiveJob(){
             File request=new File(out,"request.json");
@@ -492,6 +531,13 @@ public final class NeuralTrainingLauncher {
                 if(phase<0||phase>10||k<0)throw new IOException("Invalid worker task");
                 jobActor=readJobModel(job.getString("actor"));
                 jobFrozen=readJobModel(job.getString("frozen"));
+                String server=System.getenv("NEURAL_INFERENCE_SOCKET");
+                if(server!=null&&!server.isEmpty()){
+                    if(inference==null)inference=new WorkerInference(server);
+                    String actorId=job.getString("actor_id"),frozenId=job.getString("frozen_id");
+                    verifyJobHash(job.getString("actor"),actorId);verifyJobHash(job.getString("frozen"),frozenId);
+                    jobActor.attachInference(inference.forModel(actorId));jobFrozen.attachInference(inference.forModel(frozenId));
+                }
                 jobId=id;stage=phase;index=k;jobMatchTotal=job.getInt("match_total",benchmarkGames);
                 completedTeacher=stage==0?k:teacherGames;
                 completedTrain=stage==1?k:job.getInt("ppo_games",0);

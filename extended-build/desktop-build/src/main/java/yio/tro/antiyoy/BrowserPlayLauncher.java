@@ -25,7 +25,7 @@ import javax.imageio.ImageIO;
 
 /** Real desktop Antiyoy, rendered to a private browser session. No separate game simulation. */
 public final class BrowserPlayLauncher {
-    public static final int WIDTH=540,HEIGHT=900,PLAY_PROTOCOL=2;
+    public static final int WIDTH=540,HEIGHT=900,PLAY_PROTOCOL=3;
     public static void main(String[] args){
         if(args.length!=5&&args.length!=8)throw new IllegalArgumentException("session, model, map size, opponents, seed");
         if(args.length==8&&Boolean.parseBoolean(args[6]))throw new IllegalArgumentException("Neural diplomacy is not implemented");
@@ -145,7 +145,7 @@ public final class BrowserPlayLauncher {
                 for(int f=1;f<=bots;f++)decisions+=((AiNeural)gameController.getAiList().get(f)).neuralDecisions;
                 File meta=new File(dir,"game.json.tmp");
                 java.nio.file.Files.writeString(meta.toPath(),"{\"human\":1,\"bots\":"+bots+",\"seed\":"+seed+",\"tiles\":"+gameController.fieldManager.activeHexes.size()+",\"turn\":"+gameController.turn+",\"events\":"+eventCount+",\"ai_decisions\":"+decisions+
-                    ",\"play_protocol\":"+PLAY_PROTOCOL+",\"model_verified\":true,\"loaded_model_sha256\":\""+modelSha256+"\",\"source_format\":\""+modelFormat+"\",\"policy_format\":\"AYN4\",\"neural_bots\":"+bots+
+                    ",\"play_protocol\":"+PLAY_PROTOCOL+",\"model_verified\":true,\"loaded_model_sha256\":\""+modelSha256+"\",\"source_format\":\""+modelFormat+"\",\"policy_format\":\""+checkedActor.format()+"\",\"neural_bots\":"+bots+
                     ",\"policy_decisions\":"+playSession.decisions+",\"spatial_decisions\":"+playSession.spatialDecisions+",\"executed_actions\":"+playSession.executedActions+",\"end_turns\":"+playSession.endDecisions+",\"invalid_actions\":"+playSession.invalidActions+
                     ",\"timestamp_ms\":"+System.currentTimeMillis()+"}");
                 java.nio.file.Files.move(meta.toPath(),new File(dir,"game.json").toPath(),StandardCopyOption.REPLACE_EXISTING);

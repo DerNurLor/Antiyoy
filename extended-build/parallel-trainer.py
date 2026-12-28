@@ -17,6 +17,7 @@ REPO = HERE.parent
 import training_profile as profiles
 import benchmark
 import neural_league as league
+import model_format as formats
 import native_bootstrap
 
 def save(path, data):
@@ -169,6 +170,8 @@ class Coordinator:
         self.completed_evals=0;self.n_results=0;self.last_telemetry=0;self.last_gpu=0;self.gpu={}
         self.totals=collections.Counter();self.events=collections.Counter()
         self.optimizer=None
+        self.inference=None
+        self.architecture=self.config.get("architecture") or formats.details(self.last_model)
         self.peak_workers=0
         self.active_workers=self.max_workers
         # Compare actual rollout throughput at bounded concurrency levels. All games are used
@@ -206,7 +209,7 @@ class Coordinator:
              games=self.games,samples=self.samples,warmup_games=self.warmup,evaluation_games=self.completed_evals,rollout_results=self.n_results,
              games_per_hour=round((self.games+self.warmup)*3600/elapsed,1),samples_per_second=round(self.samples/elapsed,1),
              available_ram_mib=memory_mib(),gpu=self.gpu,minibatch=self.args.minibatch,epochs=self.args.epochs,amp=self.args.amp and self.device=="cuda",
-             loss=self.last_loss,optimizer_restored=self.optimizer_restored,worker_states=[dict(id=w.index,job=w.job and {k:w.job[k] for k in ("stage","index")}) for w in self.workers]))
+             loss=self.last_loss,inference=self.inference.stats() if self.inference else {"mode":"local"},architecture=self.architecture,kl=self.optimizer.last_kl if self.optimizer else None,clip_fraction=self.optimizer.last_clip if self.optimizer else None,ppo_epochs=self.optimizer.last_epochs if self.optimizer else 0,optimizer_restored=self.optimizer_restored,worker_states=[dict(id=w.index,job=w.job and {k:w.job[k] for k in ("stage","index")}) for w in self.workers]))
         # Compatibility: default live.json shows a worker snapshot rather than a synthetic game.
         for w in self.workers:
             live=read(w.path/"live.json")
@@ -256,6 +259,11 @@ class Coordinator:
         native_dir=native_bootstrap.prepare(cp,self.run/"native-lwjgl")
         print(f"Worker JDK: {java}; LWJGL: {native_dir or 'platform loader'}",flush=True)
         env=os.environ.copy()
+        env.pop("NEURAL_INFERENCE_SOCKET",None)
+        if self.args.inference=="batched":
+            from batched_inference import InferenceServer
+            self.inference=InferenceServer(self.device,max_batch=self.max_workers)
+            env["NEURAL_INFERENCE_SOCKET"]=self.inference.path
         # Browser control lease is handled by this coordinator rather than each isolated JVM.
         print(f"PARALLEL TRAIN device={self.device} workers={self.max_workers} heap={self.args.worker_heap}",flush=True)
         for i in range(self.max_workers):
@@ -289,6 +297,8 @@ class Coordinator:
     def matches(self,stage,indices,actor,frozen):
         self.phase="rollout" if stage<2 else "evaluation"
         jobs=collections.deque(indices);results=[]
+        ids={}
+        if self.inference:ids=dict(actor_id=self.inference.register(actor),frozen_id=self.inference.register(frozen))
         while jobs or any(w.job is not None for w in self.workers):
             self.pause_if_needed()
             # Persistent workers; don't change the policy until all sampled trajectories arrive.
@@ -307,7 +317,7 @@ class Coordinator:
                     # launch more heavy maps. Never stop an already running game mid-turn.
                     if memory_mib()<768 and any(x.job is not None for x in self.workers):continue
                     self.serial+=1
-                    w.dispatch(dict(id=str(self.serial),stage=stage,index=jobs.popleft(),actor=str(actor),frozen=str(frozen),ppo_games=self.games,match_total=len(indices)))
+                    w.dispatch(dict(id=str(self.serial),stage=stage,index=jobs.popleft(),actor=str(actor),frozen=str(frozen),ppo_games=self.games,match_total=len(indices),**ids))
             self.peak_workers=max(self.peak_workers,sum(w.job is not None for w in self.workers))
             self.telemetry();time.sleep(.025)
         return sorted(results,key=lambda r:r["index"])
@@ -354,7 +364,7 @@ class Coordinator:
         return merge_metrics([r["metrics"] for r in self.matches(stage,range(count),actor,frozen or self.frozen)])
 
     def run_cycle(self):
-        from torch_policy import read_ayn4
+        from torch_policy import read_model
         import numpy as np
         self.setup()
         # Preserve the old stages, paired seed schedule, and frozen opponent refresh every 8 games.
@@ -427,10 +437,11 @@ class Coordinator:
         else:fixed_c=self.evaluate(7,count,selected)
         heldout=self.evaluate(3,test,selected);random=self.evaluate(4,test,self.initial)
         ref=self.evaluate(5,test,self.reference);duel=self.evaluate(6,test,selected,self.reference)
-        distance=float(np.linalg.norm(read_ayn4(selected)-read_ayn4(imitation)))
+        version,width,weights=read_model(selected);_,_,initial_weights=read_model(imitation)
+        distance=float(np.linalg.norm(weights-initial_weights))
         if self.total_samples<100 or distance<=1e-5 or self.totals["spatial_decisions"]<=0 or self.totals["executed_actions"]<=0 or self.totals["invalid_actions"]:
             raise ValueError("No verified learned PPO checkpoint")
-        report=dict(format=6,model_format=4,inputs=896,backend=self.device,parallel_workers=len(self.workers),
+        report=dict(format=6,model_format=version,model_width=width,parameters=len(weights),inputs=896,backend=self.device,parallel_workers=len(self.workers),
             peak_parallel_workers=self.peak_workers,optimizer_restored=self.optimizer_restored,training_events=dict(self.events),
             profile_name=self.settings["name"],rules=self.settings["rules"],diplomacy=self.settings["diplomacy"],fog=self.settings["fog"],
             seed=81278123,teacher_games=self.warmup,ppo_games=self.games,teacher_turns=self.totals["teacher_turns"],ppo_turns=self.totals["ppo_turns"],
@@ -440,6 +451,7 @@ class Coordinator:
             heldout_trained=heldout,heldout_random=random,heldout_imitation=ref,heldout_reference=ref,head_to_head=duel,
             benchmark_id=suite,fixed_candidate=fixed_c,fixed_reference=fixed_r,fixed_archive=archives,
             seed_override=self.config["seed"],round_limit=self.settings["rounds"],large_maps=self.config["large_maps"])
+        report["inference"]=self.inference.stats() if self.inference else {"mode":"local"}
         if self.league:report.update(league_shortlist=shortlist,league_matches=league_matches,league_rollout_opponents=dict(self.opponent_rollouts))
         save(self.run/"neural-training-report.json",report)
         self.phase="complete";self.telemetry(True)
@@ -457,6 +469,7 @@ class Coordinator:
             for path in w.path.glob("*-family.bin"):path.unlink(missing_ok=True)
             for path in w.path.glob("*-spatial.bin"):path.unlink(missing_ok=True)
             shutil.rmtree(w.path/"tmp",ignore_errors=True)
+        if self.inference:self.inference.close()
         shutil.rmtree(self.run/"native-lwjgl",ignore_errors=True)
 
 def main():
@@ -468,6 +481,7 @@ def main():
     parser.add_argument("--rollout-games",type=int,default=8)
     parser.add_argument("--minibatch",type=int,default=512)
     parser.add_argument("--epochs",type=int,default=2)
+    parser.add_argument("--inference",choices=("local","batched"),default="local")
     parser.add_argument("--amp",action="store_true")
     parser.add_argument("--gradle",default="gradle")
     parser.add_argument("--max-minutes",type=int,default=0)

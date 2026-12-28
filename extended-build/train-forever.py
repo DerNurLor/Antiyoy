@@ -19,25 +19,20 @@ import zlib
 import training_profile as profiles
 import benchmark
 import neural_league as league
+import model_format as formats
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
-LEGACY_SIZE = 21864
-MODEL_INPUTS = 64 + 16 * 52
-PREVIOUS_SIZE = 24 + 4*((MODEL_INPUTS+1)*64+(64+1)*20)
-MODEL_SIZE = PREVIOUS_SIZE + 4*(24*(64+60)+24+24)
-
+LEGACY_SIZE=formats.LEGACY_SIZE
+MODEL_INPUTS=formats.INPUTS
+PREVIOUS_SIZE=formats.PREVIOUS_SIZE
+MODEL_SIZE=formats.MODEL_SIZE
 
 def model_hash(path):
-    data = Path(path).read_bytes()
-    formats={LEGACY_SIZE:(0x41594E32,64,64,19),PREVIOUS_SIZE:(0x41594E33,MODEL_INPUTS,64,19),MODEL_SIZE:(0x41594E34,MODEL_INPUTS,64,19)}
-    if len(data) not in formats or struct.unpack(">4I", data[:16]) != formats[len(data)]:
-        raise ValueError(f"Incorrect AYN2/AYN3/AYN4 model format: {path}")
-    if zlib.crc32(data[16:-8]) != struct.unpack(">Q", data[-8:])[0]:
-        raise ValueError(f"Invalid model checksum: {path}")
-    if not all(math.isfinite(x[0]) for x in struct.iter_unpack(">f", data[16:-8])):
-        raise ValueError(f"Nonfinite model weights: {path}")
-    return hashlib.sha256(data).hexdigest()
+    return formats.details(path)["sha256"]
+
+def compatible_width(path):
+    return formats.details(path)["width"]
 
 
 def atomic_write(path, data):
@@ -160,7 +155,7 @@ def archive_candidates(root,suite,champion_sha):
             if not isinstance(run,str) or Path(run).name!=run or run in (".",".."):continue
             f=root/"runs"/run/"neural-policy.bin"
             try:
-                if f.stat().st_size!=MODEL_SIZE:continue
+                if formats.details(f)["format"] not in (4,5):continue
                 sha=model_hash(f)
             except (OSError,ValueError):continue
             if sha in seen or sha!=row.get("candidate_sha256"):continue
@@ -392,14 +387,47 @@ def train(args):
         else:
             if (root / "champion.bin").exists() or (root / "working-policy.bin").exists():
                 raise SystemExit("Existing models without state. Use another --data-dir or restore state.json.")
-            initial = args.seed_model or REPO / "assets/ai/neural-policy.bin"
+            initial=args.seed_model or REPO/"assets/ai/neural-policy.bin"
+            if args.fresh_model or (args.architecture not in ("auto","ayn4") and not args.seed_model):
+                from torch_policy import random_checkpoint
+                width=formats.ARCHITECTURES["deep" if args.architecture=="auto" else args.architecture]
+                initial=root/"initial-policy.bin"
+                random_seed=args.model_seed if args.model_seed is not None else secrets.randbits(32)
+                random_checkpoint(initial,width,random_seed)
+                save_json(root/"initial-model.json",dict(seed=random_seed,**formats.details(initial)))
+                print("Fresh random checkpoint:",initial,flush=True)
+            desired=formats.ARCHITECTURES.get(args.architecture)
+            if desired and compatible_width(initial)!=desired:raise ValueError("Seed checkpoint architecture mismatch")
+            if args.backend=="java" and formats.details(initial)["format"]==5:raise ValueError("AYN5 requires a PyTorch backend")
             h = copy_model(initial, root / "champion.bin")
             copy_model(initial, root / "working-policy.bin")
             state = {"format": 1, "completed_cycles": 0, "ppo_games": 0, "ppo_samples": 0,
                      "rejections": 0, "active": None, "champion_sha256": h}
             save_json(statefile, state)
             record(root, {"event": "initialized", "champion_sha256": h})
+        # Do not silently downgrade an existing deep run or overwrite its weights.
         recover(root, state)
+        active_model=formats.details(root/"working-policy.bin")
+        champion_model=formats.details(root/"champion.bin")
+        desired=formats.ARCHITECTURES.get(args.architecture)
+        if desired and (active_model["width"]!=desired or champion_model["width"]!=desired):
+            raise ValueError("Existing directory has another architecture. Use a new --data-dir.")
+        if args.backend=="java" and (active_model["format"]==5 or champion_model["format"]==5):
+            raise ValueError("AYN5 requires --backend cuda, cpu or auto")
+        if args.fresh_model and statefile.exists() and state["completed_cycles"]:
+            print("Existing run resumed; --fresh-model never resets saved data.",flush=True)
+        rivals=[]
+        for rival in args.league_rival:
+            sha=model_hash(rival.expanduser());target=root/"rivals"/(sha+".bin")
+            if not target.is_file():copy_model(rival.expanduser(),target)
+            elif model_hash(target)!=sha:raise ValueError("Stored rival checksum mismatch")
+            rivals.append(dict(path=str(target.relative_to(root)),sha256=sha))
+        # Persist external rivals as immutable snapshots so restarting without the
+        # original file path still compares against the same historical networks.
+        for target in sorted((root/"rivals").glob("*.bin")):
+            sha=model_hash(target)
+            if target.stem!=sha:raise ValueError("Stored rival filename/checksum mismatch")
+            if all(e["sha256"]!=sha for e in rivals):rivals.append(dict(path=str(target.relative_to(root)),sha256=sha))
         settings=profiles.preset(args.profile) if args.profile else profiles.load(root)
         for key in ("games","rounds","validation","test","teacher_games","rules","diplomacy","fog","opponents","auto_experiments"):
             value=getattr(args,key)
@@ -431,10 +459,11 @@ def train(args):
             seed = secrets.randbelow(98_999_999) + 1
             league_config=None
             if args.league:
-                settings,league_config=league.plan(root,suite,settings,benchmark_index(root,suite),model_hash,args.shortlist,args.league_games)
+                settings,league_config=league.plan(root,suite,settings,benchmark_index(root,suite),model_hash,args.shortlist,args.league_games,rivals)
                 settings=profiles.validate(settings)
                 origin=league.verified(root,league_config["seed"],model_hash)
                 if origin is None:raise ValueError("Invalid league seed")
+                if compatible_width(origin)!=active_model["width"]:raise ValueError("League training branch architecture mismatch")
                 copy_model(origin,run/"start-policy.bin")
                 opt=league_config["seed"].get("optimizer")
                 if opt:
@@ -453,7 +482,7 @@ def train(args):
                 "rounds": settings["rounds"], "validation_games": settings["validation"], "test_games": settings["test"],
                 "large_maps": any(x>=9 for x in settings["maps"]), "profile": settings,
                 "league":league_config,"benchmark_id":suite,"benchmark_archive":archives,"experiment":experiment,"experiment_focus":focus,
-                "backend":args.backend,"workers":args.workers,"minibatch":args.minibatch,"epochs":args.epochs,"worker_heap":args.worker_heap})
+                "architecture":formats.details(run/"start-policy.bin"),"backend":args.backend,"workers":args.workers,"minibatch":args.minibatch,"epochs":args.epochs,"worker_heap":args.worker_heap})
             state["active"] = name
             save_json(statefile, state)
             env = os.environ.copy()
@@ -472,7 +501,7 @@ def train(args):
                 cmd = ["bash", str(HERE / "train-neural.sh"), str(REPO), str(run)]
             else:
                 cmd=[sys.executable,str(HERE/"parallel-trainer.py"),"--run",str(run),"--backend",args.backend,
-                     "--workers",str(args.workers),"--worker-heap",args.worker_heap,"--rollout-games",str(args.rollout_games),
+                     "--workers",str(args.workers),"--worker-heap",args.worker_heap,"--inference",args.inference,"--rollout-games",str(args.rollout_games),
                      "--minibatch",str(args.minibatch),"--epochs",str(args.epochs),"--gradle",args.gradle,"--max-minutes",str(args.max_minutes)]
                 if args.amp:cmd.append("--amp")
             if not args.display:
@@ -518,6 +547,7 @@ def main():
     parser.add_argument("--league",action="store_true",help="independent adaptive PPO branches, shortlist and historical league")
     parser.add_argument("--shortlist",type=int,default=3,help="number of validation checkpoints for fixed evaluation")
     parser.add_argument("--league-games",type=int,default=8,help="paired league games per opponent")
+    parser.add_argument("--inference",choices=("local","batched"),default="local",help="batched worker inference on PyTorch device (experimental)")
     parser.add_argument("--amp",action="store_true",help="opt-in CUDA FP16 mixed precision")
     parser.add_argument("--heap", default="3g", help="Java heap, e.g. 3g or 6g")
     parser.add_argument("--nice", type=int, default=10, help="CPU niceness 0–19")
@@ -525,8 +555,12 @@ def main():
     parser.add_argument("--pause", type=int, default=0, help="seconds between cycles")
     parser.add_argument("--display", action="store_true", help="use existing display rather than Xvfb")
     parser.add_argument("--gradle", default="gradle", help="Gradle executable")
+    parser.add_argument("--architecture",choices=("auto",*formats.ARCHITECTURES),default="auto",help="AYN5 compact/deep/large (new data directory), auto retains existing architecture")
+    parser.add_argument("--fresh-model",action="store_true",help="initialize random weights only for a new data directory; safe to resume")
+    parser.add_argument("--model-seed",type=int,help="reproducible random initialization seed")
+    parser.add_argument("--league-rival",type=Path,action="append",default=[],help="immutable external model opponent (may be AYN4 or AYN5)")
     parser.add_argument("--seed-model", type=Path, help="initial model (only for a new training directory)")
-    parser.add_argument("--check-model", type=Path, help="validate AYN2/AYN3/AYN4 weights and print SHA-256")
+    parser.add_argument("--check-model", type=Path, help="validate AYN2/AYN3/AYN4/AYN5 weights and print SHA-256")
     args = parser.parse_args()
     if args.check_model:
         print(model_hash(args.check_model))
@@ -539,6 +573,11 @@ def main():
     if not 1<=args.shortlist<=4 or not 4<=args.league_games<=48 or args.league_games%2:
         parser.error("invalid league shortlist or game count")
     if args.league and args.backend=="java":parser.error("--league requires a PyTorch backend")
+    if args.inference=="batched" and args.backend=="java":parser.error("batched inference requires PyTorch")
+    if args.fresh_model and args.seed_model:parser.error("--fresh-model and --seed-model are mutually exclusive")
+    if args.league_rival and not args.league:parser.error("--league-rival requires --league")
+    if args.model_seed is not None and not 0<=args.model_seed<2**63:parser.error("invalid initialization seed")
+    if args.backend=="java" and (args.fresh_model or args.architecture not in ("auto","ayn4")):parser.error("new architectures require a PyTorch backend")
     if args.backend!="java":
         import importlib.util
         if importlib.util.find_spec("torch") is None or importlib.util.find_spec("numpy") is None:

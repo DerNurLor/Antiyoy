@@ -173,6 +173,10 @@ jobs:
         if: always()
         run: |
           "$RUNNER_TEMP/torch-env/bin/python" extended-build/tests/test_neural_league.py --integration "$RUNNER_TEMP/antiyoy-neural-league" --seed assets/ai/neural-policy.bin
+      - name: AYN5 attention, graph, real PPO and cross-architecture GPU-style batching
+        if: always()
+        run: |
+          "$RUNNER_TEMP/torch-env/bin/python" extended-build/tests/test_deep.py --integration "$RUNNER_TEMP/antiyoy-deep-smoke" --rival assets/ai/neural-policy.bin
       - name: Neural WORLD actual inference
         if: always()
         run: xvfb-run -a bash extended-build/run-engine.sh "$GITHUB_WORKSPACE" neural-world

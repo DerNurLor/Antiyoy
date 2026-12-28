@@ -61,6 +61,7 @@ public final class NeuralRuntime {
             started=new boolean[seats.length];boundary=new int[seats.length];turnNumber=new int[seats.length];actionGroup=new int[seats.length];
             for(int i=0;i<seats.length;i++)paths[i]=new ArrayList<>();
         }
+        public NeuralPolicy actor(int f){return seats[f]==2||seats[f]==5?frozen:main;}
         public boolean teacher(int f){return seats[f]==3;}
         private boolean records(int f){return f>=0&&f<seats.length&&(seats[f]==1||seats[f]==3);}
         public boolean learning(int f){return records(f);}

@@ -57,7 +57,7 @@ def entry(root,p,digest,metrics=None,optimizer=None):
     if optimizer and optimizer.is_file():e["optimizer"]=str(optimizer.relative_to(root))
     return e
 
-def plan(root,suite,base,index,digest,shortlist,games):
+def plan(root,suite,base,index,digest,shortlist,games,rivals=()):
     d=load(root,suite);branch=BRANCHES[d["cycles"]%len(BRANCHES)]
     b=d["branches"].get(branch,{})
     seed=b.get("head")
@@ -74,6 +74,13 @@ def plan(root,suite,base,index,digest,shortlist,games):
     pool=[];seen=set()
     # Actual files are snapshotted in the run before workers start.
     candidates=[entry(root,root/"champion.bin",digest)]
+    external=list(rivals)
+    if external:
+        offset=d["cycles"]%len(external)
+        external=external[offset:]+external[:offset]
+    # One cross-architecture rival per cycle is guaranteed when available.
+    candidates += external[:1]
+    pinned=len(candidates)
     order=BRANCHES[d["cycles"]%4:]+BRANCHES[:d["cycles"]%4]
     candidates += [archived(records[k]) for k in order if k in records]
     candidates += [v["best"] for v in d["branches"].values() if v.get("best")]
@@ -88,9 +95,10 @@ def plan(root,suite,base,index,digest,shortlist,games):
                 candidates.append(dict(path=f"runs/{run}/neural-policy.bin",sha256=row["candidate_sha256"]))
         except (ValueError,KeyError,AttributeError):continue
     # Incumbent always present; rotate the remaining models across cycles.
-    if len(candidates)>2:
-        rest=candidates[1:];offset=d["cycles"]%len(rest)
-        candidates=candidates[:1]+rest[offset:]+rest[:offset]
+    candidates += external[1:]
+    if len(candidates)>pinned:
+        rest=candidates[pinned:];offset=d["cycles"]%len(rest)
+        candidates=candidates[:pinned]+rest[offset:]+rest[:offset]
     for e in candidates:
         if e["sha256"] not in seen and verified(root,e,digest):
             pool.append(e);seen.add(e["sha256"])
