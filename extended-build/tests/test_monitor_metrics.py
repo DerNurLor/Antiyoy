@@ -44,7 +44,22 @@ def api():
             d=monitor.status(root,1);assert d['live'] is None and not d['live_fresh'] and d['selected_worker']==1
             assert (worker1/'.monitor-heartbeat').exists() and not (worker0/'.monitor-heartbeat').exists()
             d=monitor.status(root,0);assert d['live_fresh'] and d['live']['worker']==0 and d['live']['ppo_games']==4
+            # Auto follows the busy worker without touching idle JVMs, and honors
+            # manual inspection + a sticky preferred worker while it is active.
+            d=monitor.status(root,"auto",preferred=0);assert d["selected_worker"]==0 and d["snapshot_status"]=="live"
+            p["worker_states"][0]["job"]=None
+            write(run/"parallel.json",p)
+            d=monitor.status(root,"auto",preferred=0);assert d["selected_worker"]==1 and d["snapshot_status"]=="waiting"
+            (worker0/".monitor-heartbeat").unlink()
+            d=monitor.status(root,0);assert d["selected_worker"]==0 and d["snapshot_status"]=="idle" and d["live"] and not d["live_fresh"]
+            assert not (worker0/".monitor-heartbeat").exists()
+            p["worker_states"][0]["job"]={"stage":1,"index":5,"id":"9"}
+            write(run/"parallel.json",p)
+            old=dict(first,timestamp_ms=now()-25000);write(worker0/"live.json",old)
+            d=monitor.status(root,0);assert d["snapshot_status"]=="stale" and d["snapshot_age_ms"]>=25000
+            write(worker0/"live.json",first)
             p['worker_states'][0]['job']['id']='11';write(run/'parallel.json',p);assert not monitor.status(root,0)['live_fresh']
+            assert monitor.status(root,0)["snapshot_status"]=="previous"
             p['worker_states'][0]['job']['id']='9';p['phase']='optimization';write(run/'parallel.json',p);assert not monitor.status(root,0)['live_fresh']
             p['phase']='rollout';p['timestamp_ms']=now()-20000;write(run/'parallel.json',p);assert not monitor.status(root,0)['parallel_fresh']
         d=monitor.status(root,0);assert not d['parallel_fresh'] and not d['live_fresh']

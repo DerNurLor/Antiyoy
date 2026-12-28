@@ -3,6 +3,8 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
+import signal
 import pathlib
 import struct
 import subprocess
@@ -94,13 +96,22 @@ def integration(root,seed):
              "--minibatch","128","--epochs","1","--games","8","--teacher-games","0","--rounds","12",
              "--validation","8","--test","8","--benchmark-games","8","--benchmark-rounds","12","--nice","0"]
         p=subprocess.Popen(cmd)
-        seen=False;played=False
+        seen=False;played=False;forced_retry=False;recovered_worker=False
         try:
             deadline=time.monotonic()+360
             while p.poll() is None:
                 if time.monotonic()>deadline:raise TimeoutError("Parallel integration exceeded 6 minutes")
                 d=request(base);parallel=d.get("parallel",{})
                 if parallel.get("busy",0)>=2:seen=True
+                if parallel.get("worker_restarts",0)>0:recovered_worker=True
+                # Kill only a JVM in this temporary integration run; the other
+                # worker and accepted PPO data must survive.
+                if not forced_retry and parallel.get("phase") in ("rollout","evaluation"):
+                    target=next((w for w in parallel.get("worker_states",[]) if w.get("id")==1 and w.get("job") and w.get("status") in ("playing","starting")),None)
+                    if target and target.get("pid"):
+                        try:
+                            os.kill(target["pid"],signal.SIGKILL);forced_retry=True
+                        except ProcessLookupError:pass
                 if not played and parallel.get("workers")==2 and parallel.get("phase") in ("rollout","evaluation","optimization"):
                     played=True
                     token=d["play"]["control_token"];run=d["active_run"]
@@ -129,6 +140,7 @@ def integration(root,seed):
             for i,h in enumerate(rows):
                 run=root/"runs"/h["run"]
                 r=json.loads((run/"neural-training-report.json").read_text())
+                if r.get("worker_restarts",0)>0:recovered_worker=True
                 assert r["backend"]=="cpu" and r["parallel_workers"]==2 and r["peak_parallel_workers"]==2
                 assert r["optimizer_restored"]==(i!=0),r
                 assert r["ppo_games"]==8 and r["ppo_samples"]>100 and r["invalid_actions"]==0 and r["spatial_decisions"]>0
@@ -144,6 +156,7 @@ def integration(root,seed):
                 assert (run/"selected-optimizer.pt").is_file()
                 assert not list((run/"workers").glob("*/*-ayn4.bin")), "Worker checkpoint copies were not cleaned"
                 assert np.isfinite(read_ayn4(run/"neural-policy.bin")).all()
+            assert forced_retry and recovered_worker, "Real JVM recovery was not exercised"
             if (root/"torch-optimizer.pt").is_file():
                 assert json.loads((root/"torch-optimizer.json").read_text())["model_sha256"]==digest(root/"working-policy.bin")
             else:

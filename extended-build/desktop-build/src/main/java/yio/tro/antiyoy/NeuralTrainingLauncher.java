@@ -191,7 +191,7 @@ public final class NeuralTrainingLauncher {
         long pausedAt,nextPauseCheck;
         boolean runtimePublished;
         final File watchHeartbeat;
-        long nextWatchNanos;
+        long nextWatchNanos, nextProgressNanos;
         int lastWatchStage=-1;
         int liveSeed, liveSize;
         double best=-Double.MAX_VALUE,selectedDistance;
@@ -320,9 +320,10 @@ public final class NeuralTrainingLauncher {
             if(workerMode&&!match){
                 if(new File(out,"stop").isFile()){Gdx.app.exit();return;}
                 if(!receiveJob()){try{Thread.sleep(12);}catch(InterruptedException e){Thread.currentThread().interrupt();}return;}
+                publishWorkerProgress("loading",true);
             }
             if(stage==10&&!workerMode){finish();Gdx.app.exit();return;}
-            if(!match){createMatch();publishLive();return;}
+            if(!match){createMatch();publishWorkerProgress("playing",true);publishLive();return;}
             publishLive();
             // Batch thousands of real game turns quickly without rendering game graphics.
             for(int i=0;i<64;i++){
@@ -332,12 +333,15 @@ public final class NeuralTrainingLauncher {
                 }
                 if(loops>Math.max(30000,cap*seats.length*400))throw new AssertionError("Training match stalled");
                 if(gameController.fieldManager.activeHexes.isEmpty())throw new AssertionError("Missing training world");
+                // Publish progress during the batch, not only after 64 potentially expensive moves.
+                publishWorkerProgress("playing",false);
+                publishLive();
                 if(gameController.turn!=old||loops%16==0){
                     int alive=0;
                     boolean[] living=livingScratch;Arrays.fill(living,false);
                     for(Province p:gameController.fieldManager.provinces)if(p.getFraction()<seats.length&&p.getFraction()>=0)living[p.getFraction()]=true;
                     for(boolean b:living)if(b)alive++;
-                    if(alive<=1||rounds>=cap){publishLive();completeMatch(alive<=1);return;}
+                    if(alive<=1||rounds>=cap){publishWorkerProgress("saving",true);publishLive();completeMatch(alive<=1);return;}
                 }
             }
         }
@@ -391,6 +395,17 @@ public final class NeuralTrainingLauncher {
             NeuralRuntime.session.events.start();
             liveSeed=seed;liveSize=size;
             rounds=turns=loops=0;startTurn=gameController.turn;cap=fixed?benchmarkRounds:roundLimit>0?roundLimit:size==LevelSize.BIG?38:48;match=true;
+        }
+        // A lightweight progress signal is independent of browser observation.
+        // The coordinator never mistakes an old screenshot for a stalled engine.
+        private void publishWorkerProgress(String phase,boolean force){
+            if(!workerMode||jobId==null)return;
+            long now=System.nanoTime();
+            if(!force&&now<nextProgressNanos)return;
+            nextProgressNanos=now+2_000_000_000L;
+            writeText("worker-progress.json","{\"job_id\":\""+jobId+"\",\"phase\":\""+phase+
+                "\",\"loops\":"+loops+",\"round\":"+rounds+",\"turns\":"+turns+
+                ",\"timestamp_ms\":"+System.currentTimeMillis()+"}");
         }
         // The observer never advances the game or changes model/random state.
         // On-demand snapshots are rate-limited and atomically replaced, not archived every frame.
@@ -568,7 +583,7 @@ public final class NeuralTrainingLauncher {
                     if(inference==null)inference=new WorkerInference(server);
                     jobActor.attachInference(inference.forModel(actorId));jobFrozen.attachInference(inference.forModel(frozenId));
                 }
-                jobId=id;jobActorId=actorId;jobFrozenId=frozenId;jobPolicyVersion=job.getInt("policy_version",0);stage=phase;index=k;jobMatchTotal=job.getInt("match_total",benchmarkGames);
+                nextWatchNanos=0;jobId=id;jobActorId=actorId;jobFrozenId=frozenId;jobPolicyVersion=job.getInt("policy_version",0);stage=phase;index=k;jobMatchTotal=job.getInt("match_total",benchmarkGames);
                 completedTeacher=stage==0?k:teacherGames;
                 completedTrain=stage==1?k:job.getInt("ppo_games",0);
                 return true;

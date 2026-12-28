@@ -66,11 +66,137 @@ button.primary:hover{background:#c2f2c5}button:disabled,select:disabled{opacity:
 .play-side{padding:10px 0}.play-side p{margin:8px 0;color:var(--muted)}.play-side button{margin-top:8px}
 @media(max-width:850px){#playarea{grid-template-columns:1fr}#playframe{width:min(100%,540px);margin:auto}.play-form label{flex:1;min-width:120px}}
 .profile-panel{margin-bottom:16px}.profile-panel summary{cursor:pointer;font-size:17px;font-weight:650}.profile-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:12px;margin:14px 0}.profile-grid label{display:flex;flex-direction:column;gap:6px;color:var(--muted);font-size:13px}.profile-grid input,.profile-grid select{width:100%;padding:8px;color:var(--fg);background:#14272f;border:1px solid #3c5159;border-radius:6px}.profile-checks{display:flex;gap:12px;flex-wrap:wrap;margin:10px 0}.profile-checks label{display:flex;align-items:center;gap:5px;font-size:13px}.profile-actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:12px}.profile-actions small{color:var(--muted)}.profile-metrics{display:flex;flex-wrap:wrap;gap:14px;margin:10px 0;color:var(--muted);font-size:13px}
+
+[hidden]{display:none!important}
+:root{--bg:#101820;--panel:#19252e;--border:#30414d;--fg:#e8f0ee;--muted:#a9bac2;--accent:#94dda7;--warn:#e3ba70;--blue:#77c7e4}
+main{width:min(1480px,100%);padding:24px 28px 40px}
+header{margin-bottom:18px}h1{font-size:clamp(23px,3vw,30px);letter-spacing:-.04em}
+.tabs{display:flex;gap:7px;overflow:auto;padding:5px;background:#141f28;border:1px solid var(--border);border-radius:11px;margin-bottom:20px;scrollbar-width:thin}
+.tab{border:0;background:transparent;color:var(--muted);font-weight:600;white-space:nowrap;padding:9px 16px}.tab.active{background:#304350;color:var(--fg)}.tab:hover{background:#263846;color:var(--fg)}
+.tab-page>.panel,.tab-page>.lower{margin-bottom:16px}.tab-page>.lower:first-child{margin-top:0}
+.stat{padding:16px 18px}.stat strong{font-size:clamp(23px,2.4vw,32px);line-height:1.15;margin:7px 0}
+.stat small{font-size:12px;min-height:0}.stat:nth-child(2) strong{color:var(--blue)}
+.cycle-panel{padding:19px 20px}.cycle-panel h2{font-size:21px}
+.summary-metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:12px 0 18px}
+.summary-metrics>div{background:#12202a;border:1px solid #2c414d;border-radius:9px;padding:12px;min-width:0}
+.summary-metrics small,.summary-metrics span{display:block;color:var(--muted);font-size:12px}
+.summary-metrics strong{display:block;font-size:clamp(16px,1.8vw,23px);line-height:1.3;margin:4px 0;overflow-wrap:anywhere;font-weight:650;font-variant-numeric:tabular-nums}
+.progress-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.progress-card{background:#13202a;border:1px solid #2c414d;border-radius:9px;padding:12px 14px}
+.progress-card .roundprog{margin:0 0 8px;font-size:13px;font-variant-numeric:tabular-nums}.progress-card b{color:var(--fg);font-weight:600}.progress-card small{display:block;margin-top:8px;min-height:18px}
+.progress{height:8px}.eval-progress>div{background:var(--blue)}.phase-progress{height:5px}.phase-progress>div{background:#d3b27e}
+.evaluation-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin-top:10px}
+.eval-group{background:#13202a;border:1px solid #344652;border-radius:8px;padding:9px 12px}.eval-group div:first-child{display:flex;justify-content:space-between;gap:8px;margin-bottom:6px;color:var(--muted);font-size:12px}.eval-group .progress{height:5px}.eval-group .progress>div{background:var(--blue)}
+.observer-controls{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}.observer-controls label{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:9px}
+.snapshot-tag{border:1px solid #41525c;border-radius:20px;padding:5px 10px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}.snapshot-tag.live{color:var(--accent);border-color:#44745b;background:#203d31}.snapshot-tag.warning{color:var(--warn);border-color:#79633d;background:#342c20}
+.worker-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:6px;margin:0 0 14px}
+.worker-card{background:#13202a;border:1px solid #314550;border-radius:8px;color:var(--fg);text-align:left;padding:9px 10px;font-weight:550;min-width:0}
+.worker-card strong,.worker-card small{display:block}.worker-card small{font-size:11px;font-weight:400;line-height:1.3;margin-top:3px}.worker-card.selected{border-color:var(--blue);box-shadow:inset 0 0 0 1px var(--blue)}.worker-card .worker-state{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:500;white-space:normal}.worker-card .dot{width:7px;height:7px;flex:none}.worker-card.playing .dot{background:var(--accent)}.worker-card.slow .dot,.worker-card.retrying .dot,.worker-card.starting .dot{background:var(--warn)}.worker-card.idle{color:var(--muted)}
+.mapwrap{height:clamp(340px,42vw,560px)}.mapwrap.saved{border-color:#74633f}
+.match-details{margin-top:14px;color:var(--muted);font-size:12px}.match-details summary{cursor:pointer}.match-details .meta{margin-top:8px}
+.technical-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.technical-grid>div{border:1px solid #2c414d;background:#13202a;border-radius:9px;padding:14px;min-width:0}
+.technical-grid h3{margin:0 0 10px;font-size:14px;color:var(--fg)}.technical-grid span,.technical-grid small{display:block;overflow-wrap:anywhere;color:var(--muted);padding:5px 0;border-bottom:1px solid #263945;font-size:12px}.technical-grid span:empty{display:none}.technical-grid span:last-child{border-bottom:0}
+#recoveryDetails small{color:var(--warn)}
+@media(max-width:850px){main{padding:16px}.summary-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.summary-metrics>div:last-child{grid-column:span 2}.progress-grid,.technical-grid{grid-template-columns:1fr}.tab{padding:8px 12px}.mapwrap{height:clamp(300px,68vw,480px)}}
+@media(max-width:420px){main{padding:10px}.cycle-panel{padding:13px}.worker-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.summary-metrics>div{padding:9px}.observer-controls select{max-width:180px}}
+
 </style>
 </head>
 <body>
 <main>
-<header><div><h1>Antiyoy<span> / </span>Обучение ИИ</h1><small id="statusdetail">Подключение к локальному монитору</small></div><div class="header-actions"><a class="export-link" id="exportReport" href="/api/export?worker=0" download title="Скачать настройки, телеметрию, полную историю и отчёты обучения для анализа">Скачать JSON</a><div class="status" id="status"><i class="dot"></i><span id="statuslabel">Подключение</span></div></div></header>
+<header><div><h1>Antiyoy<span> / </span>Обучение ИИ</h1><small id="statusdetail">Подключение к локальному монитору</small></div><div class="header-actions"><a class="export-link" id="exportReport" href="/api/export?worker=auto" download title="Скачать настройки, телеметрию, полную историю и отчёты обучения для анализа">Скачать JSON</a><div class="status" id="status"><i class="dot"></i><span id="statuslabel">Подключение</span></div></div></header>
+<nav class="tabs" aria-label="Разделы монитора">
+<button type="button" class="tab active" aria-pressed="true" data-tab="overview">Обзор</button>
+<button type="button" class="tab" aria-pressed="false" data-tab="results">Результаты</button>
+<button type="button" class="tab" aria-pressed="false" data-tab="diagnostics">Диагностика</button>
+<button type="button" class="tab" aria-pressed="false" data-tab="play">Играть</button>
+<button type="button" class="tab" aria-pressed="false" data-tab="settings">Настройки</button>
+</nav>
+<div class="tab-page" id="tab-overview">
+<section class="stats" aria-label="Статистика обучения">
+<div class="stat"><label>Обучающие партии</label><strong id="games">—</strong><small id="gamesdetail">За всё время</small></div>
+<div class="stat"><label>Контрольные партии</label><strong id="evalGames">—</strong><small id="evalGamesDetail">В текущем цикле</small></div>
+<div class="stat"><label>Примеры PPO</label><strong id="samples">—</strong><small id="samplesdetail">Сохранённые обновления</small></div>
+<div class="stat"><label>Завершённые циклы</label><strong id="cycles">—</strong><small id="accepted">Принято моделей: —</small></div>
+</section>
+<section id="parallelPanel" class="panel cycle-panel" hidden>
+<div class="panelhead"><div><h2 id="parallelPhase">Подготовка</h2><small id="parallelMode">—</small></div><small id="parallelAge">—</small></div>
+<div class="summary-metrics">
+<div><small>Процессы</small><strong id="parallelWorkers">—</strong><span>Активные / доступные</span></div>
+<div><small>Скорость сбора</small><strong id="summaryRate">—</strong><span>Партий/час</span></div>
+<div><small>Время цикла</small><strong id="summaryTime">—</strong><span>Без паузы</span></div>
+<div><small>GPU</small><strong id="summaryGPU">—</strong><span id="summaryVRAM">—</span></div>
+<div><small>Оперативная память</small><strong id="summaryRAM">—</strong><span>Доступно</span></div>
+</div>
+<div class="progress-grid">
+<div class="progress-card"><div class="roundprog"><b>Обучение PPO</b><span id="cycleprog">—</span></div><div class="progress" role="progressbar" aria-label="Обучающие партии цикла" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="gamebar"><div></div></div><small id="phaseHint">—</small></div>
+<div class="progress-card"><div class="roundprog"><b>Контрольные матчи</b><span id="evalProgress">—</span></div><div class="progress eval-progress" role="progressbar" aria-label="Контрольные матчи текущей группы" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="evalbar"><div></div></div><small id="evalHint">—</small></div>
+</div>
+<div id="evalGroups" class="evaluation-groups" hidden></div>
+<div class="roundprog"><span id="parallelWork">—</span></div><div class="progress phase-progress" id="parbar" role="progressbar" aria-label="Прогресс текущей фазы" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div></div></div>
+</section>
+<section class="top">
+<div class="panel">
+<div class="panelhead"><div><h2>Текущая партия</h2><small id="workerInfo">—</small></div><div><button id="freeze" type="button" aria-pressed="false">Пауза просмотра</button> <button id="reset" type="button" aria-label="Сброс масштаба карты">Сброс вида</button></div></div>
+<div class="observer-controls"><label>Наблюдение <select id="workerSelect" aria-label="Игровой процесс"><option value="auto">Автоматически</option></select></label><span id="snapshot" class="snapshot-tag">Снимок —</span></div>
+<div id="workerGrid" class="worker-grid" aria-label="Состояние игровых процессов"></div>
+<div class="meta"><span id="stage">—</span><span id="match">Партия —</span><span id="turn">Ход —</span></div>
+<div class="mapwrap" id="mapwrap"><canvas id="map" aria-label="Карта текущей игровой партии"></canvas><div class="overlay" id="mapempty">Ожидание снимка карты. Запусти обучение в отдельном терминале.</div><div id="tileInfo" hidden></div></div>
+<div class="legend"><span><b>● 1–4</b> юнит и сила</span><span><b>■</b> столица</span><span><b>▲</b> башня</span><span><b>▰</b> ферма</span><span><b>◆</b> дерево</span><span><b>×</b> могила</span></div>
+<div class="roundprog"><span id="round">Раунд —</span></div><div class="progress" role="progressbar" aria-label="Раунды партии" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="roundbar"><div></div></div>
+<details class="match-details"><summary>Подробности партии</summary><div id="matchTechnical" class="meta"><span id="seed">Seed —</span><span id="decisions">Решений: —</span></div></details>
+</div>
+<aside class="panel"><div class="panelhead"><h2>Государства и экономика</h2><small id="landcount">—</small></div><div id="nations"><p class="muted">Данные появятся вместе с картой.</p></div><details id="intelPanel"><summary>Входные признаки нейросети</summary><small id="intelInfo">Ожидание данных</small><div class="tablewrap"><table><thead id="intelHead"></thead><tbody id="intelBody"></tbody></table></div></details></aside>
+</section>
+</div><div class="tab-page" id="tab-results" hidden>
+<section class="lower">
+<div class="panel"><h2>Дуэли с лучшей моделью</h2><div class="chart-legend"><span style="--color:#9ee3a8">Победы кандидата по территории, %</span><span style="--color:#e3ba70">Доля территории кандидата, %</span></div><div class="chart"><canvas id="duelchart" aria-label="Победы и доля территории по циклам"></canvas></div></div>
+<div class="panel"><h2>Оценка игры против Grandmaster</h2><div class="chart-legend"><span style="--color:#9ee3a8">Кандидат</span><span style="--color:#76bbd2">Чемпион до цикла</span></div><div class="chart"><canvas id="scorechart" aria-label="Сравнение моделей по оценке против Grandmaster"></canvas></div></div>
+</section>
+<section class="panel" style="margin-bottom:16px"><div class="panelhead"><h2>Постоянный контрольный тест</h2><small id="benchId">Ожидание первой проверки</small></div>
+<p class="muted" id="benchVerdict">Одни и те же карты против Grandmaster; отдельный тест от новых проверочных карт.</p>
+<div class="lower" style="margin-bottom:10px">
+<div><h3>Сила против Grandmaster</h3><div class="chart-legend"><span style="--color:#9ee3a8">Оценка игры</span><span style="--color:#e3ba70">Допустимый минимум</span></div><div class="chart"><canvas id="benchGameChart"></canvas></div></div>
+<div><h3>Качество развития</h3><div class="chart-legend"><span style="--color:#9ee3a8">Все государства</span><span style="--color:#76bbd2">Выжившие</span><span style="--color:#e3ba70">Допустимый минимум</span></div><div class="chart"><canvas id="benchQualityChart"></canvas></div></div>
+</div><div class="tablewrap"><table><thead><tr><th>Метрика</th><th>Общая</th><th>Выжившие</th><th>Исторический рекорд</th><th>Допустимый минимум</th></tr></thead><tbody id="benchMetrics"></tbody></table></div>
+<h3 style="margin-top:16px">Отдельные лучшие модели</h3><div class="tablewrap"><table><thead><tr><th>Категория</th><th>Оценка</th><th>Выживаемость</th><th>Качество</th><th>Хеш модели</th><th>Играть</th></tr></thead><tbody id="benchRecords"></tbody></table></div></section>
+<section id="leaguePanel" class="panel" style="margin-bottom:16px" hidden>
+<div class="panelhead"><h2>Лига обучаемых моделей</h2><small id="leagueMode"></small></div>
+<p class="muted" id="leagueFocus"></p>
+<div class="tablewrap"><table><thead><tr><th>Ветка</th><th>Циклов</th><th>Без улучшения</th><th>Рабочий снимок</th><th>Личный рекорд</th></tr></thead><tbody id="leagueBranches"></tbody></table></div>
+<h2>Контрольные снимки последнего цикла</h2>
+<div class="tablewrap"><table><thead><tr><th>После партий</th><th>Модель</th><th>Сила</th><th>Развитие</th><th>Граница</th><th>Контроль</th></tr></thead><tbody id="leagueShortlist"></tbody></table></div>
+<h2>Рейтинг Elo</h2><p class="muted">Только реальные парные дуэли. До 30 игр рейтинг предварительный.</p>
+<div class="tablewrap"><table><thead><tr><th>Модель</th><th>Elo</th><th>Партии</th><th>П / Пор / Н</th><th>Играть</th></tr></thead><tbody id="leagueRatings"></tbody></table></div>
+</section>
+<section class="panel history"><div class="panelhead"><h2>Последние циклы</h2><small id="champion">Лучшая модель: —</small></div><div class="tablewrap"><table><thead><tr><th>Завершение</th><th>Партий PPO всего</th><th>Победы / поражения / ничьи по территории</th><th>Территория кандидата</th><th>Качество развития</th><th>Фермы / земля</th><th>Укреплённая граница</th><th>Ферм / башен за 100 раундов</th><th>Скорость PPO/ч</th><th>Результат</th></tr></thead><tbody id="history"><tr><td colspan="10" class="muted">Завершённых циклов пока нет.</td></tr></tbody></table></div></section>
+</div><div class="tab-page" id="tab-diagnostics" hidden>
+<section id="technicalPanel" class="panel" hidden>
+<div class="panelhead"><h2>Телеметрия тренировки</h2><small>Показатели последнего обновления</small></div>
+<div class="technical-grid">
+<div><h3>Производительность</h3><span id="parallelRate">—</span><span id="parallelSamples">—</span><span id="parallelEffective">—</span><span id="parallelCollected">—</span><span id="parallelTiming">—</span><span id="parallelTune">—</span></div>
+<div><h3>Ресурсы компьютера</h3><span id="parallelRam">—</span><span id="parallelCPU">—</span><span id="parallelSwap">—</span><span id="parallelFreeDisk">—</span><span id="parallelGPU">—</span><span id="parallelVram">—</span><span id="parallelGpuLoad">—</span></div>
+<div><h3>Модель и PPO</h3><span id="parallelArchitecture">—</span><span id="parallelConfig">—</span><span id="parallelAdam">—</span><span id="parallelKL">—</span><span id="parallelClip">—</span><span id="loss">—</span><small id="lossdetail">—</small><span id="parallelOptimized">—</span></div>
+<div><h3>Конвейер и восстановление</h3><span id="parallelPipeline">—</span><span id="parallelPacket">—</span><span id="parallelDisk">—</span><span id="parallelBatch">—</span><span id="recoveryInfo">—</span><div id="recoveryDetails"></div></div>
+</div>
+</section>
+<section id="diagnosticsPanel" class="panel history" hidden>
+<div class="panelhead"><h2>Диагностика обучения</h2><label>Запуск <select id="diagnosticsRun" aria-label="Запуск обучения"></select></label></div>
+<div class="lower" style="margin-top:0">
+<div><h3>Энтропия политики</h3><div class="chart-legend"><span style="--color:#9ee3a8">Нормированная энтропия, %</span></div><div class="chart"><canvas id="entropyChart"></canvas></div></div>
+<div><h3>Объяснённая дисперсия критика</h3><div class="chart-legend"><span style="--color:#76bbd2">1 — идеально, 0 — как среднее</span></div><div class="chart"><canvas id="criticChart"></canvas></div></div>
+<div><h3>Ошибка критика (MAE)</h3><div class="chart-legend"><span style="--color:#e3ba70">Средняя абсолютная ошибка оценки возврата</span></div><div class="chart"><canvas id="criticErrorChart"></canvas></div></div>
+</div>
+<h3 style="margin-top:16px">Сохранённые валидации</h3><div class="tablewrap"><table><thead><tr><th>После партий</th><th>Модель</th><th>Матчей</th><th>Победы</th><th>Развитие</th><th>Выживаемость</th></tr></thead><tbody id="validationRows"></tbody></table></div>
+<h3 style="margin-top:16px">Эффективность по картам и государствам</h3><p class="muted" id="scenarioSource"></p>
+<div class="tablewrap"><table><thead><tr><th>Карта</th><th>Государств</th><th>Матчей</th><th>Победы</th><th>Территория</th><th>Развитие</th><th>Выживаемость</th><th>Размещение</th></tr></thead><tbody id="scenarioRows"></tbody></table></div>
+</section>
+<section id="storagePanel" class="panel" style="margin-bottom:16px" hidden>
+<div class="panelhead"><h2>Хранилище обучения</h2><small id="storageState">—</small></div>
+<div class="roundprog"><span id="storageUsed">—</span><span id="storageFree">—</span></div><div class="progress" id="storageBar" role="progressbar" aria-label="Лимит хранилища" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div></div></div>
+<div class="meta" style="margin-top:12px"><span id="storageAlias">—</span><span id="storageCleanup">—</span><span id="storageKeep">—</span></div><p class="muted" id="storageWarning" hidden></p>
+</section>
+</div><div class="tab-page" id="tab-play" hidden>
 <section class="panel play-panel" aria-label="Игра против нейросети">
 <div class="play-head"><div><h2>Сыграть против модели</h2><small id="playstatus">Обучение продолжает работать</small></div>
 <div><button id="pauseTraining" type="button">Приостановить обучение</button> <button id="resumeTraining" type="button" disabled>Продолжить обучение</button></div></div>
@@ -85,6 +211,7 @@ button.primary:hover{background:#c2f2c5}button:disabled,select:disabled{opacity:
 <div id="playarea" hidden><div id="playframe"><img id="gameimage" alt="Игровой экран Antiyoy" draggable="false"><div id="gameempty">Запуск игры…</div></div>
 <div class="play-side"><h2>Управление</h2><p id="gameinfo">Ожидание запуска</p><p id="modelproof" style="overflow-wrap:anywhere;font-size:12px;color:var(--muted)">Проверка модели…</p><p>Нажимай на клетки и кнопки игры. Перетаскивание двигает карту, колёсико мыши меняет масштаб. На сенсорном экране доступен жест двумя пальцами.</p><button id="gameback" type="button">Назад в меню (Esc)</button> <button id="endTurn" type="button">Закончить ход (Space)</button><p>Партия использует отдельную копию весов. Результат не изменяет обучаемую модель.</p><button class="primary" id="finishPlay" type="button">Закончить игру и продолжить обучение</button></div></div>
 </section>
+</div><div class="tab-page" id="tab-settings" hidden>
 <details class="panel profile-panel" open><summary>Настройки обучения</summary>
 <small id="activeProfile">Текущий цикл: —</small>
 <div class="profile-actions"><label>Профиль <select id="preset"><option value="balanced">Сбалансированный</option><option value="economy">Экономика</option><option value="defense">Оборона</option><option value="war">Война</option><option value="custom">Пользовательский</option></select></label><button id="loadPreset">Загрузить профиль</button></div>
@@ -104,71 +231,7 @@ button.primary:hover{background:#c2f2c5}button:disabled,select:disabled{opacity:
 <details><summary>Отдельные награды и штрафы за игровые события</summary><small>Очки за одно событие; для потерь указывается величина штрафа. Ноль отключает начисление. Групповой итог мягко ограничивается за раунд.</small><div id="eventFields" class="profile-grid"></div></details>
 <div class="profile-actions"><button class="primary" id="saveProfile">Применить к следующему циклу</button><small id="profileMessage" role="status">Изменения не прерывают текущий цикл.</small></div>
 </details>
-<section class="stats" aria-label="Статистика обучения">
-<div class="stat"><label>Обучающие партии</label><strong id="games">—</strong><small id="gamesdetail">За всё время</small></div>
-<div class="stat"><label>Примеры PPO</label><strong id="samples">—</strong><small id="samplesdetail">Сохранённые обновления</small></div>
-<div class="stat"><label>Завершённые циклы</label><strong id="cycles">—</strong><small id="accepted">Принято моделей: —</small></div>
-<div class="stat"><label>Потери политики PPO</label><strong id="loss">—</strong><small id="lossdetail">Значение функции потерь</small></div>
-</section>
-<section id="parallelPanel" class="panel" style="margin-bottom:16px" hidden>
-<div class="panelhead"><h2>Параллельное обучение</h2><small id="parallelMode">—</small></div>
-<div class="meta"><span id="parallelWorkers">—</span><span id="parallelPhase">—</span><span id="parallelRate">—</span><span id="parallelSamples">—</span><span id="parallelRam">—</span></div>
-<div class="meta"><span id="parallelEffective">—</span><span id="parallelCollected">—</span><span id="parallelTiming">—</span></div>
-<div class="meta"><span id="parallelCPU">—</span><span id="parallelSwap">—</span><span id="parallelFreeDisk">—</span><span id="parallelConfig">—</span><span id="parallelTune">—</span></div>
-<div class="meta"><span id="parallelGPU">—</span><span id="parallelVram">—</span><span id="parallelGpuLoad">—</span><span id="parallelAdam">—</span></div>
-<div class="profile-actions"><label>Наблюдаемая партия <select id="workerSelect" aria-label="Игровой процесс"><option value="0">Процесс 1</option></select></label><small id="workerInfo">—</small></div>
-<div class="meta"><span id="parallelArchitecture">—</span><span id="parallelKL">—</span><span id="parallelClip">—</span><span id="parallelPipeline"></span></div>
-<div class="meta"><span id="parallelPacket">—</span><span id="parallelDisk">—</span><span id="parallelOptimized">—</span><span id="parallelBatch">—</span></div>
-<div class="roundprog"><span id="parallelWork">—</span><span id="parallelAge">—</span></div><div class="progress" id="parbar" role="progressbar" aria-label="Прогресс текущей фазы" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div></div></div>
-</section>
-<section id="storagePanel" class="panel" style="margin-bottom:16px" hidden>
-<div class="panelhead"><h2>Хранилище обучения</h2><small id="storageState">—</small></div>
-<div class="roundprog"><span id="storageUsed">—</span><span id="storageFree">—</span></div><div class="progress" id="storageBar" role="progressbar" aria-label="Лимит хранилища" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div></div></div>
-<div class="meta" style="margin-top:12px"><span id="storageAlias">—</span><span id="storageCleanup">—</span><span id="storageKeep">—</span></div><p class="muted" id="storageWarning" hidden></p>
-</section>
-<section id="leaguePanel" class="panel" style="margin-bottom:16px" hidden>
-<div class="panelhead"><h2>Лига обучаемых моделей</h2><small id="leagueMode"></small></div>
-<p class="muted" id="leagueFocus"></p>
-<div class="tablewrap"><table><thead><tr><th>Ветка</th><th>Циклов</th><th>Без улучшения</th><th>Рабочий снимок</th><th>Личный рекорд</th></tr></thead><tbody id="leagueBranches"></tbody></table></div>
-<h2>Контрольные снимки последнего цикла</h2>
-<div class="tablewrap"><table><thead><tr><th>После партий</th><th>Модель</th><th>Сила</th><th>Развитие</th><th>Граница</th><th>Контроль</th></tr></thead><tbody id="leagueShortlist"></tbody></table></div>
-<h2>Рейтинг Elo</h2><p class="muted">Только реальные парные дуэли. До 30 игр рейтинг предварительный.</p>
-<div class="tablewrap"><table><thead><tr><th>Модель</th><th>Elo</th><th>Партии</th><th>П / Пор / Н</th><th>Играть</th></tr></thead><tbody id="leagueRatings"></tbody></table></div>
-</section>
-<section class="top">
-<div class="panel">
-<div class="panelhead"><h2>Текущая партия</h2><div><button id="freeze" type="button" aria-pressed="false">Пауза просмотра</button> <button id="reset" type="button" aria-label="Сброс масштаба карты">Сброс вида</button></div></div>
-<div class="meta"><span id="stage">—</span><span id="match">Партия —</span><span id="seed">Seed —</span><span id="turn">Ход —</span></div>
-<div class="mapwrap" id="mapwrap"><canvas id="map" aria-label="Карта текущей игровой партии"></canvas><div class="overlay" id="mapempty">Ожидание снимка карты. Запусти обучение в отдельном терминале.</div><div id="tileInfo" hidden></div></div>
-<div class="legend"><span><b>● 1–4</b> юнит и сила</span><span><b>■</b> столица</span><span><b>▲</b> башня</span><span><b>▰</b> ферма</span><span><b>◆</b> дерево</span><span><b>×</b> могила</span></div>
-<div class="roundprog"><span id="round">Раунд —</span><span id="decisions">Решений: —</span></div><div class="progress" role="progressbar" aria-label="Раунды партии" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="roundbar"><div></div></div>
-<div class="roundprog"><span id="cycleprog">PPO в цикле —</span><span id="snapshot">Снимок —</span></div><div class="progress" role="progressbar" aria-label="Обучающие партии цикла" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="gamebar"><div></div></div>
 </div>
-<aside class="panel"><div class="panelhead"><h2>Государства и экономика</h2><small id="landcount">—</small></div><div id="nations"><p class="muted">Данные появятся вместе с картой.</p></div><details id="intelPanel"><summary>Входные признаки нейросети</summary><small id="intelInfo">Ожидание данных</small><div class="tablewrap"><table><thead id="intelHead"></thead><tbody id="intelBody"></tbody></table></div></details></aside>
-</section>
-<section class="lower">
-<div class="panel"><h2>Дуэли с лучшей моделью</h2><div class="chart-legend"><span style="--color:#9ee3a8">Победы кандидата по территории, %</span><span style="--color:#e3ba70">Доля территории кандидата, %</span></div><div class="chart"><canvas id="duelchart" aria-label="Победы и доля территории по циклам"></canvas></div></div>
-<div class="panel"><h2>Оценка игры против Grandmaster</h2><div class="chart-legend"><span style="--color:#9ee3a8">Кандидат</span><span style="--color:#76bbd2">Чемпион до цикла</span></div><div class="chart"><canvas id="scorechart" aria-label="Сравнение моделей по оценке против Grandmaster"></canvas></div></div>
-</section>
-<section class="panel" style="margin-bottom:16px"><div class="panelhead"><h2>Постоянный контрольный тест</h2><small id="benchId">Ожидание первой проверки</small></div>
-<p class="muted" id="benchVerdict">Одни и те же карты против Grandmaster; отдельный тест от новых проверочных карт.</p>
-<div class="lower" style="margin-bottom:10px">
-<div><h3>Сила против Grandmaster</h3><div class="chart-legend"><span style="--color:#9ee3a8">Оценка игры</span><span style="--color:#e3ba70">Допустимый минимум</span></div><div class="chart"><canvas id="benchGameChart"></canvas></div></div>
-<div><h3>Качество развития</h3><div class="chart-legend"><span style="--color:#9ee3a8">Все государства</span><span style="--color:#76bbd2">Выжившие</span><span style="--color:#e3ba70">Допустимый минимум</span></div><div class="chart"><canvas id="benchQualityChart"></canvas></div></div>
-</div><div class="tablewrap"><table><thead><tr><th>Метрика</th><th>Общая</th><th>Выжившие</th><th>Исторический рекорд</th><th>Допустимый минимум</th></tr></thead><tbody id="benchMetrics"></tbody></table></div>
-<h3 style="margin-top:16px">Отдельные лучшие модели</h3><div class="tablewrap"><table><thead><tr><th>Категория</th><th>Оценка</th><th>Выживаемость</th><th>Качество</th><th>Хеш модели</th><th>Играть</th></tr></thead><tbody id="benchRecords"></tbody></table></div></section>
-<section id="diagnosticsPanel" class="panel history" hidden>
-<div class="panelhead"><h2>Диагностика обучения</h2><label>Запуск <select id="diagnosticsRun" aria-label="Запуск обучения"></select></label></div>
-<div class="lower" style="margin-top:0">
-<div><h3>Энтропия политики</h3><div class="chart-legend"><span style="--color:#9ee3a8">Нормированная энтропия, %</span></div><div class="chart"><canvas id="entropyChart"></canvas></div></div>
-<div><h3>Объяснённая дисперсия критика</h3><div class="chart-legend"><span style="--color:#76bbd2">1 — идеально, 0 — как среднее</span></div><div class="chart"><canvas id="criticChart"></canvas></div></div>
-<div><h3>Ошибка критика (MAE)</h3><div class="chart-legend"><span style="--color:#e3ba70">Средняя абсолютная ошибка оценки возврата</span></div><div class="chart"><canvas id="criticErrorChart"></canvas></div></div>
-</div>
-<h3 style="margin-top:16px">Сохранённые валидации</h3><div class="tablewrap"><table><thead><tr><th>После партий</th><th>Модель</th><th>Матчей</th><th>Победы</th><th>Развитие</th><th>Выживаемость</th></tr></thead><tbody id="validationRows"></tbody></table></div>
-<h3 style="margin-top:16px">Эффективность по картам и государствам</h3><p class="muted" id="scenarioSource"></p>
-<div class="tablewrap"><table><thead><tr><th>Карта</th><th>Государств</th><th>Матчей</th><th>Победы</th><th>Территория</th><th>Развитие</th><th>Выживаемость</th><th>Размещение</th></tr></thead><tbody id="scenarioRows"></tbody></table></div>
-</section>
-<section class="panel history"><div class="panelhead"><h2>Последние циклы</h2><small id="champion">Лучшая модель: —</small></div><div class="tablewrap"><table><thead><tr><th>Завершение</th><th>Партий PPO всего</th><th>Победы / поражения / ничьи по территории</th><th>Территория кандидата</th><th>Качество развития</th><th>Фермы / земля</th><th>Укреплённая граница</th><th>Ферм / башен за 100 раундов</th><th>Скорость PPO/ч</th><th>Результат</th></tr></thead><tbody id="history"><tr><td colspan="10" class="muted">Завершённых циклов пока нет.</td></tr></tbody></table></div></section>
 <footer><span>Локальный монитор · пауза просмотра карты не останавливает обучение.</span><span id="lastupdate">Ожидание данных</span></footer>
 </main>
 <script>
@@ -185,6 +248,20 @@ const color=i=>i>=0&&i<palette.length?palette[i]:'#82908c';
 const roles=['Grandmaster','Обучаемая сеть','Замороженная сеть','Учитель','Кандидат','Лучшая сеть'];
 const stages=['Разогрев PPO против Grandmaster','PPO · самообучение','Валидация','Проверка кандидата','Случайная сеть','Проверка лучшей сети','Прямая дуэль','Контрольный тест кандидата','Контрольный тест чемпиона','Повторная проверка архивной модели','Лига · нейросеть против нейросети'];
 let view=null,data=null,paused=false,zoom=1,pan={x:0,y:0},mapKey='',lastMapStamp='',historyDrawKey=null,staticDrawKey=null,geometry=null,drag=null,requesting=false;
+let activeTab='overview',workerDrawKey='',evalDrawKey='';
+function switchTab(name){
+ if(!['overview','results','diagnostics','play','settings'].includes(name))return;
+ activeTab=name;
+ for(const el of document.querySelectorAll('.tab-page'))el.hidden=el.id!=='tab-'+name;
+ for(const b of document.querySelectorAll('[data-tab]')){const active=b.dataset.tab===name;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active))}
+ if(data){
+   if(name==='overview')drawMap();
+   if(name==='results')charts();
+   if(name==='diagnostics')renderDiagnostics(data,true);
+ }
+ refresh();
+}
+for(const button of document.querySelectorAll('[data-tab]'))button.addEventListener('click',()=>switchTab(button.dataset.tab));
 function set(id,v){$(id).textContent=v}
 function bar(id,n){const p=Math.max(0,Math.min(100,Number(n)||0));$(id).firstElementChild.style.width=p+'%';$(id).setAttribute('aria-valuenow',String(Math.round(p)))}
 function canvasSize(canvas){const r=canvas.getBoundingClientRect(),d=Math.min(window.devicePixelRatio||1,2),w=Math.max(1,r.width),h=Math.max(1,r.height);if(canvas.width!==Math.round(w*d)||canvas.height!==Math.round(h*d)){canvas.width=Math.round(w*d);canvas.height=Math.round(h*d)}const c=canvas.getContext('2d');c.setTransform(d,0,0,d,0,0);return {c,w,h}}
@@ -224,9 +301,10 @@ function drawChart(id,rows,series,percent){
  for(const i of ticks){const value=xmax===xmin?xmin:xmin+(xmax-xmin)*i/(ticks.length-1);const text=num(Math.round(value));const x=xmax===xmin?p.l+iw/2:p.l+iw*i/(ticks.length-1);const half=c.measureText(text).width/2;c.fillText(text,Math.max(half+2,Math.min(w-half-2,x)),h-9)}
  for(const s of series){c.strokeStyle=s.color;c.fillStyle=s.color;c.lineWidth=2;c.beginPath();let started=false;rows.forEach((row,i)=>{const v=s.get(row);if(!Number.isFinite(v)){started=false;return}const x=px(i),y=py(v);started?c.lineTo(x,y):c.moveTo(x,y);started=true});c.stroke();rows.forEach((row,i)=>{const v=s.get(row);if(!Number.isFinite(v))return;c.beginPath();c.arc(px(i),py(v),rows.length>30?1.7:3,0,Math.PI*2);c.fill()})}
 }
-function charts(){const rows=data?.history||[];drawChart('duelchart',rows,[{color:'#9ee3a8',get:r=>r.duel_wins/(r.duel_wins+r.duel_losses+r.duel_ties)*100},{color:'#e3ba70',get:r=>scale(r.duel_candidate_territory)}],true);drawChart('scorechart',rows,[{color:'#9ee3a8',get:r=>r.candidate_vs_grandmaster},{color:'#76bbd2',get:r=>r.champion_vs_grandmaster}],false);const fixed=rows.filter(r=>r.benchmark_id===data?.benchmark?.id&&r.fixed_candidate);drawChart('benchGameChart',fixed,[{color:'#9ee3a8',get:r=>r.fixed_candidate.game},{color:'#e3ba70',get:r=>r.fixed_floors?.game}],false);drawChart('benchQualityChart',fixed,[{color:'#9ee3a8',get:r=>scale(r.fixed_candidate.quality)},{color:'#76bbd2',get:r=>r.fixed_candidate.survivor_quality==null?NaN:r.fixed_candidate.survivor_quality*100},{color:'#e3ba70',get:r=>scale(r.fixed_floors?.quality)}],true)}
+function charts(){if(activeTab!=='results')return;const rows=data?.history||[];drawChart('duelchart',rows,[{color:'#9ee3a8',get:r=>r.duel_wins/(r.duel_wins+r.duel_losses+r.duel_ties)*100},{color:'#e3ba70',get:r=>scale(r.duel_candidate_territory)}],true);drawChart('scorechart',rows,[{color:'#9ee3a8',get:r=>r.candidate_vs_grandmaster},{color:'#76bbd2',get:r=>r.champion_vs_grandmaster}],false);const fixed=rows.filter(r=>r.benchmark_id===data?.benchmark?.id&&r.fixed_candidate);drawChart('benchGameChart',fixed,[{color:'#9ee3a8',get:r=>r.fixed_candidate.game},{color:'#e3ba70',get:r=>r.fixed_floors?.game}],false);drawChart('benchQualityChart',fixed,[{color:'#9ee3a8',get:r=>scale(r.fixed_candidate.quality)},{color:'#76bbd2',get:r=>r.fixed_candidate.survivor_quality==null?NaN:r.fixed_candidate.survivor_quality*100},{color:'#e3ba70',get:r=>scale(r.fixed_floors?.quality)}],true)}
 let diagKey='',diagUserChoice=false;
 function renderDiagnostics(d,force=false){
+ if(activeTab!=='diagnostics')return;
  const runs=d?.diagnostics_runs||[],select=$('diagnosticsRun'),previous=select.value;
  $('diagnosticsPanel').hidden=!runs.length;if(!runs.length)return;
  const key=JSON.stringify(runs);
@@ -264,7 +342,7 @@ function renderLeague(d){
  for(const [sha,v] of Object.entries(l.ratings||{}).sort((a,b)=>b[1].elo-a[1].elo)){
   const r=row(t,[sha.slice(0,12),Math.round(v.elo)+(v.games<30?'*':''),num(v.games),v.wins+' / '+v.losses+' / '+v.ties]);
   const opt=document.createElement('option');opt.value='league:'+sha;opt.textContent='Лига · '+sha.slice(0,12);select.append(opt);
-  const btn=document.createElement('button');btn.textContent='Выбрать';btn.disabled=!!d.play?.playing||!!d.play?.launching;btn.onclick=()=>{select.value=opt.value;$('startPlay').scrollIntoView({behavior:'smooth',block:'center'})};r.insertCell().append(btn);
+  const btn=document.createElement('button');btn.textContent='Выбрать';btn.disabled=!!d.play?.playing||!!d.play?.launching;btn.onclick=()=>{select.value=opt.value;switchTab('play');$('startPlay').scrollIntoView({behavior:'smooth',block:'center'})};r.insertCell().append(btn);
  }
  if([...select.options].some(o=>o.value===old))select.value=old;
 }
@@ -281,7 +359,7 @@ function renderBenchmark(d){
  const list=$('benchRecords');list.replaceChildren();for(const [kind,label] of Object.entries(benchNames)){
   const rec=b.records?.[kind],row=list.insertRow(),option=$('playmodel').querySelector('option[value="'+kind+'"]');if(option)option.disabled=!rec;
   for(const val of [label,rec?Number(rec.score).toFixed(3):'—',pct(rec?.metrics?.survival),pct(rec?.metrics?.quality),rec?.sha256?.slice(0,12)||'—'])row.insertCell().textContent=val;
-  const btn=document.createElement('button');btn.textContent='Выбрать';btn.disabled=!rec||!!d.play?.playing||!!d.play?.launching;btn.onclick=()=>{$('playmodel').value=kind;$('startPlay').scrollIntoView({behavior:'smooth',block:'center'})};row.insertCell().append(btn);
+  const btn=document.createElement('button');btn.textContent='Выбрать';btn.disabled=!rec||!!d.play?.playing||!!d.play?.launching;btn.onclick=()=>{$('playmodel').value=kind;switchTab('play');$('startPlay').scrollIntoView({behavior:'smooth',block:'center'})};row.insertCell().append(btn);
  }
 }
 function nations(v){
@@ -313,14 +391,53 @@ function renderIntel(intel){
 $('intelPanel').addEventListener('toggle',()=>{if($('intelPanel').open)renderIntel(data?.live?.intelligence)});
 function history(rows){const el=$('history');el.replaceChildren();if(!rows.length){let r=el.insertRow(),c=r.insertCell();c.colSpan=10;c.className='muted';c.textContent='Завершённых циклов пока нет.';return}
  for(const h of rows.slice(-12).reverse()){const row=el.insertRow();const cells=[new Date(h.time).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}),num(h.total_ppo_games),[h.duel_wins,h.duel_losses,h.duel_ties].map(num).join(' / '),pct(h.duel_candidate_territory),pct(h.candidate_quality),pct(h.candidate_farm_density),pct(h.candidate_fortified_border),num(h.candidate_farms_built)+' / '+num(h.candidate_towers_built),num(h.performance?.effective_games_per_hour),h.experiment?(h.candidate_passed?'Эксперимент прошёл':'Эксперимент отклонён'):h.promoted?'Новая лучшая модель':h.league_rollback?'Откат ветки':h.league_branch?(h.league_improved?'Рекорд ветки':'Продолжение ветки')+' · '+(benchNames[h.league_branch]||h.league_branch):h.rollback_sha256?'Откат рабочей модели':h.fixed_pass===false?'Не прошла контроль':'Оставлена прежняя'];cells.forEach((v,i)=>{const c=row.insertCell();c.textContent=v;if(i===9)c.className=h.promoted?'ok':'no'})}}
+const workerLabels={playing:'Играет',idle:'Ожидает задачу',paused:'Пауза',retrying:'Перезапуск',starting:'Подготовка',slow:'Медленный ход',offline:'Нет свежих данных'};
+function renderWorkers(d){
+ const p=d.parallel||{},select=$('workerSelect'),n=Number.isInteger(p.workers)?p.workers:0,old=select.value||'auto';
+ const states=Array.from({length:n},(_,i)=>{
+  const w=p.worker_states?.find(x=>x.id===i)||{id:i};
+  return {...w,status:!d.parallel_fresh?'offline':p.phase==='paused'?'paused':w.status||(w.job?'playing':'idle')};
+ });
+ if(select.options.length!==n+1){select.replaceChildren(new Option('Автоматически','auto'),...states.map(w=>new Option('Процесс '+(w.id+1),String(w.id))));select.value=old==='auto'||Number(old)<n?old:'auto'}
+ for(const w of states)select.options[w.id+1].textContent='Процесс '+(w.id+1)+' · '+workerLabels[w.status];
+ const key=JSON.stringify([d.selected_worker,states.map(w=>[w.id,w.status,w.job?.id,w.job?.index,w.job?.stage,w.progress?.round,w.attempt,w.restarts])]);
+ if(key!==workerDrawKey){
+  workerDrawKey=key;const grid=$('workerGrid');grid.replaceChildren();
+  for(const w of states){
+   const b=document.createElement('button');b.type='button';b.className='worker-card '+w.status+(w.id===d.selected_worker?' selected':'');b.setAttribute('aria-pressed',String(w.id===d.selected_worker));
+   const title=document.createElement('strong');title.textContent='Процесс '+(w.id+1);
+   const state=document.createElement('span');state.className='worker-state';const dot=document.createElement('i');dot.className='dot';state.append(dot,workerLabels[w.status]||w.status);
+   const sub=document.createElement('small');sub.textContent=w.job?(stages[w.job.stage]||'Партия')+' · '+num(w.job.index+1)+(w.progress?.round!=null?' · р. '+num(w.progress.round):''):'Свободен';
+   b.append(title,state,sub);b.onclick=()=>{select.value=String(w.id);refresh()};grid.append(b);
+  }
+ }
+ const job=d.selected_job??states.find(w=>w.id===d.selected_worker)?.job;
+ set('workerInfo',n?(select.value==='auto'?'Авто: ':'')+'процесс '+num((d.selected_worker??0)+1)+' · '+(job?(stages[job.stage]||'Партия')+' '+num(job.index+1):'ожидает задачу'):'Игровой движок');
+}
+function renderSnapshot(d,view,paused){
+ const state=paused?'view_paused':d.snapshot_status||(d.live_fresh?'live':view?'stale':'waiting');
+ const words={live:'В эфире',idle:'Процесс свободен',paused:'Обучение на паузе',waiting:'Ожидание нового снимка',previous:'Предыдущая партия',stale:'Снимок устарел',telemetry_stale:'Телеметрия устарела',background:'Фоновая партия',stopped:'Сохранённый снимок',view_paused:'Просмотр на паузе'};
+ const age=view&&Number.isFinite(view.timestamp_ms)?dur(Math.max(0,(d.now_ms-view.timestamp_ms)/1000)):'';
+ const when=view&&Number.isFinite(view.timestamp_ms)?' · '+time(view.timestamp_ms)+' · '+age+' назад':'';
+ set('snapshot',(words[state]||'Нет снимка')+when);
+ $('snapshot').className='snapshot-tag '+(state==='live'?'live':['stale','previous','telemetry_stale','waiting'].includes(state)?'warning':'');
+ $('mapwrap').classList.toggle('saved',!!view&&state!=='live'&&state!=='view_paused');
+ const empty=$('mapempty');empty.hidden=!!view?.cells?.length;
+ if(!empty.hidden)empty.textContent=state==='idle'?'Процесс свободен. Переключись на активный процесс или выбери «Автоматически».':state==='paused'?'Обучение на паузе.':state==='stopped'?'Нет сохранённого снимка. Запусти обучение.':state==='telemetry_stale'?'Нет свежей телеметрии игрового движка.':'Ожидание снимка текущей партии…';
+}
 function renderParallel(d){
  const p=d.parallel||{},visible=!!(p.backend||['cpu','cuda','auto'].includes(d.config?.backend));
- $('parallelPanel').hidden=!visible;if(!visible)return;
+ $('parallelPanel').hidden=!visible;$('technicalPanel').hidden=!visible;renderWorkers(d);if(!visible)return;
  const phases={startup:'Инициализация',rollout:'Сбор партий',optimization:'Обновление PPO',evaluation:'Контрольные матчи',paused:'Пауза',complete:'Завершено'};
  const fresh=d.parallel_fresh,legacy=!p.telemetry_version,f=p.performance||{},hw=p.hardware||{},g=p.gpu||{},inf=p.inference||{},cfg=d.config||{};
  set('parallelMode','PyTorch · '+String(p.backend||cfg.backend||'—').toUpperCase()+(p.amp?' · AMP':p.tf32?' · TF32':' · FP32')+(p.resource_mode==='intensive'?' · интенсивный':'')+(legacy?' · старый формат':'')+(!fresh?' · сохранено':''));
- set('parallelWorkers',(p.phase==='paused'&&fresh?'Заморожены ':'Активны ')+num(fresh?p.busy:0)+' / '+num(p.active_workers??p.workers)+' из '+num(p.workers)+' процессов');
+ set('parallelWorkers',num(fresh?p.busy:0)+' / '+num(p.active_workers??p.workers));
  set('parallelPhase',fresh?(phases[p.phase]||p.phase):d.running&&d.active_run?(p.phase==='complete'?'Сохранение результатов':'Ожидание свежих данных'):'Обучение не запущено');
+ set('summaryRate',fresh?num(f.recent_rollout_games_per_hour??p.games_per_hour):'—');
+ set('summaryTime',dur(f.active_seconds));
+ set('summaryGPU',fresh&&Number.isFinite(g.utilization)&&(!g.gpu_sample_ms||d.now_ms-g.gpu_sample_ms<7500)?num(g.utilization)+'%':'—');
+ set('summaryVRAM',g.vram_total_mib?'VRAM '+num(g.vram_used_mib)+' / '+num(g.vram_total_mib)+' МиБ':'Нет данных');
+ set('summaryRAM',Number.isFinite(hw.ram_available_mib??p.available_ram_mib)?((hw.ram_available_mib??p.available_ram_mib)/1024).toFixed(1)+' ГиБ':'—');
  set('parallelRate',legacy?'Средняя за цикл: '+num(p.games_per_hour)+' партий/ч':'Сбор (PPO и разогрев): '+num(f.recent_rollout_games_per_hour)+' /ч (окно '+dur(f.rollout_window_seconds)+')');
  set('parallelSamples',legacy?num(p.samples_per_second)+' примеров PPO/с (средняя)':'Сбор примеров: '+num(f.recent_rollout_samples_per_second)+' /с');
  set('parallelEffective',legacy?'':'PPO за время всего цикла: '+num(f.effective_games_per_hour)+' партий/ч');
@@ -345,12 +462,21 @@ function renderParallel(d){
  let cur=0,total=0,label='—';
  if(p.phase==='rollout'){cur=p.rollout_collected;total=p.rollout_target;label='Сбор пакета: '+num(cur)+' / '+num(total)}
  else if(p.optimization_target>0){cur=p.optimization_samples;total=p.optimization_target;label='PPO: '+num(cur)+' / '+num(total)+' примеров (верхняя граница; возможна остановка по KL) · шагов '+num(p.optimization_steps)+' · '+num(p.optimization_samples_per_second)+' примеров/с'}
- else if(p.phase==='evaluation'){cur=p.eval_collected;total=p.eval_target;label=(stages[p.eval_stage]||'Контроль')+': '+num(cur)+' / '+num(total)}
+ else if(p.phase==='evaluation'){cur=p.eval_collected;total=p.eval_target;label='Текущая проверка: '+num(cur)+' / '+num(total)}
  set('parallelWork',label);bar('parbar',total?100*cur/total:0);set('parallelAge',Number.isFinite(d.parallel_age_ms)?'Телеметрия: '+dur(Math.max(0,d.parallel_age_ms/1000))+' назад':'Телеметрия ещё не получена');
- const select=$('workerSelect'),old=Number(select.value)||0;
- if(select.options.length!==p.workers&&p.workers>0){select.replaceChildren();for(let i=0;i<p.workers;i++){const o=document.createElement('option');o.value=i;o.textContent='Процесс '+(i+1);select.append(o)}select.value=Math.min(old,p.workers-1)}
- const job=p.worker_states?.find(w=>w.id===Number(select.value))?.job;
- set('workerInfo',job&&fresh?(stages[job.stage]||'Этап '+job.stage)+' · партия '+(job.index+1):d.live?'Последний снимок выбранного процесса':'У выбранного процесса нет снимка');
+ const checking=fresh&&p.phase==='evaluation',count=p.eval_collected??0,target=p.eval_target??0;
+ set('evalProgress',checking?num(count)+' / '+num(target):'—');bar('evalbar',checking&&target?100*count/target:0);
+ set('evalHint',checking?(p.eval_groups?.length>1?'Параллельные проверки':stages[p.eval_stage]||'Контрольная проверка'):'Пройдено в цикле: '+num(p.evaluation_games??0));
+ const groups=$('evalGroups'),rows=checking?p.eval_groups||[]:[];
+ groups.hidden=rows.length<2;const groupKey=JSON.stringify(rows);
+ if(groupKey!==evalDrawKey){evalDrawKey=groupKey;groups.replaceChildren();
+ if(rows.length>1)for(const g of rows){
+   const el=document.createElement('div');el.className='eval-group';const head=document.createElement('div'),label=document.createElement('span'),count=document.createElement('b');label.textContent=(stages[g.stage]||'Проверка')+(rows.filter(x=>x.stage===g.stage).length>1?' · '+(g.sha256||'').slice(0,6):'');count.textContent=num(g.collected)+' / '+num(g.target);head.append(label,count);
+   const track=document.createElement('div');track.className='progress';const fill=document.createElement('div');fill.style.width=(g.target?Math.min(100,100*g.collected/g.target):0)+'%';track.append(fill);el.append(head,track);groups.append(el);
+ }}
+ set('recoveryInfo',p.worker_stall_seconds==null?'Watchdog: старый тренер':p.worker_stall_seconds?'Watchdog: '+dur(p.worker_stall_seconds)+' без прогресса; повторов '+num(p.worker_restarts??0):'Watchdog: тайм-аут отключён');
+ const details=$('recoveryDetails');details.replaceChildren();for(const w of p.worker_states||[])if(w.last_error){const line=document.createElement('small');line.textContent='Процесс '+(w.id+1)+': '+w.last_error+' (повторов: '+num(w.restarts)+')';details.append(line)}
+
 }
 function renderStorage(d){
  const s=d.storage;$('storagePanel').hidden=!s;if(!s)return;
@@ -366,32 +492,32 @@ function renderStorage(d){
 }
 function render(d){
  if(!d.history)d.history=data?.history||[];data=d;renderParallel(d);renderStorage(d);const s=d.state||{},v=d.live,p=d.progress||{},active=!!d.active_run,par=d.parallel||{};
- const live=d.live_fresh&&active&&!d.play?.paused, phaseName={startup:'Инициализация',rollout:'Сбор партий',optimization:'Обновление PPO',evaluation:'Проверка',paused:'Обучение на паузе',complete:'Сохранение результатов'},status=d.play?.paused&&d.running?'Обучение на паузе':live?'В эфире':d.running?(d.parallel_fresh?(phaseName[par.phase]||'Обучение'):'Ожидание снимка'):'Обучение не запущено';
- $('status').className='status '+(live?'live':d.running?'wait':'');set('statuslabel',status);
- set('statusdetail',d.running?(d.active_run?'Цикл '+(Number(s.completed_cycles||0)+1)+' · '+d.active_run:'Пауза между циклами'):'Последние сохранённые результаты');
+ const live=d.live_fresh&&active&&!d.play?.paused, phaseName={startup:'Инициализация',rollout:'Сбор партий',optimization:'Обновление PPO',evaluation:'Проверка',paused:'Обучение на паузе',complete:'Сохранение результатов'},status=d.play?.paused&&d.running?'Обучение на паузе':d.running?(d.parallel_fresh?(phaseName[par.phase]||'Обучение'):live?'Обучение':'Ожидание телеметрии'):'Обучение не запущено';
+ $('status').className='status '+(d.parallel_fresh&&par.phase!=='paused'||live?'live':d.running?'wait':'');set('statuslabel',status);
+ set('statusdetail',d.running?(d.active_run?'Цикл '+(Number(s.completed_cycles||0)+1)+(d.config?.league?.branch?' · '+(benchNames[d.config.league.branch]||d.config.league.branch):''):'Пауза между циклами'):'Последние сохранённые результаты');
  const parallel=!!par.backend,currentGames=active?(parallel?(p.ppo_games||0):Math.max(p.ppo_games||0,v?.ppo_games||0)):0,currentSamples=active?(parallel?(p.ppo_samples||0):Math.max(p.ppo_samples||0,v?.ppo_samples||0)):0;
  set('games',num((s.ppo_games||0)+currentGames));set('gamesdetail',active?(d.running?'В текущем цикле (сохранено): ':'Ожидает восстановления: ')+num(currentGames)+(Number.isFinite(par.performance?.collected_ppo_games)?' · собрано '+num(par.performance.collected_ppo_games):''):'За всё время');
  set('samples',num((s.ppo_samples||0)+currentSamples));set('samplesdetail',active?'В текущем цикле: '+num(currentSamples):'Сохранённые обновления');
- set('cycles',num(s.completed_cycles||0));set('accepted','Принято (последние '+d.history.length+'): '+d.history.filter(x=>x.promoted).length);
- const loss=parallel?par.loss:v?.loss;set('loss',Number.isFinite(loss)?loss.toFixed(4):'—');set('lossdetail','Средние потери политики последнего PPO, не оценка силы');
+ set('evalGames',num(par.evaluation_games));set('evalGamesDetail',active?'Завершено в текущем цикле':'Последний цикл');set('cycles',num(s.completed_cycles||0));set('accepted','Принято (последние '+d.history.length+'): '+d.history.filter(x=>x.promoted).length);
+ const loss=parallel?par.loss:v?.loss;set('loss','Потери политики: '+(Number.isFinite(loss)?loss.toFixed(4):'—'));set('lossdetail','Средние потери политики последнего PPO, не оценка силы');
  set('champion','Лучшая модель: '+(s.champion_sha256?s.champion_sha256.slice(0,12)+'…':'—'));set('lastupdate','Обновлено: '+time(d.now_ms));
  if(!paused){
   view=v;const key=(d.viewed_run||'')+':'+(d.selected_worker??'java')+':'+(view?.seed??'');if(mapKey!==key){mapKey=key;zoom=1;pan={x:0,y:0}}
-  $('mapempty').hidden=!!view?.cells?.length;if(!view?.cells?.length)$('mapempty').textContent=d.running?'Ожидание снимка выбранного процесса…':'Ожидание снимка. Запусти обучение в отдельном терминале.';
   set('stage',view?(live?'':'Последний снимок · ')+(stages[view.stage]||'Этап '+view.stage):'—');
   set('match',view?'Партия '+num(view.match_index)+' / '+num(view.match_total):'Партия —');
   set('seed',view?'Seed '+view.seed:'Seed —');set('turn',view?'Ход государства '+(view.turn+1):'Ход —');
   set('round',view?'Раунд '+num(view.round)+' / '+num(view.round_limit):'Раунд —');
-  set('decisions','Решений: '+num(view?.decisions)+' · выбор целей: '+num(view?.spatial_decisions)+' · действий: '+num(view?.executed_actions)+' · ошибок: '+num(view?.invalid_actions));set('snapshot',view?'Снимок '+time(view.timestamp_ms)+(live?'':' · сохранённый'):'Снимок —');
+  set('decisions','Решений: '+num(view?.decisions)+' · выбор целей: '+num(view?.spatial_decisions)+' · действий: '+num(view?.executed_actions)+' · ошибок: '+num(view?.invalid_actions));
   bar('roundbar',view?100*view.round/view.round_limit:0);const stamp=key+':'+(view?.timestamp_ms??'none')+':'+(view?.job_id??'');if(stamp!==lastMapStamp){lastMapStamp=stamp;nations(view);renderIntel(view?.intelligence);drawMap()}
  }
- const total=d.config?.games||v?.ppo_total,cycleGames=active?currentGames:(p.ppo_games??v?.ppo_games??0);set('cycleprog','PPO в цикле (сохранено) '+num(cycleGames)+' / '+num(total));bar('gamebar',total?100*cycleGames/total:0);
+ renderSnapshot(d,view,paused);
+ const total=d.config?.games||v?.ppo_total,cycleGames=active?currentGames:(p.ppo_games??v?.ppo_games??0);set('cycleprog',num(cycleGames)+' / '+num(total));set('phaseHint',par.phase==='evaluation'?'Пауза PPO: идут контрольные матчи':par.phase==='optimization'?'Обновление весов':Number.isFinite(par.performance?.collected_ppo_games)?'Собрано '+num(par.performance.collected_ppo_games)+' · сохранено '+num(cycleGames):'Сохранено');bar('gamebar',total?100*cycleGames/total:0);
  const hkey=d.history_revision||JSON.stringify(d.history);if(hkey!==historyDrawKey){historyDrawKey=hkey;history(d.history);charts()}const skey=JSON.stringify([hkey,d.benchmark,d.league,d.config?.league,d.active_run,!!d.play?.playing,!!d.play?.launching]);if(skey!==staticDrawKey){staticDrawKey=skey;renderBenchmark(d);renderLeague(d);charts()}renderPlay(d.play||{});renderProfile(d);renderDiagnostics(d);
 }
-async function refresh(){if(document.hidden||requesting)return;requesting=true;const wanted=$('workerSelect').value;try{const r=await fetch('/api/status?worker='+encodeURIComponent(wanted)+'&history_rev='+encodeURIComponent(data?.history_revision||''),{cache:'no-store',signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error('HTTP '+r.status);const next=await r.json();if(wanted===$('workerSelect').value)render(next)}catch(e){$('status').className='status wait';set('statuslabel','Нет связи');set('statusdetail','Локальный монитор недоступен. Последние данные сохранены на экране.')}finally{requesting=false}}
+async function refresh(){if(document.hidden||requesting)return;requesting=true;const wanted=$('workerSelect').value;try{const r=await fetch('/api/status?worker='+encodeURIComponent(wanted)+'&preferred='+encodeURIComponent(data?.selected_worker??-1)+'&observe='+(activeTab==='overview'&&!paused?'1':'0')+'&history_rev='+encodeURIComponent(data?.history_revision||''),{cache:'no-store',signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error('HTTP '+r.status);const next=await r.json();if(wanted===$('workerSelect').value)render(next)}catch(e){$('status').className='status wait';set('statuslabel','Нет связи');set('statusdetail','Локальный монитор недоступен. Последние данные сохранены на экране.');$('snapshot').className='snapshot-tag warning';set('snapshot','Нет связи'+(view?.timestamp_ms?' · последний снимок '+time(view.timestamp_ms):''))}finally{requesting=false}}
 $('workerSelect').onchange=()=>refresh();
-$('exportReport').addEventListener('click',()=>{$('exportReport').href='/api/export?worker='+encodeURIComponent($('workerSelect').value)});
-$('freeze').onclick=()=>{paused=!paused;$('freeze').textContent=paused?'Продолжить просмотр':'Пауза просмотра';$('freeze').setAttribute('aria-pressed',String(paused));if(!paused&&data)render(data)};
+$('exportReport').addEventListener('click',()=>{$('exportReport').href='/api/export?worker='+encodeURIComponent($('workerSelect').value)+'&preferred='+encodeURIComponent(data?.selected_worker??-1)});
+$('freeze').onclick=()=>{paused=!paused;$('freeze').textContent=paused?'Продолжить просмотр':'Пауза просмотра';$('freeze').setAttribute('aria-pressed',String(paused));if(data)render(data);if(!paused)refresh()};
 $('reset').onclick=()=>{zoom=1;pan={x:0,y:0};drawMap()};
 const map=$('map');map.addEventListener('wheel',e=>{e.preventDefault();zoom=Math.max(.75,Math.min(8,zoom*Math.exp(-e.deltaY*.0015)));drawMap()},{passive:false});
 map.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY};map.setPointerCapture(e.pointerId);map.classList.add('drag')});

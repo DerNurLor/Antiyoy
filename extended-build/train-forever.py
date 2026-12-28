@@ -537,7 +537,7 @@ def train(args):
                 "rounds": settings["rounds"], "validation_games": settings["validation"], "test_games": settings["test"],
                 "large_maps": any(x>=9 for x in settings["maps"]), "profile": settings,"base_profile":base_profile,
                 "league":league_config,"benchmark_id":suite,"benchmark_archive":archives,"experiment":experiment,"experiment_focus":focus,
-                "architecture":formats.details(run/"start-policy.bin"),"backend":args.backend,"workers":args.workers,"minibatch":args.minibatch,"epochs":args.epochs,"worker_heap":args.worker_heap,"rollout_games":args.rollout_games,"async_rollout":args.async_rollout,"rollout_max_mib":args.rollout_max_mib,"resource_mode":args.resource_mode,"auto_worker_cap":args.auto_worker_cap,"ram_reserve_mib":args.ram_reserve_mib,"inference_batch":args.inference_batch,"inference_wait_ms":args.inference_wait_ms,"tf32":args.tf32})
+                "architecture":formats.details(run/"start-policy.bin"),"backend":args.backend,"workers":args.workers,"minibatch":args.minibatch,"epochs":args.epochs,"worker_heap":args.worker_heap,"worker_stall_seconds":args.worker_stall_seconds,"rollout_games":args.rollout_games,"async_rollout":args.async_rollout,"rollout_max_mib":args.rollout_max_mib,"resource_mode":args.resource_mode,"auto_worker_cap":args.auto_worker_cap,"ram_reserve_mib":args.ram_reserve_mib,"inference_batch":args.inference_batch,"inference_wait_ms":args.inference_wait_ms,"tf32":args.tf32})
             state["active"] = name
             save_json(statefile, state)
             env = os.environ.copy()
@@ -556,7 +556,7 @@ def train(args):
                 cmd = ["bash", str(HERE / "train-neural.sh"), str(REPO), str(run)]
             else:
                 cmd=[sys.executable,str(HERE/"parallel-trainer.py"),"--run",str(run),"--backend",args.backend,
-                     "--workers",str(args.workers),"--worker-heap",args.worker_heap,"--inference",args.inference,"--rollout-games",str(args.rollout_games),
+                     "--workers",str(args.workers),"--worker-heap",args.worker_heap,"--worker-stall-seconds",str(args.worker_stall_seconds),"--inference",args.inference,"--rollout-games",str(args.rollout_games),
                      "--resource-mode",args.resource_mode,"--auto-worker-cap",str(args.auto_worker_cap),"--ram-reserve-mib",str(args.ram_reserve_mib),
                      "--rollout-max-mib",str(args.rollout_max_mib),"--inference-batch",str(args.inference_batch),"--inference-wait-ms",str(args.inference_wait_ms),
                      "--minibatch",str(args.minibatch),"--epochs",str(args.epochs),"--gradle",args.gradle,"--max-minutes",str(args.max_minutes)]
@@ -606,6 +606,7 @@ def main():
     parser.add_argument("--backend",choices=("java","auto","cuda","cpu"),default="java",help="legacy Java or parallel PyTorch (auto selects CUDA if available)")
     parser.add_argument("--workers",type=int,default=0,help="parallel game JVMs; 0 = automatic CPU/RAM sizing")
     parser.add_argument("--worker-heap",default="768m",help="per-worker JVM heap, e.g. 768m")
+    parser.add_argument("--worker-stall-seconds",type=int,default=300,help="retry a match after this many seconds without engine progress; 0 disables the timeout")
     parser.add_argument("--async-rollout",action=argparse.BooleanOptionalAction,default=True,help="bounded version-checked rollout lookahead (PyTorch)")
     parser.add_argument("--rollout-games",type=int,choices=resources.ROLLOUT_CHOICES,default=8,help="games per immutable PPO rollout packet")
     parser.add_argument("--rollout-max-mib",type=int,default=4096,help="soft maximum temporary rollout data, MiB")
@@ -645,6 +646,7 @@ def main():
     import re
     match=re.fullmatch(r"(\d+)([mMgG])",args.worker_heap)
     worker_mib=int(match[1])*(1024 if match[2].lower()=="g" else 1) if match else 0
+    if args.worker_stall_seconds!=0 and not 30<=args.worker_stall_seconds<=3600:parser.error("worker stall timeout must be 0 or 30–3600 seconds")
     if not 0<=args.workers<=16 or not 256<=worker_mib<=4096 or not 32<=args.minibatch<=16384 or not 1<=args.epochs<=10:
         parser.error("invalid parallel worker or optimizer settings")
     if not 0<=args.auto_worker_cap<=16 or not 512<=args.ram_reserve_mib<=16384 or not 128<=args.rollout_max_mib<=32768 or not 0<=args.inference_batch<=64 or not 0<=args.inference_wait_ms<=10:

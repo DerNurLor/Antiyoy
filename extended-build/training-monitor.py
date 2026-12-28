@@ -153,7 +153,7 @@ def training_diagnostics(root, active):
     return out
 
 
-def status(root, worker=0, history_rev=None, observe=True):
+def status(root, worker=0, history_rev=None, observe=True, preferred=None):
     now = int(time.time() * 1000)
     state = read_json(root / "state.json", {})
     rev=revision(root/'history.jsonl');history=latest_history(root)
@@ -164,7 +164,7 @@ def status(root, worker=0, history_rev=None, observe=True):
     progress = read_json(run / "progress.json", {}) if run else {}
     config = read_json(run / "config.json", {}) if run else {}
     parallel=read_json(run/"parallel.json",{}) if run else {}
-    parallel_age=None;parallel_fresh=False;selected_worker=None;job=None;live=None
+    parallel_age=None;parallel_fresh=False;selected_worker=None;job=None;live=None;worker_auto=worker=="auto"
     is_parallel=bool(parallel or config.get('backend') in ('cpu','cuda','auto'))
     if is_parallel and run:
         stamp=parallel.get('timestamp_ms')
@@ -176,16 +176,24 @@ def status(root, worker=0, history_rev=None, observe=True):
         n=parallel.get('workers',0)
         n=n if type(n) is int and 0<=n<=16 else 0
         if n:
-            selected_worker=min(max(0,worker if type(worker) is int else 0),n-1)
+            states={x.get("id"):x for x in parallel.get("worker_states",[]) if type(x.get("id")) is int and 0<=x["id"]<n}
+            valid_preferred=type(preferred) is int and 0<=preferred<n
+            if worker_auto:
+                busy=[i for i,x in states.items() if x.get("job")]
+                playing=[i for i in busy if states[i].get("status") not in ("retrying","starting","slow")]
+                choices=playing or busy
+                selected_worker=preferred if valid_preferred and preferred in choices else min(choices) if choices else preferred if valid_preferred else 0
+            else:
+                selected_worker=min(max(0,worker if type(worker) is int else 0),n-1)
+            job=states.get(selected_worker,{}).get("job")
             path=run/'workers'/str(selected_worker)
-            if observe and running and active and path.is_dir():
+            if observe and running and active and path.is_dir() and (job or not parallel.get("worker_states")):
                 try:(path/'.monitor-heartbeat').touch()
                 except OSError:pass
             live=read_json(path/'live.json',limit=16*1024*1024)
             if live and live.get('cells'):
                 live=dict(live,worker=selected_worker,ppo_games=progress.get('ppo_games',0),ppo_samples=progress.get('ppo_samples',0),loss=parallel.get('loss'))
             else:live=None
-            job=next((x.get('job') for x in parallel.get('worker_states',[]) if x.get('id')==selected_worker),None)
         # Old trainers consume the global heartbeat, new workers only the selected one.
         if observe and not parallel.get('telemetry_version') and running and active:
             try:(root/'.monitor-heartbeat').touch()
@@ -195,22 +203,41 @@ def status(root, worker=0, history_rev=None, observe=True):
         if observe and running and active:
             try:(root/'.monitor-heartbeat').touch()
             except OSError:pass
-    actual_live = bool(running and active and live and type(live.get("timestamp_ms")) is int
-                       and -1000 <= now - live["timestamp_ms"] <= 5000)
+    snapshot_age=max(0,now-live["timestamp_ms"]) if live and type(live.get("timestamp_ms")) is int else None
+    job_matches=bool(live and (not is_parallel or job and live.get("stage")==job.get("stage")
+                and live.get("match_index")==job.get("index",-1)+1
+                and (not live.get("job_id") or str(live["job_id"])==str(job.get("id")))))
+    actual_live=bool(running and active and snapshot_age is not None and -1000<=now-live["timestamp_ms"]<=5000 and job_matches)
     if is_parallel:
-        actual_live=bool(actual_live and parallel_fresh and parallel.get('phase') in ('rollout','evaluation') and job
-                         and live.get('stage')==job.get('stage') and live.get('match_index')==job.get('index',-1)+1
-                         and (not live.get('job_id') or str(live['job_id'])==str(job.get('id'))))
+        actual_live=bool(actual_live and parallel_fresh and parallel.get("phase") in ("rollout","evaluation"))
+    if not running or not active:snapshot_status="stopped"
+    elif is_parallel and parallel.get("phase")=="paused":snapshot_status="paused"
+    elif is_parallel and not parallel_fresh:snapshot_status="telemetry_stale"
+    elif is_parallel and not job:snapshot_status="idle"
+    elif not live:snapshot_status="waiting"
+    elif not job_matches:snapshot_status="previous"
+    elif actual_live:snapshot_status="live"
+    elif is_parallel and parallel.get("phase")=="optimization":snapshot_status="background"
+    else:snapshot_status="stale"
     try: profile=profiles.load(root);profile_error=None
     except (ValueError,OSError) as exc:profile=profiles.preset();profile_error=str(exc)
     suite=state.get("benchmark_id")
     bench=read_json(root/"benchmarks"/suite/"index.json",{}) if benchmark.valid_id(suite) else {}
     league_suite=config.get("benchmark_id") if config.get("league") else suite
     league_data=read_json(root/"leagues"/league_suite/"index.json",{},limit=16*1024*1024) if benchmark.valid_id(league_suite) else {}
-    d=dict(diagnostics_runs=training_diagnostics(root,name),storage=storage_status(root),league=league_data,parallel=parallel,parallel_fresh=parallel_fresh,parallel_age_ms=parallel_age,selected_worker=selected_worker,benchmark=bench,profile=profile,profile_error=profile_error,presets={name:profiles.preset(name) for name in profiles.WEIGHTS},now_ms=now, running=running, live_fresh=actual_live, state=state,
+    d=dict(diagnostics_runs=training_diagnostics(root,name),storage=storage_status(root),league=league_data,parallel=parallel,parallel_fresh=parallel_fresh,parallel_age_ms=parallel_age,selected_worker=selected_worker,worker_auto=worker_auto,selected_job=job,snapshot_status=snapshot_status,snapshot_age_ms=snapshot_age,snapshot_job_matches=job_matches,benchmark=bench,profile=profile,profile_error=profile_error,presets={name:profiles.preset(name) for name in profiles.WEIGHTS},now_ms=now, running=running, live_fresh=actual_live, state=state,
                 active_run=active, viewed_run=name, config=config, progress=progress,live=live,history_revision=rev)
     if history_rev!=rev:d['history']=history
     return d
+
+def observer_query(query):
+    q=parse_qs(query)
+    value=q.get("worker",["auto"])[0]
+    try:worker="auto" if value=="auto" else int(value)
+    except ValueError:worker="auto"
+    try:preferred=int(q.get("preferred",["-1"])[0])
+    except ValueError:preferred=None
+    return worker,preferred
 
 def server(root, port):
     root.mkdir(parents=True, exist_ok=True)
@@ -248,16 +275,14 @@ def server(root, port):
             if path=="/":
                 self.reply(html,"text/html; charset=utf-8")
             elif path=="/api/status":
-                try:worker=int(parse_qs(url.query).get("worker",["0"])[0])
-                except ValueError:worker=0
-                d=status(root,worker,parse_qs(url.query).get("history_rev",[None])[0]);d["play"]=ctl.state();self.json_reply(d)
+                worker,preferred=observer_query(url.query)
+                d=status(root,worker,parse_qs(url.query).get("history_rev",[None])[0],observe=parse_qs(url.query).get("observe",["1"])[0]!="0",preferred=preferred);d["play"]=ctl.state();self.json_reply(d)
             elif path=="/api/export":
-                try:worker=int(parse_qs(url.query).get("worker",["0"])[0])
-                except ValueError:worker=0
+                worker,preferred=observer_query(url.query)
                 # A large history spills to a temporary file instead of growing RAM.
                 with tempfile.SpooledTemporaryFile(max_size=2*1024*1024, mode="w+b") as output:
                     try:
-                        monitor_export.write_report(output,root,status(root,worker,observe=False),ctl.state())
+                        monitor_export.write_report(output,root,status(root,worker,observe=False,preferred=preferred),ctl.state())
                         size=output.tell();output.seek(0)
                     except (OSError,ValueError,RecursionError):
                         self.json_reply({"error":"Не удалось сформировать диагностический отчёт"},500)
