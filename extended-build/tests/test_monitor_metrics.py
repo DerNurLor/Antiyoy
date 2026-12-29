@@ -8,7 +8,7 @@ import tempfile
 import time
 HERE=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(HERE))
-from monitor_metrics import CycleMetrics
+from monitor_metrics import CycleMetrics,CPUUsage
 spec=importlib.util.spec_from_file_location('monitor',HERE/'training-monitor.py')
 monitor=importlib.util.module_from_spec(spec);spec.loader.exec_module(monitor)
 
@@ -26,6 +26,53 @@ def counters():
     m.switch('rollout');now[0]=580.;m.result(1,200);e=m.snapshot()
     assert e['effective_games_per_hour']<d['effective_games_per_hour'] and e['collected_ppo_games']==3
     print('MONOTONIC PHASE RATES, PAUSE, ROLLOUT AND EVAL COUNTS PASS')
+
+def cpu():
+    with tempfile.TemporaryDirectory() as t:
+        root=Path(t);stat=root/"stat";proc=root/"proc";proc.mkdir()
+        def put(pid,tick,start=100):
+            d=proc/str(pid);d.mkdir(exist_ok=True)
+            fields=["S"]+["0"]*49;fields[11]=str(tick);fields[19]=str(start)
+            (d/"stat").write_text(f"{pid} (task with ) spaces) "+" ".join(fields))
+        stat.write_text("cpu 100 0 0 100 0 0 0 0\ncpu0 60 0 0 40 0 0 0 0\ncpu1 40 0 0 60 0 0 0 0\n")
+        put(12,10);put(13,20);sample=CPUUsage(stat,proc)
+        assert sample.sample(12,[13])["cpu_percent"] is None
+        stat.write_text("cpu 220 0 0 180 0 0 0 0\ncpu0 140 0 0 60 0 0 0 0\ncpu1 80 0 0 120 0 0 0 0\n")
+        put(12,30);put(13,90);a=sample.sample(12,[13])
+        assert a["cpu_percent"]==60 and [x["percent"] for x in a["cpu_threads"]]==[80,40]
+        assert a["cpu_training_percent"]==45 and a["cpu_engine_percent"]==35 and a["cpu_trainer_percent"]==10
+        assert a["cpu_training_cores"]==.9 and a["cpu_processes"]["13"]==70
+        stat.write_text("cpu 320 0 0 280 0 0 0 0\ncpu0 190 0 0 110 0 0 0 0\ncpu1 130 0 0 170 0 0 0 0\n")
+        put(12,40);put(13,999,101);b=sample.sample(12,[13])
+        assert b["cpu_sample_partial"] and b["cpu_training_percent"]==5 and "13" not in b["cpu_processes"]
+    print("CPU TICK DELTAS, PER-THREAD, PROCESS SHARE AND PID REUSE PASS")
+
+def http_resources():
+    import threading
+    from urllib.request import urlopen,Request
+    from urllib.error import HTTPError
+    with tempfile.TemporaryDirectory() as t:
+        root=Path(t)
+        with monitor.server(root,0) as srv:
+            thread=threading.Thread(target=srv.serve_forever,daemon=True);thread.start()
+            base=f"http://127.0.0.1:{srv.server_port}"
+            try:
+                def status():
+                    with urlopen(base+"/api/status") as response:return json.load(response)
+                token=status()["play"]["control_token"]
+                cfg=dict(workers=12,reserve_mib=1024,inference_batch=8)
+                def post(config,token):
+                    q=Request(base+"/api/resources",data=json.dumps({"resources":config}).encode(),headers={"Content-Type":"application/json","X-Antiyoy-Token":token},method="POST")
+                    with urlopen(q) as response:return json.load(response)
+                for config,key,code in [(cfg,"bad",403),(dict(cfg,workers=100),token,400)]:
+                    try:post(config,key)
+                    except HTTPError as exc:assert exc.code==code
+                    else:raise AssertionError("Unsafe resources endpoint")
+                saved=post(cfg,token)["resources"]
+                assert saved==status()["resource_control"] and saved["workers"]==12
+                assert not status()["running"]
+            finally:srv.shutdown();thread.join(timeout=3)
+    print("AUTHENTICATED RESOURCE API, VALIDATION AND PERSISTENCE PASS")
 
 def api():
     def write(path,d):path.write_text(json.dumps(d))
@@ -71,4 +118,4 @@ def api():
         assert 'history' not in monitor.status(root,0,d['history_revision'])
         print('EXACT WORKER, CURRENT JOB, STALENESS AND LARGE HISTORY PASS')
 
-if __name__=='__main__':counters();api()
+if __name__=='__main__':counters();cpu();api();http_resources()

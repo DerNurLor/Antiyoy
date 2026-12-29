@@ -102,4 +102,54 @@ def scheduler():
         assert c.evaluation_cost(7,4)>c.evaluation_cost(7,0)
     print("MIXED EVALUATION GROUPS, COMPLETE COUNTS, PRIORITY AND IMMUTABLE ACTORS PASS")
 
-if __name__=="__main__":watchdog();scheduler()
+class PoolWorker:
+    def __init__(self,index,root,clock,ready=False):
+        self.index=index;self.path=root/str(index);self.path.mkdir(exist_ok=True)
+        for name in ("stop","ready.json"):(self.path/name).unlink(missing_ok=True)
+        self.ready=ready;self.retiring_since=None;self.created=clock[0];self.process=FakeProcess()
+        self.restarts=0;self.job=None;self.closed=False
+    def close(self):
+        assert self.job is None;self.closed=True
+
+def live_resources():
+    with tempfile.TemporaryDirectory() as t:
+        root=Path(t);clock=[10.];memory=[8192]
+        c=object.__new__(mod.Coordinator);c.root=root;c.args=SimpleNamespace(workers=0,resource_mode="intensive",ram_reserve_mib=1024,worker_heap="512m",inference_batch=0)
+        c.control=dict(mod.resources.CONTROL_DEFAULT);c.max_workers=c.default_workers=c.active_workers=2;c.worker_ceiling=4
+        c.guard=mod.resources.MemoryGuard(2,1024);c.tune_levels=[1,2];c.tune_rates={};c.inference=None
+        c.last_resource_check=0.;c.retry_resource_after=0.;c.retired_restarts=0;c.resource_error=None;c.peak_pool=2
+        c.workers=[PoolWorker(i,root,clock,True) for i in range(2)]
+        c.worker_factory=lambda i:PoolWorker(i,root,clock)
+        def control(n):
+            return mod.resources.save_control(root,dict(workers=n,reserve_mib=1024,inference_batch=None))
+        def tick(t):clock[0]=t;c.resource_tick(force=True)
+        with patch.object(mod,"memory_mib",lambda:memory[0]),patch.object(mod.time,"monotonic",lambda:clock[0]):
+            cmd=control(4);tick(10)
+            assert c.control==cmd and len(c.workers)==3 and not c.workers[-1].ready
+            assert not c.can_dispatch(c.workers[-1])
+            write(c.workers[-1].path/"ready.json",{"protocol":2});tick(14)
+            assert len(c.workers)==4 and not c.workers[-1].ready
+            write(c.workers[-1].path/"ready.json",{"protocol":2});tick(15)
+            assert c.peak_pool==4 and all(w.ready for w in c.workers)
+            tail=c.workers[-1];tail.job={"id":"last"};control(1);tick(16)
+            assert c.admission_limit(True)==1 and not (tail.path/"stop").exists()
+            assert tail.job=={"id":"last"} and not c.can_dispatch(c.workers[0],True)
+            # Once the result is accepted, the file must survive reclamation.
+            (tail.path/"42-family.bin").write_bytes(b"accepted");tail.job=None;tick(17)
+            assert (tail.path/"stop").exists() and len(c.workers)==4
+            tail.process.code=0;tick(18)
+            assert tail.closed and (tail.path/"42-family.bin").read_bytes()==b"accepted"
+            for a,b in ((19,20),(21,22)):
+                w=c.workers[-1];tick(a);assert w.retiring_since is not None
+                w.process.code=0;tick(b);assert w.closed
+            assert len(c.workers)==1 and c.can_dispatch(c.workers[0],True)
+            memory[0]=1400;control(4);tick(26)
+            assert len(c.workers)==1 and c.resource_status()["waiting_for_ram"]
+            memory[0]=8192;control(None);tick(30)
+            assert c.max_workers==2 and len(c.workers)==2 and c.tune_levels
+            # A failed new process is isolated; existing training worker remains.
+            w=c.workers[-1];w.process.code=1;tick(31);tick(32)
+            assert len(c.workers)==1 and c.resource_error and c.workers[0].ready
+    print("LIVE POOL GROW, DRAIN, RAM GUARD, AUTO RESTORE AND FAILED SPAWN PASS")
+
+if __name__=="__main__":watchdog();scheduler();live_resources()

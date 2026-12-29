@@ -45,11 +45,57 @@ def system_memory():
     except (OSError,ValueError,KeyError):return {}
 
 class CPUUsage:
-    def __init__(self):self.previous=None
-    def read(self):
+    """Linux jiffy deltas (not load average), with PID start-time protection."""
+    def __init__(self,stat=Path('/proc/stat'),proc=Path('/proc')):
+        self.stat=stat;self.proc=proc;self.previous={};self.processes={};self.last_sample=None
+
+    @staticmethod
+    def totals(line):
+        values=list(map(int,line.split()[1:9]))
+        return sum(values),values[3]+values[4]
+
+    def process_ticks(self,pid):
         try:
-            vals=list(map(int,Path('/proc/stat').read_text().splitlines()[0].split()[1:9]))
-            total=sum(vals);idle=vals[3]+vals[4];old=self.previous;self.previous=(total,idle)
-            if old and total>old[0]:return round(max(0.,min(100.,100*(1-(idle-old[1])/(total-old[0])))),1)
-        except (OSError,ValueError,IndexError):pass
-        return None
+            # comm can contain spaces and parentheses. The final ')' closes it.
+            fields=(self.proc/str(pid)/'stat').read_text().rsplit(')',1)[1].split()
+            return int(fields[19]),int(fields[11])+int(fields[12])
+        except (OSError,ValueError,IndexError):return None
+
+    def sample(self,trainer=None,workers=()):
+        try:
+            current={line.split()[0]:self.totals(line) for line in self.stat.read_text().splitlines()
+                     if line.startswith('cpu ') or (line.startswith('cpu') and line.split()[0][3:].isdigit())}
+            if 'cpu' not in current:raise ValueError('Missing aggregate CPU counter')
+        except (OSError,ValueError,IndexError):return {}
+        old=self.previous;self.previous=current
+        now_time=time.monotonic();interval=round(1000*(now_time-self.last_sample)) if self.last_sample is not None else None;self.last_sample=now_time
+        cpus=sorted((k for k in current if k!='cpu'),key=lambda k:int(k[3:]))
+        def load(key):
+            if key not in old:return None
+            total,idle=current[key];dt=total-old[key][0]
+            return round(max(0.,min(100.,100*(1-(idle-old[key][1])/dt))),1) if dt>0 else None
+        dt=current['cpu'][0]-old.get('cpu',current['cpu'])[0]
+        workers=tuple(workers)
+        ids=set(workers)
+        if trainer is not None:ids.add(trainer)
+        now={pid:self.process_ticks(pid) for pid in ids}
+        previous=self.processes;self.processes=now
+        def used(pid):
+            a=previous.get(pid);b=now.get(pid)
+            return max(0,b[1]-a[1]) if dt>0 and a and b and a[0]==b[0] else None
+        def percent(ticks):
+            return round(max(0.,min(100.,100*ticks/dt)),1) if dt>0 and ticks is not None else None
+        ticks={pid:used(pid) for pid in ids}
+        # Only report observed process intervals. New/retired PIDs can make one
+        # sample partial; never calculate from a recycled PID's lifetime total.
+        engine=sum(ticks[pid] or 0 for pid in workers) if dt>0 else None
+        python=ticks.get(trainer)
+        training=(engine or 0)+(python or 0) if dt>0 and python is not None else None
+        return dict(cpu_percent=load('cpu'),cpu_threads=[dict(id=int(k[3:]),percent=load(k)) for k in cpus],
+                    cpu_logical=len(cpus),cpu_interval_ms=interval,cpu_trainer_percent=percent(python),cpu_engine_percent=percent(engine),
+                    cpu_training_percent=percent(training),cpu_training_cores=round(training*len(cpus)/dt,2) if training is not None and dt>0 else None,
+                    cpu_processes={str(pid):round(100*tick*len(cpus)/dt,1) for pid,tick in ticks.items() if tick is not None and dt>0},
+                    cpu_sample_partial=bool(dt>0 and (any(tick is None for tick in ticks.values()) or set(previous)!=ids)))
+
+    def read(self):
+        return self.sample().get('cpu_percent')

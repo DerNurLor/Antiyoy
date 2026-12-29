@@ -9,6 +9,7 @@ import training_profile as profiles
 import benchmark
 import training_storage
 import monitor_export
+import resource_plan as resources
 import shutil
 import tempfile
 from datetime import datetime, timezone
@@ -225,7 +226,9 @@ def status(root, worker=0, history_rev=None, observe=True, preferred=None):
     bench=read_json(root/"benchmarks"/suite/"index.json",{}) if benchmark.valid_id(suite) else {}
     league_suite=config.get("benchmark_id") if config.get("league") else suite
     league_data=read_json(root/"leagues"/league_suite/"index.json",{},limit=16*1024*1024) if benchmark.valid_id(league_suite) else {}
-    d=dict(diagnostics_runs=training_diagnostics(root,name),storage=storage_status(root),league=league_data,parallel=parallel,parallel_fresh=parallel_fresh,parallel_age_ms=parallel_age,selected_worker=selected_worker,worker_auto=worker_auto,selected_job=job,snapshot_status=snapshot_status,snapshot_age_ms=snapshot_age,snapshot_job_matches=job_matches,benchmark=bench,profile=profile,profile_error=profile_error,presets={name:profiles.preset(name) for name in profiles.WEIGHTS},now_ms=now, running=running, live_fresh=actual_live, state=state,
+    try:resource_control=resources.load_control(root);resource_error=None
+    except (OSError,ValueError) as exc:resource_control=dict(resources.CONTROL_DEFAULT);resource_error=str(exc)
+    d=dict(resource_control=resource_control,resource_error=resource_error,diagnostics_runs=training_diagnostics(root,name),storage=storage_status(root),league=league_data,parallel=parallel,parallel_fresh=parallel_fresh,parallel_age_ms=parallel_age,selected_worker=selected_worker,worker_auto=worker_auto,selected_job=job,snapshot_status=snapshot_status,snapshot_age_ms=snapshot_age,snapshot_job_matches=job_matches,benchmark=bench,profile=profile,profile_error=profile_error,presets={name:profiles.preset(name) for name in profiles.WEIGHTS},now_ms=now, running=running, live_fresh=actual_live, state=state,
                 active_run=active, viewed_run=name, config=config, progress=progress,live=live,history_revision=rev)
     if history_rev!=rev:d['history']=history
     return d
@@ -308,6 +311,9 @@ def server(root, port):
                 if not isinstance(data,dict):raise ValueError("Invalid request")
                 path=urlsplit(self.path).path
                 if path=="/api/profile":profiles.save(root,data.get("profile"))
+                elif path=="/api/resources":
+                    result=resources.save_control(root,data.get("resources"))
+                    self.json_reply({"ok":True,"resources":result});return
                 elif path=="/api/play/pause":ctl.pause()
                 elif path=="/api/play/start":ctl.start(data)
                 elif path=="/api/play/resume":ctl.resume()

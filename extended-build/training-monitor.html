@@ -77,7 +77,7 @@ header{margin-bottom:18px}h1{font-size:clamp(23px,3vw,30px);letter-spacing:-.04e
 .stat{padding:16px 18px}.stat strong{font-size:clamp(23px,2.4vw,32px);line-height:1.15;margin:7px 0}
 .stat small{font-size:12px;min-height:0}.stat:nth-child(2) strong{color:var(--blue)}
 .cycle-panel{padding:19px 20px}.cycle-panel h2{font-size:21px}
-.summary-metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:12px 0 18px}
+.summary-metrics{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin:12px 0 18px}
 .summary-metrics>div{background:#12202a;border:1px solid #2c414d;border-radius:9px;padding:12px;min-width:0}
 .summary-metrics small,.summary-metrics span{display:block;color:var(--muted);font-size:12px}
 .summary-metrics strong{display:block;font-size:clamp(16px,1.8vw,23px);line-height:1.3;margin:4px 0;overflow-wrap:anywhere;font-weight:650;font-variant-numeric:tabular-nums}
@@ -97,9 +97,30 @@ header{margin-bottom:18px}h1{font-size:clamp(23px,3vw,30px);letter-spacing:-.04e
 .technical-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.technical-grid>div{border:1px solid #2c414d;background:#13202a;border-radius:9px;padding:14px;min-width:0}
 .technical-grid h3{margin:0 0 10px;font-size:14px;color:var(--fg)}.technical-grid span,.technical-grid small{display:block;overflow-wrap:anywhere;color:var(--muted);padding:5px 0;border-bottom:1px solid #263945;font-size:12px}.technical-grid span:empty{display:none}.technical-grid span:last-child{border-bottom:0}
 #recoveryDetails small{color:var(--warn)}
-@media(max-width:850px){main{padding:16px}.summary-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.summary-metrics>div:last-child{grid-column:span 2}.progress-grid,.technical-grid{grid-template-columns:1fr}.tab{padding:8px 12px}.mapwrap{height:clamp(300px,68vw,480px)}}
+@media(max-width:850px){main{padding:16px}.summary-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.summary-metrics>div:last-child{grid-column:auto}.progress-grid,.technical-grid{grid-template-columns:1fr}.tab{padding:8px 12px}.mapwrap{height:clamp(300px,68vw,480px)}}
 @media(max-width:420px){main{padding:10px}.cycle-panel{padding:13px}.worker-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.summary-metrics>div{padding:9px}.observer-controls select{max-width:180px}}
 
+
+.resource-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.resource-box{background:#13202a;border:1px solid #2c414d;border-radius:9px;padding:14px;min-width:0}
+.resource-box h3{margin:0 0 12px;font-size:14px}
+.cpu-overview{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.cpu-overview>div{border:1px solid #304652;border-radius:8px;padding:10px}.cpu-overview small{display:block;color:var(--muted)}
+.cpu-overview strong{display:block;font-size:25px;line-height:1.2;font-variant-numeric:tabular-nums;margin:4px 0 9px}
+.cpu-overview .progress{height:6px}.cpu-overview>div:nth-child(2) .progress>div{background:var(--blue)}
+.cpu-cores{display:grid;grid-template-columns:repeat(auto-fit,minmax(83px,1fr));gap:6px}
+.cpu-core{padding:7px 8px;background:#1a2934;border-radius:6px;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.cpu-core div:first-child{display:flex;justify-content:space-between;gap:5px;margin-bottom:5px}.cpu-core .progress{height:4px}.cpu-core .progress>div{background:var(--blue)}
+.resource-readout{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;color:var(--muted);font-size:12px;margin:9px 0}
+.resource-readout strong{font-size:20px;color:var(--fg)}.resource-buttons{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.resource-buttons button[aria-pressed=true]{border-color:var(--accent);color:var(--accent);background:#243a32}
+.resource-slider{display:grid;grid-template-columns:36px 1fr 36px;gap:10px;align-items:center}.resource-slider button{padding:7px}
+.resource-slider input{width:100%;accent-color:var(--accent);height:24px}
+.resource-options{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}.resource-options label{display:flex;flex-direction:column;gap:5px;color:var(--muted);font-size:12px}
+.resource-options select{width:100%;min-width:0}
+.resource-note{display:block;color:var(--muted);font-size:12px;margin-top:10px;line-height:1.4}.resource-note.warn{color:var(--warn)}
+@media(max-width:850px){.resource-grid{grid-template-columns:1fr}}
+@media(max-width:420px){.resource-options{grid-template-columns:1fr}.resource-box{padding:11px}}
 </style>
 </head>
 <body>
@@ -125,6 +146,7 @@ header{margin-bottom:18px}h1{font-size:clamp(23px,3vw,30px);letter-spacing:-.04e
 <div><small>Процессы</small><strong id="parallelWorkers">—</strong><span>Активные / доступные</span></div>
 <div><small>Скорость сбора</small><strong id="summaryRate">—</strong><span>Партий/час</span></div>
 <div><small>Время цикла</small><strong id="summaryTime">—</strong><span>Без паузы</span></div>
+<div><small>CPU системы</small><strong id="summaryCPU">—</strong><span id="summaryTrainCPU">—</span></div>
 <div><small>GPU</small><strong id="summaryGPU">—</strong><span id="summaryVRAM">—</span></div>
 <div><small>Оперативная память</small><strong id="summaryRAM">—</strong><span>Доступно</span></div>
 </div>
@@ -134,6 +156,33 @@ header{margin-bottom:18px}h1{font-size:clamp(23px,3vw,30px);letter-spacing:-.04e
 </div>
 <div id="evalGroups" class="evaluation-groups" hidden></div>
 <div class="roundprog"><span id="parallelWork">—</span></div><div class="progress phase-progress" id="parbar" role="progressbar" aria-label="Прогресс текущей фазы" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div></div></div>
+</section>
+<section class="panel" id="resourcePanel" hidden>
+<div class="panelhead"><h2>Ресурсы компьютера</h2><small id="resourceSample">—</small></div>
+<div class="resource-grid">
+ <div class="resource-box">
+  <h3>Процессор</h3>
+  <div class="cpu-overview">
+   <div><small>Весь компьютер</small><strong id="cpuTotal">—</strong><div class="progress" id="cpuTotalBar" role="progressbar" aria-label="CPU всего" aria-valuemin="0" aria-valuemax="100"><div></div></div></div>
+   <div><small>Только обучение</small><strong id="cpuTraining">—</strong><div class="progress" id="cpuTrainingBar" role="progressbar" aria-label="CPU обучения" aria-valuemin="0" aria-valuemax="100"><div></div></div></div>
+  </div>
+  <div class="resource-readout"><span id="cpuEngine">JVM —</span><span id="cpuPython">Python —</span><span id="cpuCoresUsed">—</span></div>
+  <div class="cpu-cores" id="cpuCores" aria-label="Нагрузка логических процессоров"></div>
+  <small class="resource-note" id="cpuPartial" hidden>Оценка частичная: изменился состав процессов.</small>
+ </div>
+ <div class="resource-box">
+  <h3>Управление нагрузкой</h3>
+  <div class="resource-readout"><span>Целевое число процессов</span><strong id="resourceTarget">—</strong></div>
+  <div class="resource-slider"><button id="resourceMinus" aria-label="Уменьшить число процессов">−</button><input id="resourceWorkers" type="range" min="1" max="12" value="1" aria-label="Число игровых процессов"><button id="resourcePlus" aria-label="Увеличить число процессов">+</button></div>
+  <div class="resource-buttons"><button id="resourceAuto" aria-pressed="false">Авто</button><button id="resourceMin" aria-pressed="false">Минимум</button><button id="resourceHalf" aria-pressed="false">Половина</button><button id="resourceMax" aria-pressed="false">Максимум</button></div>
+  <div class="resource-readout"><span id="resourceActual">—</span><span id="resourceLimit">—</span></div>
+  <div class="resource-options">
+   <label>Резерв свободной RAM<select id="resourceReserve"></select></label>
+   <label id="resourceBatchBox">Лимит пакета inference<select id="resourceBatch"></select></label>
+  </div>
+  <small class="resource-note" id="resourceMessage" role="status">Новые процессы запускаются по мере освобождения памяти; текущие партии не прерываются.</small>
+ </div>
+</div>
 </section>
 <section class="top">
 <div class="panel">
@@ -401,7 +450,7 @@ function renderIntel(intel){
 $('intelPanel').addEventListener('toggle',()=>{if($('intelPanel').open)renderIntel(data?.live?.intelligence)});
 function history(rows){const el=$('history');el.replaceChildren();if(!rows.length){let r=el.insertRow(),c=r.insertCell();c.colSpan=10;c.className='muted';c.textContent='Завершённых циклов пока нет.';return}
  for(const h of rows.slice(-12).reverse()){const row=el.insertRow();const cells=[new Date(h.time).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}),num(h.total_ppo_games),[h.duel_wins,h.duel_losses,h.duel_ties].map(num).join(' / '),pct(h.duel_candidate_territory),pct(h.candidate_quality),pct(h.candidate_farm_density),pct(h.candidate_fortified_border),num(h.candidate_farms_built)+' / '+num(h.candidate_towers_built),num(h.performance?.effective_games_per_hour),h.experiment?(h.candidate_passed?'Эксперимент прошёл':'Эксперимент отклонён'):h.promoted?'Новая лучшая модель':h.league_rollback?'Откат ветки':h.league_branch?(h.league_improved?'Рекорд ветки':'Продолжение ветки')+' · '+(benchNames[h.league_branch]||h.league_branch):h.rollback_sha256?'Откат рабочей модели':h.fixed_pass===false?'Не прошла контроль':'Оставлена прежняя'];cells.forEach((v,i)=>{const c=row.insertCell();c.textContent=v;if(i===9)c.className=h.promoted?'ok':'no'})}}
-const workerLabels={playing:'Играет',idle:'Ожидает задачу',paused:'Пауза',retrying:'Перезапуск',starting:'Подготовка',slow:'Медленный ход',offline:'Нет свежих данных'};
+const workerLabels={playing:'Играет',idle:'Ожидает задачу',paused:'Пауза',retrying:'Перезапуск',starting:'Подготовка',retiring:'Остановка',slow:'Медленный ход',offline:'Нет свежих данных'};
 function renderWorkers(d){
  const p=d.parallel||{},select=$('workerSelect'),n=Number.isInteger(p.workers)?p.workers:0,old=select.value||'auto';
  const states=Array.from({length:n},(_,i)=>{
@@ -410,7 +459,7 @@ function renderWorkers(d){
  });
  if(select.options.length!==n+1){select.replaceChildren(new Option('Автоматически','auto'),...states.map(w=>new Option('Процесс '+(w.id+1),String(w.id))));select.value=old==='auto'||Number(old)<n?old:'auto'}
  for(const w of states)select.options[w.id+1].textContent='Процесс '+(w.id+1)+' · '+workerLabels[w.status];
- const key=JSON.stringify([d.selected_worker,states.map(w=>[w.id,w.status,w.job?.id,w.job?.index,w.job?.stage,w.progress?.round,w.attempt,w.restarts])]);
+ const key=JSON.stringify([d.selected_worker,states.map(w=>[w.id,w.status,w.job?.id,w.job?.index,w.job?.stage,w.progress?.round,w.attempt,w.restarts,w.draining])]);
  if(key!==workerDrawKey){
   workerDrawKey=key;const grid=$('workerGrid');grid.replaceChildren();
   for(const w of states){
@@ -418,8 +467,12 @@ function renderWorkers(d){
    const title=document.createElement('strong');title.textContent='Процесс '+(w.id+1);
    const state=document.createElement('span');state.className='worker-state';const dot=document.createElement('i');dot.className='dot';state.append(dot,workerLabels[w.status]||w.status);
    const sub=document.createElement('small');sub.textContent=w.job?(stages[w.job.stage]||'Партия')+' · '+num(w.job.index+1)+(w.progress?.round!=null?' · р. '+num(w.progress.round):''):'Свободен';
-   b.append(title,state,sub);b.onclick=()=>{select.value=String(w.id);refresh()};grid.append(b);
+   if(w.draining)sub.textContent+=' · завершение';b.append(title,state,sub);const cpu=document.createElement('small');cpu.dataset.workerCpu=String(w.id);b.append(cpu);b.onclick=()=>{select.value=String(w.id);refresh()};grid.append(b);
   }
+ }
+ for(const el of $('workerGrid').querySelectorAll('[data-worker-cpu]')){
+  const w=states.find(x=>x.id===Number(el.dataset.workerCpu));
+  el.textContent=d.parallel_fresh&&Number.isFinite(w?.cpu_percent_core)?'CPU '+num(w.cpu_percent_core)+'%':'';el.title='100% = один логический процессор';
  }
  const job=d.selected_job??states.find(w=>w.id===d.selected_worker)?.job;
  set('workerInfo',n?(select.value==='auto'?'Авто: ':'')+'процесс '+num((d.selected_worker??0)+1)+' · '+(job?(stages[job.stage]||'Партия')+' '+num(job.index+1):'ожидает задачу'):'Игровой движок');
@@ -435,9 +488,77 @@ function renderSnapshot(d,view,paused){
  const empty=$('mapempty');empty.hidden=!!view?.cells?.length;
  if(!empty.hidden)empty.textContent=state==='idle'?'Процесс свободен. Переключись на активный процесс или выбери «Автоматически».':state==='paused'?'Обучение на паузе.':state==='stopped'?'Нет сохранённого снимка. Запусти обучение.':state==='telemetry_stale'?'Нет свежей телеметрии игрового движка.':'Ожидание снимка текущей партии…';
 }
+const loadPct=v=>Number.isFinite(v)?num(v)+'%':'—';
+let resourceBusy=false,resourceDragging=false,resourceFailure='',resourceRevision=null,resourceSaved=null,resourceSentAt=0,coresKey='';
+function controlOptions(id,values,selected,autoLabel,format){
+ const el=$(id),key=JSON.stringify([values,autoLabel]);
+ if(el.dataset.key!==key){el.dataset.key=key;el.replaceChildren(new Option(autoLabel,'auto'),...values.map(n=>new Option(format(n),String(n))))}
+ el.value=selected==null?'auto':String(selected);
+}
+function renderResources(d){
+ const p=d.parallel||{},r=p.resource_control,hw=p.hardware||{},fresh=d.parallel_fresh&&(!hw.cpu_sample_ms||d.now_ms-hw.cpu_sample_ms<4000);
+ $('resourcePanel').hidden=!(p.backend||['cpu','cuda','auto'].includes(d.config?.backend));
+ set('resourceSample',fresh&&Number.isFinite(hw.cpu_interval_ms)?'Замер за '+(hw.cpu_interval_ms/1000).toFixed(2)+' с':fresh?'Данные за последний интервал':'Нет свежих данных CPU');
+ const total=fresh?hw.cpu_percent:null,training=fresh?hw.cpu_training_percent:null;
+ set('cpuTotal',loadPct(total));set('cpuTraining',loadPct(training));bar('cpuTotalBar',total);bar('cpuTrainingBar',training);
+ set('cpuEngine','JVM '+loadPct(fresh?hw.cpu_engine_percent:null));set('cpuPython','Python '+loadPct(fresh?hw.cpu_trainer_percent:null));
+ set('cpuCoresUsed',fresh&&Number.isFinite(hw.cpu_training_cores)?num(hw.cpu_training_cores)+' / '+num(hw.cpu_logical)+' лог. потоков':'—');
+ $('cpuPartial').hidden=!(fresh&&hw.cpu_sample_partial);
+ const cores=hw.cpu_threads||[],key=cores.map(x=>x.id).join(',');
+ if(coresKey!==key){coresKey=key;$('cpuCores').replaceChildren();for(const core of cores){const x=document.createElement('div');x.className='cpu-core';const row=document.createElement('div'),label=document.createElement('span'),value=document.createElement('b'),track=document.createElement('div'),fill=document.createElement('div');label.textContent='CPU '+core.id;value.id='cpuValue'+core.id;row.append(label,value);track.id='cpuBar'+core.id;track.className='progress';track.append(fill);x.append(row,track);$('cpuCores').append(x)}}
+ for(const core of cores){set('cpuValue'+core.id,loadPct(fresh?core.percent:null));bar('cpuBar'+core.id,fresh?core.percent:0)}
+ const c=d.resource_control||{workers:null,reserve_mib:null,inference_batch:null};
+ if(resourceRevision&&(c.revision===resourceRevision||Date.now()-resourceSentAt>5000)){resourceRevision=null;resourceSaved=null}
+ const setting=resourceSaved||c,max=r?.max_workers||1;
+ const enabled=!!(r?.version===1&&d.parallel_fresh&&d.play?.control_token&&!resourceBusy);
+ const slider=$('resourceWorkers');slider.max=String(max);
+ const target=Math.min(max,setting.workers??r?.target_workers??1);
+ if(!resourceDragging)slider.value=String(target);
+ set('resourceTarget',resourceDragging?slider.value:target+(setting.workers==null?' (авто)':''));
+ set('resourceActual',r?'Играют '+num(p.busy)+' · запущено '+num(p.workers):'—');
+ set('resourceLimit',r?'Допустимо сейчас: '+num(p.active_workers):'—');
+ const reserveValues=[...new Set([512,1024,1536,2048,3072,4096,6144,8192,12288,16384,setting.reserve_mib].filter(Number.isInteger))].sort((a,b)=>a-b);
+ controlOptions('resourceReserve',reserveValues,setting.reserve_mib,'Из команды ('+num(r?.default_reserve_mib)+' МиБ)',n=>num(n)+' МиБ');
+ const batchValues=[...new Set([1,2,4,6,8,10,12,16,24,32,64,setting.inference_batch].filter(x=>Number.isInteger(x)&&x>=1))].sort((a,b)=>a-b);
+ controlOptions('resourceBatch',batchValues,setting.inference_batch,'Из команды / авто',n=>String(n));
+ $('resourceBatchBox').hidden=r?.inference_batch==null;
+ for(const id of ['resourceWorkers','resourceMinus','resourcePlus','resourceAuto','resourceMin','resourceHalf','resourceMax','resourceReserve','resourceBatch'])$(id).disabled=!enabled;
+ $('resourceMinus').disabled||=target<=1;$('resourcePlus').disabled||=target>=max;
+ for(const [id,n] of [['resourceAuto',null],['resourceMin',1],['resourceHalf',Math.max(1,Math.floor(max/2))],['resourceMax',max]])$(id).setAttribute('aria-pressed',String(setting.workers===n));
+ let note=r?.version!==1?'Для управления установи обновление и перезапусти тренер.':!d.parallel_fresh?'Управление доступно при активной тренировке.':setting.revision!==r.revision?'Настройки сохранены, ожидаем подтверждение тренера.':r.error||d.resource_error||'';
+ if(!note&&r?.retiring)note='Сокращение пула: '+num(r.retiring)+' процессов завершат текущие партии и освободят RAM.';
+ if(!note&&r?.waiting_for_ram)note='Не хватает свободной RAM для запуска новых процессов. Предел сохранён.';
+ if(!note&&r?.starting)note='Запуск новых процессов: '+num(r.starting)+'.';
+ if(!note&&p.workers<r?.target_workers)note='Увеличение пула с учётом резерва RAM.';
+ if(!note)note='Настройки действуют сразу без изменения модели. Лимит inference — размер пакета, не ограничение мощности GPU.';
+ set('resourceMessage',resourceFailure||note);$('resourceMessage').classList.toggle('warn',!!(resourceFailure||r?.error||d.resource_error||r?.waiting_for_ram));
+}
+async function setResources(patch){
+ if(resourceBusy||!data?.parallel_fresh||!data?.parallel?.resource_control?.version||!data?.play?.control_token)return;
+ resourceBusy=true;resourceFailure='';resourceDragging=false;
+ const c=resourceSaved||data.resource_control||{},body={workers:c.workers??null,reserve_mib:c.reserve_mib??null,inference_batch:c.inference_batch??null,...patch};
+ renderResources(data);
+ try{
+  const res=await fetch('/api/resources',{method:'POST',headers:{'Content-Type':'application/json','X-Antiyoy-Token':data.play.control_token},body:JSON.stringify({resources:body}),signal:AbortSignal.timeout(6000)});
+  const result=await res.json();if(!res.ok)throw Error(result.error||'HTTP '+res.status);
+  resourceSaved=result.resources;resourceRevision=resourceSaved.revision;resourceSentAt=Date.now();
+ }catch(e){resourceFailure='Не удалось изменить ресурсы: '+e.message}
+ finally{resourceBusy=false;renderResources(data);refresh()}
+}
+$('resourceWorkers').oninput=()=>{resourceDragging=true;set('resourceTarget',$('resourceWorkers').value)};
+$('resourceWorkers').onchange=()=>setResources({workers:Number($('resourceWorkers').value)});
+$('resourceWorkers').onpointercancel=()=>{resourceDragging=false;if(data)renderResources(data)};
+$('resourceMinus').onclick=()=>setResources({workers:Math.max(1,Number($('resourceWorkers').value)-1)});
+$('resourcePlus').onclick=()=>setResources({workers:Math.min(Number($('resourceWorkers').max),Number($('resourceWorkers').value)+1)});
+$('resourceAuto').onclick=()=>setResources({workers:null});
+$('resourceMin').onclick=()=>setResources({workers:1});
+$('resourceHalf').onclick=()=>setResources({workers:Math.max(1,Math.floor(Number($('resourceWorkers').max)/2))});
+$('resourceMax').onclick=()=>setResources({workers:Number($('resourceWorkers').max)});
+$('resourceReserve').onchange=()=>setResources({reserve_mib:$('resourceReserve').value==='auto'?null:Number($('resourceReserve').value)});
+$('resourceBatch').onchange=()=>setResources({inference_batch:$('resourceBatch').value==='auto'?null:Number($('resourceBatch').value)});
 function renderParallel(d){
  const p=d.parallel||{},visible=!!(p.backend||['cpu','cuda','auto'].includes(d.config?.backend));
- $('parallelPanel').hidden=!visible;$('technicalPanel').hidden=!visible;renderWorkers(d);if(!visible)return;
+ $('parallelPanel').hidden=!visible;$('technicalPanel').hidden=!visible;renderWorkers(d);renderResources(d);if(!visible)return;
  const phases={startup:'Инициализация',rollout:'Сбор партий',optimization:'Обновление PPO',evaluation:'Контрольные матчи',paused:'Пауза',complete:'Завершено'};
  const fresh=d.parallel_fresh,legacy=!p.telemetry_version,f=p.performance||{},hw=p.hardware||{},g=p.gpu||{},inf=p.inference||{},cfg=d.config||{};
  set('parallelMode','PyTorch · '+String(p.backend||cfg.backend||'—').toUpperCase()+(p.amp?' · AMP':p.tf32?' · TF32':' · FP32')+(p.resource_mode==='intensive'?' · интенсивный':'')+(legacy?' · старый формат':'')+(!fresh?' · сохранено':''));
@@ -445,6 +566,8 @@ function renderParallel(d){
  set('parallelPhase',fresh?(phases[p.phase]||p.phase):d.running&&d.active_run?(p.phase==='complete'?'Сохранение результатов':'Ожидание свежих данных'):'Обучение не запущено');
  set('summaryRate',fresh?num(f.recent_rollout_games_per_hour??p.games_per_hour):'—');
  set('summaryTime',dur(f.active_seconds));
+ set('summaryCPU',fresh?loadPct(hw.cpu_percent):'—');
+ set('summaryTrainCPU',fresh&&Number.isFinite(hw.cpu_training_percent)?'Обучение '+loadPct(hw.cpu_training_percent):'Нет данных обучения');
  set('summaryGPU',fresh&&Number.isFinite(g.utilization)&&(!g.gpu_sample_ms||d.now_ms-g.gpu_sample_ms<7500)?num(g.utilization)+'%':'—');
  set('summaryVRAM',g.vram_total_mib?'VRAM '+num(g.vram_used_mib)+' / '+num(g.vram_total_mib)+' МиБ':'Нет данных');
  set('summaryRAM',Number.isFinite(hw.ram_available_mib??p.available_ram_mib)?((hw.ram_available_mib??p.available_ram_mib)/1024).toFixed(1)+' ГиБ':'—');
@@ -454,7 +577,7 @@ function renderParallel(d){
  set('parallelCollected',legacy?'':'Собрано PPO: '+num(f.collected_ppo_games)+' · сохранено: '+num(p.games)+' · разогрев: '+num(f.collected_warmup_games)+' · проверок: '+num(f.eval_completed));
  set('parallelTiming',legacy?'':'Время цикла: '+dur(f.active_seconds)+' · сбор '+dur(f.phase_durations?.rollout??0)+' · PPO '+dur(f.phase_durations?.optimization??0)+' · проверки '+dur(f.phase_durations?.evaluation??0)+' · пауза '+dur(f.phase_durations?.paused??0));
  set('parallelRam','Доступно RAM: '+num(hw.ram_available_mib??p.available_ram_mib)+(hw.ram_total_mib?' / '+num(hw.ram_total_mib):'')+' МиБ'+(p.memory_limit<p.target_workers?' · ограничение RAM: '+num(p.memory_limit):''));
- set('parallelCPU',hw.cpu_percent!=null?'CPU системы: '+num(hw.cpu_percent)+'%':'');set('parallelSwap',hw.swap_total_mib!=null?'Swap: '+num(hw.swap_used_mib)+' / '+num(hw.swap_total_mib)+' МиБ':'');set('parallelFreeDisk',hw.disk_free_mib!=null?'Свободно на диске: '+num(Math.round(hw.disk_free_mib/1024*10)/10)+' ГиБ':'');
+ set('parallelCPU',hw.cpu_percent!=null?'CPU системы: '+loadPct(hw.cpu_percent)+(hw.cpu_training_percent!=null?' · обучение '+loadPct(hw.cpu_training_percent):'')+(!fresh?' · снимок':''):'');set('parallelSwap',hw.swap_total_mib!=null?'Swap: '+num(hw.swap_used_mib)+' / '+num(hw.swap_total_mib)+' МиБ':'');set('parallelFreeDisk',hw.disk_free_mib!=null?'Свободно на диске: '+num(Math.round(hw.disk_free_mib/1024*10)/10)+' ГиБ':'');
  set('parallelConfig','Minibatch '+num(p.minibatch??cfg.minibatch)+' · эпох '+num(p.epochs??cfg.epochs)+' · пакет '+num(cfg.rollout_games));
  set('parallelTune',Object.keys(p.autotune||{}).length?'Автоподбор: '+Object.entries(p.autotune).map(([k,v])=>k+' пр.: '+num(v)+' решений/с').join(' · '):'');
  const gpuFresh=fresh&&(legacy||Number.isFinite(g.memory_sample_ms)&&d.now_ms-g.memory_sample_ms<7500),utilFresh=fresh&&(legacy||Number.isFinite(g.gpu_sample_ms)&&d.now_ms-g.gpu_sample_ms<7500);
@@ -524,7 +647,7 @@ function render(d){
  const total=d.config?.games||v?.ppo_total,cycleGames=active?currentGames:(p.ppo_games??v?.ppo_games??0);set('cycleprog',num(cycleGames)+' / '+num(total));set('phaseHint',par.phase==='evaluation'?'Пауза PPO: идут контрольные матчи':par.phase==='optimization'?'Обновление весов':Number.isFinite(par.performance?.collected_ppo_games)?'Собрано '+num(par.performance.collected_ppo_games)+' · сохранено '+num(cycleGames):'Сохранено');bar('gamebar',total?100*cycleGames/total:0);
  const hkey=d.history_revision||JSON.stringify(d.history);if(hkey!==historyDrawKey){historyDrawKey=hkey;history(d.history);charts()}const skey=JSON.stringify([hkey,d.benchmark,d.league,d.config?.league,d.active_run,!!d.play?.playing,!!d.play?.launching]);if(skey!==staticDrawKey){staticDrawKey=skey;renderBenchmark(d);renderLeague(d);charts()}renderPlay(d.play||{});renderProfile(d);renderDiagnostics(d);
 }
-async function refresh(){if(document.hidden||requesting)return;requesting=true;const wanted=$('workerSelect').value;try{const r=await fetch('/api/status?worker='+encodeURIComponent(wanted)+'&preferred='+encodeURIComponent(data?.selected_worker??-1)+'&observe='+(activeTab==='overview'&&!paused?'1':'0')+'&history_rev='+encodeURIComponent(data?.history_revision||''),{cache:'no-store',signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error('HTTP '+r.status);const next=await r.json();if(wanted===$('workerSelect').value)render(next)}catch(e){$('status').className='status wait';set('statuslabel','Нет связи');set('statusdetail','Локальный монитор недоступен. Последние данные сохранены на экране.');$('snapshot').className='snapshot-tag warning';set('snapshot','Нет связи'+(view?.timestamp_ms?' · последний снимок '+time(view.timestamp_ms):''))}finally{requesting=false}}
+async function refresh(){if(document.hidden||requesting)return;requesting=true;const wanted=$('workerSelect').value;try{const r=await fetch('/api/status?worker='+encodeURIComponent(wanted)+'&preferred='+encodeURIComponent(data?.selected_worker??-1)+'&observe='+(activeTab==='overview'&&!paused?'1':'0')+'&history_rev='+encodeURIComponent(data?.history_revision||''),{cache:'no-store',signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error('HTTP '+r.status);const next=await r.json();if(wanted===$('workerSelect').value)render(next)}catch(e){$('status').className='status wait';set('statuslabel','Нет связи');set('statusdetail','Локальный монитор недоступен. Последние данные сохранены на экране.');if(data){data.parallel_fresh=false;renderResources(data);set('summaryCPU','—');set('summaryTrainCPU','Нет связи')}$('snapshot').className='snapshot-tag warning';set('snapshot','Нет связи'+(view?.timestamp_ms?' · последний снимок '+time(view.timestamp_ms):''))}finally{requesting=false}}
 $('workerSelect').onchange=()=>refresh();
 $('exportReport').addEventListener('click',()=>{$('exportReport').href='/api/export?worker='+encodeURIComponent($('workerSelect').value)+'&preferred='+encodeURIComponent(data?.selected_worker??-1)});
 $('freeze').onclick=()=>{paused=!paused;$('freeze').textContent=paused?'Продолжить просмотр':'Пауза просмотра';$('freeze').setAttribute('aria-pressed',String(paused));if(data)render(data);if(!paused)refresh()};

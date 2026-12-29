@@ -47,6 +47,10 @@ class InferenceServer:
         self.queue_wait=0.;self.service_time=0.;self.mixed_batches=0
         self.acceptor=threading.Thread(target=self.accept,daemon=True);self.acceptor.start()
         self.runner=threading.Thread(target=self.run,daemon=True);self.runner.start()
+    def set_batch_limit(self,max_batch):
+        # The runner takes a snapshot at the next batch; no request is dropped.
+        if type(max_batch) is not int or not 1<=max_batch<=64:raise ValueError("Invalid inference batch limit")
+        with self.lock:self.max_batch=max_batch
     def register(self,path,sha=None):
         sha=sha or digest(path)
         with self.lock:
@@ -65,6 +69,7 @@ class InferenceServer:
             except socket.timeout:continue
             except OSError:break
             with self.lock:self.clients.add(conn)
+            self.handlers=[t for t in self.handlers if t.is_alive()]
             t=threading.Thread(target=self.client,args=(conn,),daemon=True);self.handlers.append(t);t.start()
     def client(self,conn):
         try:
@@ -95,8 +100,9 @@ class InferenceServer:
         while not self.closed.is_set():
             try:first=self.pending.get(timeout=.1)
             except queue.Empty:continue
-            batch=[first];deadline=time.monotonic()+self.delay
-            while len(batch)<self.max_batch:
+            with self.lock:limit=self.max_batch;delay=self.delay
+            batch=[first];deadline=time.monotonic()+delay
+            while len(batch)<limit:
                 try:batch.append(self.pending.get(timeout=max(0,deadline-time.monotonic())))
                 except queue.Empty:break
             groups=collections.defaultdict(list)

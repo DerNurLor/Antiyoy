@@ -10,7 +10,7 @@ RECORD_LIMIT = 32 * 1024 * 1024
 RUN_FILES = ("config.json", "progress.json", "parallel.json", "neural-training-report.json",
              "selection.json", "storage-compacted.json", "ppo-metrics.json", "validation.json", "evaluations.json", "evaluation-current.json", "evaluation-batches.json")
 ROOT_FILES = ("initial-model.json", "champion-report.json", "torch-optimizer.json",
-              "training-profile.json", "storage-settings.json", "storage-status.json")
+              "training-profile.json", "storage-settings.json", "storage-status.json", "resource-control.json")
 PLAY_FIELDS = ("requested", "paused", "launching", "playing", "frame", "game",
                "model", "model_sha256", "model_source", "model_verified", "error")
 

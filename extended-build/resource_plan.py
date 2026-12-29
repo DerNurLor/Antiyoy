@@ -1,5 +1,58 @@
 """Resource policies and batch boundaries, independent of the Java/PyTorch runtime."""
 
+import json
+import os
+import secrets
+import tempfile
+
+CONTROL_FILE="resource-control.json"
+CONTROL_DEFAULT=dict(workers=None,reserve_mib=None,inference_batch=None,revision="default")
+
+def validate_control(value,stored=False):
+    if not isinstance(value,dict):raise ValueError("Invalid resource settings")
+    keys={"workers","reserve_mib","inference_batch"}|({"revision"} if stored else set())
+    if set(value)!=keys:raise ValueError("Invalid resource settings fields")
+    out={}
+    for key,lo,hi in (("workers",1,16),("reserve_mib",512,16384),("inference_batch",1,64)):
+        n=value[key]
+        if n is not None and (type(n) is not int or not lo<=n<=hi):raise ValueError("Invalid resource setting: "+key)
+        out[key]=n
+    if stored:
+        revision=value["revision"]
+        if not isinstance(revision,str) or len(revision)>32 or not revision:raise ValueError("Invalid resource revision")
+        out["revision"]=revision
+    return out
+
+def load_control(root):
+    try:
+        with (root/CONTROL_FILE).open("r",encoding="utf-8") as f:
+            return validate_control(json.loads(f.read(4096)),stored=True)
+    except FileNotFoundError:return dict(CONTROL_DEFAULT)
+
+def save_control(root,value):
+    result=validate_control(value)
+    result["revision"]=secrets.token_hex(12)
+    with tempfile.NamedTemporaryFile(mode="w",dir=root,prefix=".resources-",delete=False) as f:
+        try:
+            json.dump(result,f);f.write("\n");f.flush();os.fsync(f.fileno())
+            os.replace(f.name,root/CONTROL_FILE)
+        finally:
+            if os.path.exists(f.name):os.unlink(f.name)
+    return result
+
+def logical_cpus():
+    return len(os.sched_getaffinity(0)) if hasattr(os,"sched_getaffinity") else (os.cpu_count() or 2)
+
+def worker_ceiling(cores,default):
+    return min(16,max(1,cores,default))
+
+def pool_action(workers,target,available,reserve,heap):
+    """Only retire the highest idle slot. Never dispose an unfinished result."""
+    if len(workers)>target:
+        return "retire" if workers[-1].job is None else None
+    if len(workers)<target and available>=reserve+heap+320:return "grow"
+    return None
+
 ROLLOUT_CHOICES=(4,8,16,24,32,48,64)
 
 def worker_capacity(cores,available_mib,heap_mib,reserve_mib=1536,mode="balanced",cap=0):
@@ -23,6 +76,9 @@ class MemoryGuard:
     """Hysteresis for admitting new matches, never kill running JVMs mid-game."""
     def __init__(self,workers,reserve):
         self.maximum=workers;self.limit=workers;self.reserve=reserve;self.last_raise=0.
+    def reconfigure(self,workers,reserve):
+        self.maximum=workers;self.reserve=reserve
+        self.limit=min(self.limit,workers)
     def update(self,available,now):
         low=max(512,self.reserve//2)
         if available<low:
