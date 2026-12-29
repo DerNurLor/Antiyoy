@@ -499,6 +499,9 @@ class Coordinator:
                 try:
                     if request.read_text().strip()!=token or time.time()-request.stat().st_mtime>=15:break
                 except OSError:break
+                # Browser graphics and stopped JVMs still occupy RAM.
+                now=time.monotonic()
+                if now-self.last_memory_check>=.5:self.memory_tick(now)
                 self.telemetry();time.sleep(.15)
         finally:
             delta=time.monotonic()-started;self.paused_time+=delta;self.deadline+=delta

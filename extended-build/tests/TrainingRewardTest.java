@@ -35,6 +35,7 @@ public class TrainingRewardTest {
         threatened.criticalThreatWeight=protectedState.criticalThreatWeight=3;
         protectedState.criticalProtectedWeight=3;
         check(r.potential(protectedState)>r.potential(threatened));
+        check(r.potential(protectedState)==r.potential(country()));
         check(TrainingReward.quality(protectedState)==TrainingReward.quality(threatened));
         System.out.println("TRAINING REWARD TEST PASS");
     }

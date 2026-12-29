@@ -51,7 +51,9 @@ public final class TrainingReward {
                 -.45*Math.min(1,exposedAssetWeight/priorityBorderWeight));
         }
         public double criticalProtection(){
-            return criticalThreatWeight<=0?0:scale()*(2*Math.min(1,criticalProtectedWeight/criticalThreatWeight)-1);
+            // Removing the threat must never reduce the reward. A fully protected
+            // border and a border without high-ranked threats have equal value here.
+            return criticalThreatWeight<=0?0:-scale()*(1-Math.min(1,criticalProtectedWeight/criticalThreatWeight));
         }
         public double armyReady(){
             if(land<=0)return 0;

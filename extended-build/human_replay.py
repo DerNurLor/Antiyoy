@@ -100,7 +100,18 @@ def load_samples(root,deep,rng,per_head=768):
                 if n<4:break
                 data=np.memmap(path/NAMES[kind],dtype="<f4",mode="r",shape=(n,WIDTHS[kind]))
                 # Split before training: disjoint samples, even if a small game.
-                indices=rng.choice(n,min(n,per_game),replace=False)
+                # Rare action families (e.g. defensive builds) should not disappear
+                # beneath thousands of moves. Temper frequency compensation and
+                # keep at most a 3x weight difference; actual labels stay unchanged.
+                weights=None
+                if kind==0:
+                    labels=np.array(data[:,INPUTS+1],dtype=np.float32)
+                    if not np.isfinite(labels).all() or np.any(labels<0) or np.any(labels>=ACTIONS) or np.any(labels!=np.floor(labels)):break
+                    labels=labels.astype(np.int64)
+                    counts=np.bincount(labels,minlength=ACTIONS)
+                    weights=np.sqrt(counts.max()/counts[labels]).clip(1,3)
+                    weights=weights/weights.sum()
+                indices=rng.choice(n,min(n,per_game),replace=False,p=weights)
                 a=np.array(data[indices],dtype=np.float32);del data
                 if not valid_rows(a,kind):break
                 sep=max(1,len(a)//4);pairs.append((a[sep:],a[:sep]))
