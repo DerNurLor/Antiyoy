@@ -28,12 +28,29 @@ public class MapGeneratorGeneric extends MapGenerator {
             long start = System.nanoTime();
             generateLivingTerrain(GameRules.terrainSettings);
             if(!placeFairProvinces()){
-                // Rare extreme water/fragmentation settings: restore playable land.
-                for(Hex h:getActiveHexes())h.setFraction(GameRules.NEUTRAL_FRACTION);
-                ArrayList<Hex> fallback = terrainCandidates();
-                for(Hex h:fallback)activateLivingHex(h);
-                if(GameRules.terrainSettings.connectedLand) connectLivingTerrain(fallback, 0, 0);
-                if(!placeFairProvinces())throw new IllegalStateException("Not enough space for factions");
+                if(GameRules.terrainSettings.connectedLand) {
+                    // Regenerate the whole continent if the starting provinces do
+                    // not fit. Never fill water or add links to an existing mask.
+                    boolean placed=false;
+                    TerrainSettings settings=GameRules.terrainSettings;
+                    for(int attempt=1;attempt<=3&&!placed;attempt++) {
+                        for(Hex h:getActiveHexes()) {
+                            h.active=false;
+                            h.setFraction(GameRules.NEUTRAL_FRACTION);
+                        }
+                        getActiveHexes().clear();
+                        terrainSeed=random.nextLong();
+                        generateConnectedTerrain(settings,terrainCandidates(),Math.min(95,settings.land+5*attempt));
+                        placed=placeFairProvinces();
+                    }
+                    if(!placed)throw new IllegalStateException("Not enough space for factions");
+                } else {
+                    // Preserve the historical fixed benchmark generation.
+                    for(Hex h:getActiveHexes())h.setFraction(GameRules.NEUTRAL_FRACTION);
+                    ArrayList<Hex> fallback=terrainCandidates();
+                    for(Hex h:fallback)activateLivingHex(h);
+                    if(!placeFairProvinces())throw new IllegalStateException("Not enough space for factions");
+                }
             }
             addClusteredTrees(GameRules.terrainSettings);
             endGeneration();
@@ -57,6 +74,10 @@ public class MapGeneratorGeneric extends MapGenerator {
         terrainSeed = random.nextLong();
         ArrayList<Hex> candidates = terrainCandidates();
         if (candidates.isEmpty()) throw new IllegalStateException("No terrain candidates");
+        if(settings.connectedLand) {
+            generateConnectedTerrain(settings,candidates,settings.land);
+            return;
+        }
         double aspect=boundWidth/(double)boundHeight;
         double[] elevations=new double[candidates.size()];
         for (int i=0;i<candidates.size();i++) {
@@ -76,13 +97,6 @@ public class MapGeneratorGeneric extends MapGenerator {
             activateLivingHex(hex);
         }
         int countries=GameRules.fractionsQuantity-(GameRules.fractionsQuantity>GameRules.NEUTRAL_FRACTION?1:0);
-        if (settings.connectedLand) {
-            int highest = 0;
-            for (int i=1;i<elevations.length;i++) if(elevations[i]>elevations[highest]) highest=i;
-            connectLivingTerrain(candidates, countries*7, highest);
-            return;
-        }
-
         // Legacy terrain for the fixed historical benchmark. Keep its output unchanged.
         // Avoid unplayable one-cell islands, in one linear pass.
         for(Hex h:getActiveHexes()) if(h.numberOfActiveHexesNearby()==0) h.active=false;
@@ -108,37 +122,30 @@ public class MapGeneratorGeneric extends MapGenerator {
         return candidates;
     }
 
-    private void connectLivingTerrain(ArrayList<Hex> candidates, int minimumLand, int preferredSeed) {
-        int n = candidates.size();
-        // Candidate indices are stored as index+1; zero denotes water outside the map bounds.
-        int[][] index = new int[fWidth][fHeight];
-        boolean[] land = new boolean[n];
-        int[] neighbors = new int[n*6];
-        Arrays.fill(neighbors, -1);
-        for (int i=0;i<n;i++) {
+    private void generateConnectedTerrain(TerrainSettings settings,ArrayList<Hex> candidates,int landPercent) {
+        int n=candidates.size();
+        double aspect=boundWidth/(double)boundHeight;
+        double riverWidth=Math.max(.006,0.82*gameController.fieldManager.hexSize/Math.min(boundWidth,boundHeight));
+        double[] elevation=new double[n],water=new double[n];
+        int[][] index=new int[fWidth][fHeight];
+        int[] neighbors=new int[n*6];
+        Arrays.fill(neighbors,-1);
+        for(int i=0;i<n;i++) {
             Hex h=candidates.get(i);
             index[h.index1][h.index2]=i+1;
-            land[i]=h.active;
+            double x=h.pos.x/boundWidth,y=h.pos.y/boundHeight;
+            elevation[i]=TerrainNoise.continentalElevation(terrainSeed,x,y,settings,aspect);
+            water[i]=Math.max(TerrainNoise.lakeStrength(terrainSeed,x,y,settings,aspect),
+                    TerrainNoise.riverStrength(terrainSeed,x,y,settings,riverWidth,aspect));
         }
-        for (int i=0;i<n;i++) for (int dir=0;dir<6;dir++) {
+        for(int i=0;i<n;i++)for(int dir=0;dir<6;dir++) {
             Hex near=candidates.get(i).getAdjacentHex(dir);
-            if(near==null||near.isNullHex()) continue;
+            if(near==null||near.isNullHex())continue;
             neighbors[i*6+dir]=index[near.index1][near.index2]-1;
         }
-        TerrainConnectivity.repair(land, neighbors, minimumLand, preferredSeed);
-        for (int i=0;i<n;i++) {
-            Hex h=candidates.get(i);
-            if(land[i]) activateLivingHex(h);
-            else h.active=false;
-        }
-        // Bulk compaction rather than removing individual cells from ArrayList.
-        ArrayList<Hex> active = getActiveHexes();
-        int dest=0;
-        for(int i=0;i<active.size();i++) {
-            Hex h=active.get(i);
-            if(h.active) active.set(dest++, h);
-        }
-        active.subList(dest,active.size()).clear();
+        int countries=GameRules.fractionsQuantity-(GameRules.fractionsQuantity>GameRules.NEUTRAL_FRACTION?1:0);
+        boolean[] land=TerrainConnectivity.generate(elevation,water,neighbors,n*landPercent/100,countries*7);
+        for(int i=0;i<n;i++)if(land[i])activateLivingHex(candidates.get(i));
     }
 
     private void activateLivingHex(Hex hex){

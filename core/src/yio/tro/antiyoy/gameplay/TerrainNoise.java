@@ -48,6 +48,51 @@ public final class TerrainNoise {
         }
         return false;
     }
+    /** Broad, shifted continental shelf, with the original multiscale coastal detail. */
+    public static double continentalElevation(long seed,double x,double y,TerrainSettings p,double aspect) {
+        double cx=.5+.24*(value(seed+4021,0,0)-.5);
+        double cy=.5+.24*(value(seed+4021,0,1)-.5);
+        double dx=(x-cx)*2,dy=(y-cy)*2;
+        return elevation(seed,x,y,p,aspect)-.19*(dx*dx+dy*dy);
+    }
+
+    /** Inland water basins, reserved before the dry terrain is generated. */
+    public static double lakeStrength(long seed,double x,double y,TerrainSettings p,double aspect) {
+        if(p.lakes==0)return 0;
+        double nx=x*7*Math.max(1,aspect),ny=y*7*Math.max(1,1/aspect);
+        double n=.85*noise(seed+12347,nx,ny)+.15*noise(seed+1571,nx*2.7,ny*2.7);
+        double threshold=.91-.30*p.lakes/100.0;
+        return Math.max(0,(n-threshold)/(1-threshold));
+    }
+
+    /**
+     * Finite winding waterways from different shores into the interior.
+     * They taper toward a source, rather than cutting all the way across the map.
+     * A water strength of zero means that the tile is not part of a channel.
+     */
+    public static double riverStrength(long seed,double x,double y,TerrainSettings p,
+                                       double minWidth,double aspect) {
+        double strength=0;
+        for(int i=0;i<p.rivers;i++) {
+            int side=((int)seed+i)&3;
+            boolean horizontal=(side&1)==0;
+            double along=horizontal?x:y,across=horizontal?y:x;
+            if(side>=2)along=1-along;
+            long stream=seed+7133L*i+731;
+            double length=.52+.17*value(stream,4,0);
+            if(along>=length)continue;
+            double center=.25+.50*value(stream,4,1);
+            double bend=(noise(stream,along*3.4,1.3)-.5)*.24
+                       +(noise(stream+8911,along*8,2.1)-.5)*.08;
+            double taper=Math.min(1,(length-along)/.12);
+            double acrossScale=horizontal?Math.min(1,aspect):Math.min(1,1/aspect);
+            double width=minWidth*acrossScale*(.55+.45*taper);
+            double distance=Math.abs(across-center-bend)/width;
+            strength=Math.max(strength,Math.max(0,1-distance)*taper);
+        }
+        return strength;
+    }
+
     public static double forestChance(long seed,double x,double y,double density,TerrainSettings p,double aspect) {
         if(density<=0) return 0;
         if(density>=1) return 1;
