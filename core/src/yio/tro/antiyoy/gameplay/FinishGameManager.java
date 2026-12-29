@@ -205,6 +205,7 @@ public class FinishGameManager implements EncodeableYio{
 
 
     private void endGame(int winFraction) {
+        HumanExperience.finished(gameController,winFraction);
         if (DebugFlags.testMode) {
             DebugFlags.testWinner = winFraction;
             return;

@@ -41,7 +41,7 @@ def unit():
         c.prefetch_indices=set();c.prefetch_paths=[];c.prefetch_replayed=0;c.prefetch_used=0
         c.max_workers=c.active_workers=4;c.guard=SimpleNamespace(limit=4,update=lambda *_:None)
         c.workers=[Worker(i,root) for i in range(4)]
-        c.available_memory=4096;c.last_memory_check=0;c.serial=0;c.inference=None
+        c.available_memory=4096;c.pressure_probe=SimpleNamespace(sample=lambda *_:{"level":"normal"});c.critical_since=None;c.last_memory_check=0;c.serial=0;c.inference=None
         c.digest=lambda p: hashlib.sha256(Path(p).read_bytes()).hexdigest()
         c.set_phase=lambda *_:None;c.pause_if_needed=lambda:None;c.telemetry=lambda *_:None
         c.metrics=SimpleNamespace(result=lambda *_:None);c.events=collections.Counter();c.totals=collections.Counter()

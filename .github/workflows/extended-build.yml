@@ -171,6 +171,14 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/torch-env"
           "$RUNNER_TEMP/torch-env/bin/python" -m pip install numpy
           "$RUNNER_TEMP/torch-env/bin/python" -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Human experience format, conservative replay and actual engine capture
+        if: always()
+        run: |
+          "$RUNNER_TEMP/torch-env/bin/python" extended-build/tests/test_human_replay.py --torch
+          xvfb-run -a gradle --no-daemon --project-dir extended-build/desktop-build "-PantiyoyRoot=$GITHUB_WORKSPACE" run --args=human-replay
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          ALSOFT_DRIVERS: 'null'
       - name: Parallel real-engine PPO, AYN4 parity and Adam resume
         if: always()
         run: |

@@ -98,10 +98,14 @@ public final class AiNeural extends AiStrategic {
     /** Each group is contiguous in coordinate order. The learned pointer picks a group,
      * then narrows it until a concrete action remains. Every legal candidate is reachable. */
     private NeuralLegalActions.Action target(ArrayList<NeuralLegalActions.Action> legal,float[] x,NeuralRuntime.Session session,NeuralPolicy model){
+        return target(legal,x,session,model,null,null);
+    }
+    private NeuralLegalActions.Action target(ArrayList<NeuralLegalActions.Action> legal,float[] x,NeuralRuntime.Session session,NeuralPolicy model,NeuralLegalActions.Action desired,List<HumanExperience.Decision> demo){
         if(legal.size()==1)return legal.get(0);
         legal.sort((a,b)->{int r=compareHex(a.source(),b.source());return r==0?compareHex(a.target,b.target):r;});
         float[][] features=new float[legal.size()][];
         for(int i=0;i<legal.size();i++)features[i]=legal.get(i).features(gameController,fraction);
+        int desiredIndex=desired==null?-1:legal.indexOf(desired);
         int start=0,end=legal.size();float[] obs=x.clone();obs[0]=0;obs[1]=1;
         while(end-start>1){
             int count=Math.min(NeuralPolicy.POINTER_WIDTH,end-start),length=end-start;
@@ -115,13 +119,38 @@ public final class AiNeural extends AiStrategic {
                 }
                 group[g][56]=log(b-a-1,10);group[g][57]=maxX-minX;group[g][58]=maxY-minY;group[g][59]=b-a>1?1:0;
             }
-            int choice=session==null?NeuralPolicy.greedy(model.forwardSpatial(obs,group,.7),NeuralPolicy.pointerMask(count)):session.decideSpatial(fraction,obs,group);
-            neuralSpatialDecisions++;
+            int choice;
+            if(demo!=null){
+                choice=0;while(choice+1<count&&desiredIndex>=start+(int)((long)length*(choice+1)/count))choice++;
+                demo.add(new HumanExperience.Decision(obs,NeuralPolicy.pointerMask(count),choice,group));
+            }else{
+            choice=session==null?NeuralPolicy.greedy(model.forwardSpatial(obs,group,.7),NeuralPolicy.pointerMask(count)):session.decideSpatial(fraction,obs,group);
+            neuralSpatialDecisions++;}
             int a=start+(int)((long)length*choice/count),b=start+(int)((long)length*(choice+1)/count);
             start=a;end=b;
         }
         return legal.get(start);
     }
+    /** Same observations, mask and pointer hierarchy as the policy. Never invokes inference. */
+    public void beginDemonstrationTurn(){
+        ownTurns++;selected=0;nationFeatures=intelligence.collect(gameController,fraction);
+        graphFeatures=NeuralRuntime.session.actor(fraction).isDeep()?graphObservation():null;
+    }
+    public List<HumanExperience.Decision> demonstrate(int type,Province p,Unit unit,Hex hex){
+        NeuralLegalActions.Options legal=NeuralLegalActions.enumerate(gameController,fraction,false,false);
+        NeuralLegalActions.Action chosen=null;
+        if(type<0||type>=legal.byType.length)return null;
+        for(NeuralLegalActions.Action a:legal.byType[type]){
+            if((p==null||a.stats!=null&&a.stats.province==p)&&a.unit==unit&&a.target==hex){chosen=a;break;}
+        }
+        if(chosen==null)return null;
+        float[] x=observation(legal);List<HumanExperience.Decision> rows=new ArrayList<>();
+        if(Integer.bitCount(legal.mask)>1)rows.add(new HumanExperience.Decision(x,legal.mask,type,null));
+        if(type!=NeuralLegalActions.END)target(legal.byType[type],x,null,null,chosen,rows);
+        return rows;
+    }
+    public void demonstrationCommitted(){selected++;}
+
     @Override public void perform(){
         if(fraction==GameRules.NEUTRAL_FRACTION)return;
         NeuralRuntime.Session session=NeuralRuntime.session;NeuralPolicy model=session==null?NeuralRuntime.packaged():null;
@@ -166,9 +195,9 @@ public final class AiNeural extends AiStrategic {
             s.provinces++;s.cash+=p.money;int profit=p.getProfit();s.profit+=profit;
             if((long)p.money+profit<0)s.insolvent++;
             // Country-wide cash can hide a province which will lose all of its units
-            // next turn. Evaluate the local 3-turn runway, weighted by land and army.
+            // next turn. Evaluate the local 4-turn runway, weighted by land and army.
             if(profit<0){
-                double risk=Math.max(0,Math.min(1,1-p.money/(-3.0*profit)));
+                double risk=Math.max(0,Math.min(1,1-p.money/(-4.0*profit)));
                 s.liquidityRiskLand+=risk*p.hexList.size();
                 if(risk>0)for(Hex owned:p.hexList)if(owned.containsUnit())s.riskyArmy+=risk*owned.unit.strength;
             }
@@ -185,7 +214,7 @@ public final class AiNeural extends AiStrategic {
             if(h.containsUnit())s.army+=h.unit.strength;
             if(h.objectInside==Obj.FARM)s.farms++;
             if(h.objectInside==Obj.TOWER||h.objectInside==Obj.STRONG_TOWER)s.towers++;
-            boolean hostile=false;int threat=2,fort=fortStrength(h),natural=naturalDefense(h);
+            boolean hostile=false;int threat=2,actualThreat=1,fort=fortStrength(h),natural=naturalDefense(h);
             double assetPriority=h.objectInside==Obj.TOWN?2:h.objectInside==Obj.FARM?1:0;
             for(int d=0;d<6;d++){
                 Hex n=h.getAdjacentHex(d);if(n==null||!n.active)continue;
@@ -198,7 +227,7 @@ public final class AiNeural extends AiStrategic {
                     continue;
                 }
                 if(n.fraction==GameRules.NEUTRAL_FRACTION||n.fraction<0)continue;
-                hostile=true;if(n.containsUnit())threat=Math.max(threat,Math.min(3,n.unit.strength));
+                hostile=true;if(n.containsUnit()){threat=Math.max(threat,Math.min(3,n.unit.strength));actualThreat=Math.max(actualThreat,n.unit.strength);}
             }
             if(hostile){
                 s.borderWeight+=threat;
@@ -211,6 +240,12 @@ public final class AiNeural extends AiStrategic {
                 s.priorityBorderWeight+=priority*threat;
                 s.priorityFortCoverage+=priority*Math.max(0,Math.min(fort,threat)-Math.min(natural,threat));
                 if(defense<threat)s.exposedAssetWeight+=assetPriority*(threat-defense);
+                // Rank 3 can overrun ordinary towers; rank 4 can overrun a fortress.
+                // Give credit for adequate local defense, not for towers regardless of placement.
+                if(actualThreat>=3){
+                    s.criticalThreatWeight+=priority;
+                    if(defense>=actualThreat)s.criticalProtectedWeight+=priority;
+                }
             }
         }
         return s;

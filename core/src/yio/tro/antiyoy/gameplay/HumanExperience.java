@@ -1,0 +1,118 @@
+package yio.tro.antiyoy.gameplay;
+
+import java.io.*;
+import java.nio.*;
+import java.util.List;
+import yio.tro.antiyoy.ai.master.AiNeural;
+import yio.tro.antiyoy.ai.neural.NeuralPolicy;
+import yio.tro.antiyoy.gameplay.rules.GameRules;
+
+/** Browser-only, outcome-labelled demonstrations. Never changes the rules or acting policy.
+ * A row is committed AFTER its real engine action succeeds. No PPO probabilities or invented returns.
+ * An atomic result manifest is the commit marker; partial/abandoned/undone games are not trainable.
+ */
+public final class HumanExperience {
+    private static HumanExperience active;
+    private static final long MAX_BYTES=96L*1024*1024;
+    public static final class Decision {
+        final float[] x; final int mask,action; final float[][] candidates;
+        public Decision(float[] x,int mask,int action,float[][] candidates){
+            this.x=x;this.mask=mask;this.action=action;this.candidates=candidates;
+        }
+    }
+    public static final class Pending {
+        final HumanExperience owner;final List<Decision> decisions;final int type;
+        Pending(HumanExperience owner,List<Decision> decisions,int type){this.owner=owner;this.decisions=decisions;this.type=type;}
+    }
+    private final GameController gc;
+    private final File dir;
+    private final String hash;
+    private final int size,bots,seed;
+    private final boolean compatible;
+    private final AiNeural observer;
+    private FileOutputStream familyFile,spatialFile;
+    private int familyRows,spatialRows,actions,skipped,turns;
+    private long bytes;
+    private boolean newTurn=true,done;
+    private String invalid="",outcome="playing";
+
+    private HumanExperience(File dir,GameController gc,String hash,int size,int bots,int seed,boolean compatible){
+        this.dir=dir;this.gc=gc;this.hash=hash;this.size=size;this.bots=bots;this.seed=seed;this.compatible=compatible;
+        observer=gc.getAiList().get(0) instanceof AiNeural?(AiNeural)gc.getAiList().get(0):null;
+        if(!compatible||observer==null){invalid="unsupported_rules";return;}
+        try{
+            familyFile=new FileOutputStream(new File(dir,"human-family.bin"));
+            spatialFile=new FileOutputStream(new File(dir,"human-spatial.bin"));
+        }catch(IOException e){invalid="recording_error";closeStreams();}
+    }
+    public static void start(File dir,GameController gc,String hash,int size,int bots,int seed,boolean compatible){
+        close();active=new HumanExperience(dir,gc,hash,size,bots,seed,compatible);
+    }
+    private static HumanExperience forGame(GameController gc){
+        HumanExperience h=active;
+        return h!=null&&h.gc==gc&&!h.done?h:null;
+    }
+    public static Pending before(GameController gc,int type,Province province,Unit unit,Hex target){
+        HumanExperience h=forGame(gc);
+        if(h==null||gc.turn!=0||!gc.isPlayerTurn()||GameRules.replayMode||GameRules.inEditorMode)return null;
+        if(!h.invalid.isEmpty())return new Pending(h,null,type);
+        try{
+            if(h.newTurn){h.observer.beginDemonstrationTurn();h.newTurn=false;h.turns++;}
+            return new Pending(h,h.observer.demonstrate(type,province,unit,target),type);
+        }catch(RuntimeException e){h.invalid="observation_error";return new Pending(h,null,type);}
+    }
+    public static void commit(Pending pending){
+        if(pending==null||pending.owner!=active||pending.owner.done)return;
+        HumanExperience h=pending.owner;h.actions++;
+        if(pending.type==NeuralLegalActions.END)h.newTurn=true;
+        if(!h.invalid.isEmpty())return;
+        if(pending.decisions==null){h.skipped++;h.observer.demonstrationCommitted();return;}
+        try{
+            for(Decision d:pending.decisions)h.write(d);
+            h.observer.demonstrationCommitted();
+        }catch(IOException|RuntimeException e){h.invalid="recording_error";h.closeStreams();}
+    }
+    private void write(Decision d)throws IOException{
+        int inputs=NeuralPolicy.INPUTS,width=NeuralPolicy.POINTER_WIDTH,features=NeuralPolicy.CANDIDATE_FEATURES;
+        boolean spatial=d.candidates!=null;
+        int length=(inputs+2+(spatial?width*features:0))*4;
+        if(bytes+length>MAX_BYTES)throw new IOException("Human replay limit");
+        if(d.x.length!=inputs||d.action<0||d.action>= (spatial?width:NeuralPolicy.ACTIONS)||(d.mask&(1<<d.action))==0)throw new IOException("Invalid legal action");
+        ByteBuffer b=ByteBuffer.allocate(length).order(ByteOrder.LITTLE_ENDIAN);
+        for(float x:d.x)b.putFloat(x);
+        b.putFloat(d.mask);b.putFloat(d.action);
+        if(spatial){
+            for(int i=0;i<width;i++)for(int j=0;j<features;j++)b.putFloat(i<d.candidates.length?d.candidates[i][j]:0);
+        }
+        (spatial?spatialFile:familyFile).write(b.array());
+        bytes+=length;if(spatial)spatialRows++;else familyRows++;
+    }
+    public static void invalidate(GameController gc,String reason){
+        HumanExperience h=forGame(gc);if(h!=null){h.invalid=reason;if(reason.equals("reset"))h.finish("abandoned",-1);}
+    }
+    public static void finished(GameController gc,int winner){
+        HumanExperience h=forGame(gc);if(h!=null)h.finish(winner==0?"won":"lost",winner);
+    }
+    private void closeStreams(){
+        for(FileOutputStream s:new FileOutputStream[]{familyFile,spatialFile})if(s!=null){
+            try{s.getFD().sync();}catch(IOException e){invalid="recording_error";}
+            try{s.close();}catch(IOException e){invalid="recording_error";}
+        }
+        familyFile=spatialFile=null;
+    }
+    private boolean eligible(){return outcome.equals("won")&&compatible&&invalid.isEmpty()&&skipped*20<=actions&&familyRows>=4&&spatialRows>=4;}
+    private void finish(String result,int winner){
+        if(done)return;done=true;outcome=result;closeStreams();
+        File tmp=new File(dir,"human-result.tmp");
+        try(FileOutputStream out=new FileOutputStream(tmp)){
+            String json="{\"schema\":1,\"outcome\":\""+outcome+"\",\"winner\":"+winner+",\"model_sha256\":\""+hash+"\",\"size\":"+size+",\"bots\":"+bots+",\"seed\":"+seed+",\"compatible\":"+compatible+",\"eligible\":"+eligible()+",\"invalid\":\""+invalid+"\",\"actions\":"+actions+",\"turns\":"+turns+",\"skipped\":"+skipped+",\"family_rows\":"+familyRows+",\"spatial_rows\":"+spatialRows+",\"timestamp_ms\":"+System.currentTimeMillis()+"}";
+            out.write(json.getBytes("UTF-8"));out.getFD().sync();
+        }catch(IOException e){System.err.println("Human result not saved: "+e);return;}
+        if(!tmp.renameTo(new File(dir,"human-result.json")))System.err.println("Human result not committed");
+    }
+    public static void close(){if(active!=null){active.finish("abandoned",-1);active=null;}}
+    public static String status(){
+        HumanExperience h=active;
+        return h==null?"":",\"human_result\":\""+h.outcome+"\",\"human_actions\":"+h.actions+",\"human_examples\":"+(h.familyRows+h.spatialRows)+",\"human_skipped\":"+h.skipped+",\"human_eligible\":"+h.eligible();
+    }
+}

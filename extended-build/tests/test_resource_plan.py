@@ -18,6 +18,19 @@ def main():
     assert guard.update(1200,6)==1
     guard.reconfigure(3,1024);assert guard.maximum==3 and guard.reserve==1024
     guard.update(9999,20);guard.update(9999,25);assert guard.limit==3
+    assert guard.update(9999,26,"critical")==1
+    assert guard.update(9999,27,"high")==1 and guard.update(9999,28)==1
+    assert guard.update(9999,31)==2
+    with tempfile.TemporaryDirectory() as t:
+        proc=pathlib.Path(t);(proc/"pressure").mkdir()
+        (proc/"pressure/memory").write_text("some avg10=6.00 avg60=2.00 avg300=0.00 total=42\nfull avg10=1.00 avg60=0.00 avg300=0.00 total=4\n")
+        (proc/"meminfo").write_text("SwapTotal: 10000 kB\nSwapFree: 500 kB\n")
+        (proc/"vmstat").write_text("pswpin 10\npswpout 30\n")
+        probe=r.MemoryPressure();assert probe.sample(1,proc)["level"]=="high"
+        (proc/"vmstat").write_text("pswpin 10000\npswpout 30000\n")
+        assert probe.sample(2,proc)["level"]=="critical"
+        (proc/"pressure/memory").write_text("some avg10=0.00\nfull avg10=0.00\n")
+        assert probe.sample(3,proc)["level"]=="normal" # high static swap is not active thrashing
     assert r.worker_ceiling(12,5)==12 and r.worker_ceiling(24,5)==16
     slots=[SimpleNamespace(job=None),SimpleNamespace(job={"id":1})]
     assert r.pool_action(slots,1,8192,1024,512) is None

@@ -89,3 +89,4 @@ core/src/yio/tro/antiyoy/ai/neural/NationObservation.java
 core/src/yio/tro/antiyoy/gameplay/Unit.java
 core/src/yio/tro/antiyoy/gameplay/NeuralLegalActions.java
 core/src/yio/tro/antiyoy/ai/master/AiTrainingRush.java
+core/src/yio/tro/antiyoy/gameplay/HumanExperience.java

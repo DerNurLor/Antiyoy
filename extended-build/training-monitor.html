@@ -225,7 +225,7 @@ header{margin-bottom:18px}h1{font-size:clamp(23px,3vw,30px);letter-spacing:-.04e
 <div class="panelhead"><h2>Телеметрия тренировки</h2><small>Показатели последнего обновления</small></div>
 <div class="technical-grid">
 <div><h3>Производительность</h3><span id="parallelRate">—</span><span id="parallelSamples">—</span><span id="parallelEffective">—</span><span id="parallelCollected">—</span><span id="parallelTiming">—</span><span id="parallelTune">—</span></div>
-<div><h3>Ресурсы компьютера</h3><span id="parallelRam">—</span><span id="parallelCPU">—</span><span id="parallelSwap">—</span><span id="parallelFreeDisk">—</span><span id="parallelGPU">—</span><span id="parallelVram">—</span><span id="parallelGpuLoad">—</span></div>
+<div><h3>Ресурсы компьютера</h3><span id="parallelRam">—</span><span id="parallelCPU">—</span><span id="parallelSwap">—</span><span id="memoryPressure">—</span><span id="parallelFreeDisk">—</span><span id="parallelGPU">—</span><span id="parallelVram">—</span><span id="parallelGpuLoad">—</span></div>
 <div><h3>Модель и PPO</h3><span id="parallelArchitecture">—</span><span id="parallelConfig">—</span><span id="parallelAdam">—</span><span id="parallelKL">—</span><span id="parallelClip">—</span><span id="loss">—</span><small id="lossdetail">—</small><span id="parallelOptimized">—</span></div>
 <div><h3>Конвейер и восстановление</h3><span id="parallelPipeline">—</span><span id="parallelPacket">—</span><span id="parallelDisk">—</span><span id="parallelBatch">—</span><span id="recoveryInfo">—</span><div id="recoveryDetails"></div></div>
 </div>
@@ -259,8 +259,12 @@ header{margin-bottom:18px}h1{font-size:clamp(23px,3vw,30px);letter-spacing:-.04e
 <button class="primary" type="button" id="startPlay">Играть в браузере</button></div>
 <p id="playmessage">Обучение автоматически встанет на паузу. Чтобы возобновить его, нажми «Продолжить обучение» или закрой процесс монитора.</p>
 <div id="playarea" hidden><div id="playframe"><img id="gameimage" alt="Игровой экран Antiyoy" draggable="false"><div id="gameempty">Запуск игры…</div></div>
-<div class="play-side"><h2>Управление</h2><p id="gameinfo">Ожидание запуска</p><p id="modelproof" style="overflow-wrap:anywhere;font-size:12px;color:var(--muted)">Проверка модели…</p><p>Нажимай на клетки и кнопки игры. Перетаскивание двигает карту, колёсико мыши меняет масштаб. На сенсорном экране доступен жест двумя пальцами.</p><button id="gameback" type="button">Назад в меню (Esc)</button> <button id="endTurn" type="button">Закончить ход (Space)</button><p>Партия использует отдельную копию весов. Результат не изменяет обучаемую модель.</p><button class="primary" id="finishPlay" type="button">Закончить игру и продолжить обучение</button></div></div>
+<div class="play-side"><h2>Управление</h2><p id="gameinfo">Ожидание запуска</p><p id="modelproof" style="overflow-wrap:anywhere;font-size:12px;color:var(--muted)">Проверка модели…</p><p>Нажимай на клетки и кнопки игры. Перетаскивание двигает карту, колёсико мыши меняет масштаб. На сенсорном экране доступен жест двумя пальцами.</p><button id="gameback" type="button">Назад в меню (Esc)</button> <button id="endTurn" type="button">Закончить ход (Space)</button><p id="humanLive">Ожидание записи человеческого опыта</p><p>Победы в обычных правилах без тумана используются при следующем безопасном обновлении PPO.</p><button class="primary" id="finishPlay" type="button">Закончить игру и продолжить обучение</button></div></div>
 </section>
+<section class="panel"><div class="panelhead"><h2>Твой опыт</h2><small id="humanLearnStatus">—</small></div>
+<div class="meta"><span id="humanWins">—</span><span id="humanLosses">—</span><span id="humanEligible">—</span><span id="humanExamples">—</span></div>
+<p id="humanLearnDetail" class="muted">—</p>
+<div style="overflow:auto"><table><thead><tr><th>Завершение</th><th>Результат</th><th>Карта</th><th>Противники</th><th>Примеров</th><th>В обучении</th></tr></thead><tbody id="humanHistory"></tbody></table></div></section>
 </div><div class="tab-page" id="tab-settings" hidden>
 <details class="panel profile-panel" open><summary>Настройки обучения</summary>
 <small id="activeProfile">Текущий цикл: —</small>
@@ -571,6 +575,8 @@ function renderParallel(d){
  set('summaryGPU',fresh&&Number.isFinite(g.utilization)&&(!g.gpu_sample_ms||d.now_ms-g.gpu_sample_ms<7500)?num(g.utilization)+'%':'—');
  set('summaryVRAM',g.vram_total_mib?'VRAM '+num(g.vram_used_mib)+' / '+num(g.vram_total_mib)+' МиБ':'Нет данных');
  set('summaryRAM',Number.isFinite(hw.ram_available_mib??p.available_ram_mib)?((hw.ram_available_mib??p.available_ram_mib)/1024).toFixed(1)+' ГиБ':'—');
+ const pressure=hw.memory_pressure||{};
+ set('memoryPressure',pressure.level?'Давление памяти: '+({normal:'нормальное',high:'высокое — сокращаем процессы',critical:'критическое — безопасная остановка'}[pressure.level]||pressure.level)+' · PSI full '+Number(pressure.full_avg10||0).toFixed(2)+'% · swap '+num(pressure.swap_io_mib_s)+' МиБ/с':'');
  set('parallelRate',legacy?'Средняя за цикл: '+num(p.games_per_hour)+' партий/ч':'Сбор (PPO и разогрев): '+num(f.recent_rollout_games_per_hour)+' /ч (окно '+dur(f.rollout_window_seconds)+')');
  set('parallelSamples',legacy?num(p.samples_per_second)+' примеров PPO/с (средняя)':'Сбор примеров: '+num(f.recent_rollout_samples_per_second)+' /с');
  set('parallelEffective',legacy?'':'PPO за время всего цикла: '+num(f.effective_games_per_hour)+' партий/ч');
@@ -645,7 +651,7 @@ function render(d){
  }
  renderSnapshot(d,view,paused);
  const total=d.config?.games||v?.ppo_total,cycleGames=active?currentGames:(p.ppo_games??v?.ppo_games??0);set('cycleprog',num(cycleGames)+' / '+num(total));set('phaseHint',par.phase==='evaluation'?'Пауза PPO: идут контрольные матчи':par.phase==='optimization'?'Обновление весов':Number.isFinite(par.performance?.collected_ppo_games)?'Собрано '+num(par.performance.collected_ppo_games)+' · сохранено '+num(cycleGames):'Сохранено');bar('gamebar',total?100*cycleGames/total:0);
- const hkey=d.history_revision||JSON.stringify(d.history);if(hkey!==historyDrawKey){historyDrawKey=hkey;history(d.history);charts()}const skey=JSON.stringify([hkey,d.benchmark,d.league,d.config?.league,d.active_run,!!d.play?.playing,!!d.play?.launching]);if(skey!==staticDrawKey){staticDrawKey=skey;renderBenchmark(d);renderLeague(d);charts()}renderPlay(d.play||{});renderProfile(d);renderDiagnostics(d);
+ const hkey=d.history_revision||JSON.stringify(d.history);if(hkey!==historyDrawKey){historyDrawKey=hkey;history(d.history);charts()}const skey=JSON.stringify([hkey,d.benchmark,d.league,d.config?.league,d.active_run,!!d.play?.playing,!!d.play?.launching]);if(skey!==staticDrawKey){staticDrawKey=skey;renderBenchmark(d);renderLeague(d);charts()}renderPlay(d.play||{});renderHuman(d);renderProfile(d);renderDiagnostics(d);
 }
 async function refresh(){if(document.hidden||requesting)return;requesting=true;const wanted=$('workerSelect').value;try{const r=await fetch('/api/status?worker='+encodeURIComponent(wanted)+'&preferred='+encodeURIComponent(data?.selected_worker??-1)+'&observe='+(activeTab==='overview'&&!paused?'1':'0')+'&history_rev='+encodeURIComponent(data?.history_revision||''),{cache:'no-store',signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error('HTTP '+r.status);const next=await r.json();if(wanted===$('workerSelect').value)render(next)}catch(e){$('status').className='status wait';set('statuslabel','Нет связи');set('statusdetail','Локальный монитор недоступен. Последние данные сохранены на экране.');if(data){data.parallel_fresh=false;renderResources(data);set('summaryCPU','—');set('summaryTrainCPU','Нет связи')}$('snapshot').className='snapshot-tag warning';set('snapshot','Нет связи'+(view?.timestamp_ms?' · последний снимок '+time(view.timestamp_ms):''))}finally{requesting=false}}
 $('workerSelect').onchange=()=>refresh();
@@ -673,6 +679,16 @@ async function operation(path,opts={}){
  if(acting)return;acting=true;
  try{await action(path,opts);await refresh()}catch(e){error(e.message)}finally{acting=false}
 }
+function renderHuman(d){
+ const h=d.human_experience||{}, l=d.parallel?.human_learning||d.progress?.human_learning||{};
+ set('humanWins','Побед: '+num(h.wins??0));set('humanLosses','Поражений: '+num(h.losses??0));
+ set('humanEligible','Доступно побед для обучения: '+num(h.victories_available??0));
+ set('humanExamples','Примеров: '+num(h.rows??0));
+ const labels={accepted:'Дообучение принято',rejected:'Обновление отклонено (контроль)',pending:'Ожидание PPO',no_eligible_wins:'Нет подходящих побед',not_enough_ppo_anchors:'Недостаточно контрольных состояний',nonfinite_update:'Обновление отменено',error:'Дообучение пропущено'};
+ set('humanLearnStatus',labels[l.status]||'Ожидание обучения');
+ set('humanLearnDetail',l.games?'В последнем обновлении: '+num(l.games)+' партий, '+num(l.samples)+' примеров'+(l.ppo_anchor_kl?' · KL: '+l.ppo_anchor_kl.map(x=>Number(x).toFixed(4)).join(' / '):''):'Сыграй и победи модель. Игры с отменой ходов или несовместимыми правилами сохраняются, но не используются для дообучения.');
+ const table=$('humanHistory');table.replaceChildren();for(const g of h.recent||[]){const tr=document.createElement('tr');for(const v of [new Date(g.timestamp_ms).toLocaleString(),({won:'Победа',lost:'Поражение',abandoned:'Прервана'})[g.outcome]||'—',({1:'Small',2:'Medium',4:'Big',9:'Huge',16:'Grand'})[g.size]||'—',num(g.bots),num(g.family_rows+g.spatial_rows),g.eligible?'Доступна':'Нет']){const td=document.createElement('td');td.textContent=v;tr.append(td)}table.append(tr)}
+}
 function renderPlay(p){
  playState=p;controlToken=p.control_token;
  const active=p.playing||p.launching,waiting=p.requested&&!p.paused;
@@ -685,6 +701,7 @@ function renderPlay(p){
  if(p.game)set('gameinfo','Клеток: '+num(p.game.tiles)+' · Ход государства '+(p.game.turn+1)+' · Seed '+p.game.seed);
  else set('gameinfo','Ожидание запуска');
  if(p.game&&p.model_verified){const g=p.game;
+   set('humanLive',g.human_result==='won'?(g.human_eligible?'Победа записана. Опыт доступен для дообучения.':'Победа записана (не подходит для обучения).'):g.human_result==='lost'?'Поражение записано.':g.human_result==='abandoned'?'Партия прервана.':'Записано ходов: '+num(g.human_actions??0)+' · примеров: '+num(g.human_examples??0)+(g.human_skipped?' · пропущено: '+num(g.human_skipped):''));
    set('modelproof','Источник: '+p.model_source+' · '+g.source_format+(g.source_format!==g.policy_format?' → '+g.policy_format:'')+'. SHA-256: '+g.loaded_model_sha256+' · Нейросетевых ботов: '+g.neural_bots+' / '+g.bots+' · решений: '+num(g.policy_decisions)+' (целей: '+num(g.spatial_decisions)+') · действий: '+num(g.executed_actions)+' · ошибок: '+num(g.invalid_actions));
  }else set('modelproof','Модель ещё не подтверждена игровым движком.');
  if(frameSession!==p.session){frameSession=p.session;if(frameURL)URL.revokeObjectURL(frameURL);frameURL=null;$('gameimage').removeAttribute('src');events=[];pointerSlots.clear()}

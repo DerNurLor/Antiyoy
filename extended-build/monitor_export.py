@@ -5,10 +5,11 @@ import math
 from pathlib import Path
 import re
 import training_storage
+import human_replay
 
 RECORD_LIMIT = 32 * 1024 * 1024
 RUN_FILES = ("config.json", "progress.json", "parallel.json", "neural-training-report.json",
-             "selection.json", "storage-compacted.json", "ppo-metrics.json", "validation.json", "evaluations.json", "evaluation-current.json", "evaluation-batches.json")
+             "selection.json", "storage-compacted.json", "ppo-metrics.json", "validation.json", "evaluations.json", "evaluation-current.json", "evaluation-batches.json", "human-learning.json")
 ROOT_FILES = ("initial-model.json", "champion-report.json", "torch-optimizer.json",
               "training-profile.json", "storage-settings.json", "storage-status.json", "resource-control.json")
 PLAY_FIELDS = ("requested", "paused", "launching", "playing", "frame", "game",
@@ -53,7 +54,7 @@ def write_report(output, root, snapshot, play=None):
     """Write a single valid JSON document; history is streamed record by record.
 
     This captures available data at export time, not an atomic training checkpoint.
-    No model binaries, optimizer tensors, process logs or browser session files are read.
+    No model binaries, optimizer tensors, process logs or raw browser demonstrations are read. Only final human-match metadata is included.
     """
     root = Path(root).resolve()
     started = now()
@@ -188,6 +189,8 @@ def write_report(output, root, snapshot, play=None):
     array(suite_records("benchmarks"))
     output.write(b',"leagues":')
     array(suite_records("leagues"))
+    output.write(b',"human_matches":')
+    array(encode(d) for _,d in human_replay.manifests(root))
     output.write(b',"diagnostics":')
     diagnostics = dict(counts, warnings=warnings, finished_at=now(),
                        record_limit_bytes=RECORD_LIMIT, live_snapshot=True)

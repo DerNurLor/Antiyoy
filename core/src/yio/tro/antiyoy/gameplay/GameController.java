@@ -429,6 +429,7 @@ public class GameController {
     private void checkToEndTurn() {
         if (!canEndTurn()) return;
 
+        HumanExperience.commit(HumanExperience.before(this,NeuralLegalActions.END,null,null,null));
         readyToEndTurn = false;
         endTurnActions();
         if (leagueNextPending || leagueFinished) return;
@@ -814,6 +815,7 @@ public class GameController {
 
 
     public void defaultValues() {
+        HumanExperience.invalidate(this,"reset");
         leagueRounds=0;
         leagueNextPending=false;
         leagueFinished=false;
@@ -1053,6 +1055,7 @@ public class GameController {
         boolean success = snapshotManager.undoAction();
 
         if (success) {
+            HumanExperience.invalidate(this,"undo");
             resetCurrentTouchCount();
         }
     }
@@ -1182,6 +1185,10 @@ public class GameController {
             if (!GameRules.replayMode) return;
         }
 
+        Hex oldHumanHex=unit.currentHex;
+        HumanExperience.Pending human=HumanExperience.before(this,
+            target.fraction==unit.getFraction()?(target.containsTree()?NeuralLegalActions.CUT:NeuralLegalActions.MOVE):
+            target.fraction==GameRules.NEUTRAL_FRACTION?NeuralLegalActions.NEUTRAL:NeuralLegalActions.ATTACK,unitProvince,unit,target);
         replayManager.onUnitMoved(unit.currentHex, target);
         if (isMovementPeaceful(unit, target)) {
             moveUnitPeacefully(unit, target);
@@ -1189,6 +1196,7 @@ public class GameController {
             moveUnitWithAttack(unit, target, unitProvince);
         }
 
+        if(oldHumanHex.unit!=unit&&target.containsUnit()&&target.fraction==turn)HumanExperience.commit(human);
         if (isPlayerTurn()) {
             fieldManager.moveZoneManager.hide();
         }

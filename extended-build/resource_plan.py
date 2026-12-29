@@ -79,12 +79,45 @@ class MemoryGuard:
     def reconfigure(self,workers,reserve):
         self.maximum=workers;self.reserve=reserve
         self.limit=min(self.limit,workers)
-    def update(self,available,now):
+    def update(self,available,now,pressure="normal"):
         low=max(512,self.reserve//2)
-        if available<low:
+        if pressure=="critical" or available<low:
             self.limit=1;self.last_raise=now
-        elif available<self.reserve:
+        elif pressure=="high" or available<self.reserve:
             self.limit=max(1,self.limit-1);self.last_raise=now
         elif available>self.reserve+512 and now-self.last_raise>=3:
             self.limit=min(self.maximum,self.limit+1);self.last_raise=now
         return self.limit
+
+class MemoryPressure:
+    """Linux PSI distinguishes active reclaim/thrashing from harmless occupied swap."""
+    def __init__(self):
+        self.previous=None
+    def sample(self,now,proc=None):
+        from pathlib import Path
+        root=Path(proc or "/proc")
+        values=dict(some_avg10=0.,full_avg10=0.,swap_fraction=0.,swap_io_mib_s=0.,level="normal")
+        try:
+            for line in (root/"pressure/memory").read_text().splitlines():
+                parts=line.split()
+                if parts[0] in ("some","full"):
+                    values[parts[0]+"_avg10"]=max(0.,float(parts[1].split("=")[1]))
+        except (OSError,ValueError,IndexError):pass
+        try:
+            mem={line.split(":")[0]:int(line.split()[1]) for line in (root/"meminfo").read_text().splitlines()}
+            if mem.get("SwapTotal",0)>0:
+                values["swap_fraction"]=max(0.,min(1.,1-mem["SwapFree"]/mem["SwapTotal"]))
+        except (OSError,ValueError,KeyError,IndexError):pass
+        try:
+            stats=dict(line.split() for line in (root/"vmstat").read_text().splitlines())
+            pages=int(stats["pswpin"])+int(stats["pswpout"])
+            if self.previous and now>self.previous[0]:
+                rate=max(0,pages-self.previous[1])*os.sysconf("SC_PAGE_SIZE")/1048576/(now-self.previous[0])
+                values["swap_io_mib_s"]=round(rate,2)
+            self.previous=(now,pages)
+        except (OSError,ValueError,KeyError):pass
+        if values["full_avg10"]>=3 or (values["swap_fraction"]>=.90 and values["swap_io_mib_s"]>=8):
+            values["level"]="critical"
+        elif values["some_avg10"]>=4 or values["full_avg10"]>=.75 or (values["swap_fraction"]>=.65 and values["swap_io_mib_s"]>=2):
+            values["level"]="high"
+        return values

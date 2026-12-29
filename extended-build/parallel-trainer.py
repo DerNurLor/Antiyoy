@@ -20,6 +20,7 @@ import neural_league as league
 import model_format as formats
 import resource_plan as resources
 import native_bootstrap
+import human_replay
 from monitor_metrics import CycleMetrics, CPUUsage, system_memory
 
 def save(path, data):
@@ -244,6 +245,9 @@ class Coordinator:
         self.max_workers=min(self.worker_ceiling,self.control["workers"] or self.default_workers)
         reserve=self.control["reserve_mib"] or args.ram_reserve_mib
         self.guard=resources.MemoryGuard(self.max_workers,reserve)
+        self.pressure_probe=resources.MemoryPressure()
+        self.pressure=self.pressure_probe.sample(time.monotonic())
+        self.critical_since=None
         self.worker_factory=None;self.last_resource_check=0.;self.retry_resource_after=0.;self.retired_restarts=0
         self.peak_pool=0
         self.last_memory_check=0.;self.available_memory=memory_mib()
@@ -262,6 +266,8 @@ class Coordinator:
         self.completed_evals=0;self.n_results=0;self.last_telemetry=0;self.last_gpu=0;self.gpu={}
         self.totals=collections.Counter();self.events=collections.Counter()
         self.optimizer=None
+        self.human_learning={"status":"pending","accepted":False,"games":0,"samples":0}
+        self.human_seen=None;self.human_history=[]
         self.rollout_target=0;self.rollout_collected=0;self.rollout_bytes=0;self.rollout_packets=[];self.optimized_samples=0
         self.inference=None
         self.architecture=self.config.get("architecture") or formats.details(self.last_model)
@@ -316,6 +322,24 @@ class Coordinator:
             self.inference.set_batch_limit(min(self.max_workers,control["inference_batch"] or self.args.inference_batch or self.max_workers))
         print("LIVE RESOURCES",control,"target",self.max_workers,flush=True)
 
+    def memory_tick(self,now):
+        self.available_memory=memory_mib()
+        self.pressure=self.pressure_probe.sample(now)
+        level=self.pressure["level"]
+        self.guard.update(self.available_memory,now,level)
+        self.last_memory_check=now
+        if level=="critical":
+            if self.critical_since is None:self.critical_since=now
+            # Prolonged active pressure can kill the entire desktop cgroup.
+            # Exit via the ordinary checkpoint-preserving stop, never promote an
+            # incompletely updated candidate. Do not disable systemd-oomd.
+            # If pressure clears while workers drain, training proceeds normally.
+            if now-self.critical_since>=8:
+                print("Critical memory pressure: stopping at last committed checkpoint.",flush=True)
+                self.telemetry(True)
+                raise KeyboardInterrupt
+        else:self.critical_since=None
+
     def resource_tick(self,force=False):
         # Called only by the coordinator, outside dispatch/accept loops. No
         # running game, pending rollout, policy/optimizer or checkpoint is replaced.
@@ -328,8 +352,7 @@ class Coordinator:
             if control!=self.control:
                 self.apply_resource_control(control);self.resource_error=None
         except (OSError,ValueError) as exc:self.resource_error=str(exc)
-        self.available_memory=memory_mib()
-        self.guard.update(self.available_memory,now);self.last_memory_check=now
+        self.memory_tick(now)
         if not self.workers:return
         w=self.workers[-1]
         if w.retiring_since is not None:
@@ -357,7 +380,7 @@ class Coordinator:
         action=resources.pool_action(self.workers,min(self.max_workers,self.guard.limit),self.available_memory,self.guard.reserve,heap_mib(self.args.worker_heap))
         if action=="retire":
             w.retiring_since=now;(w.path/"stop").touch()
-        elif action=="grow" and now>=self.retry_resource_after:
+        elif action=="grow" and self.pressure["level"]=="normal" and now>=self.retry_resource_after:
             try:
                 self.workers.append(self.worker_factory(len(self.workers)))
                 self.peak_pool=max(self.peak_pool,len(self.workers))
@@ -374,7 +397,8 @@ class Coordinator:
                     ready=sum(w.ready and w.retiring_since is None for w in self.workers),
                     starting=sum(not w.ready and w.retiring_since is None for w in self.workers),
                     retiring=sum(w.index>=min(self.max_workers,self.guard.limit) or w.retiring_since is not None for w in self.workers),
-                    waiting_for_ram=len(self.workers)<self.max_workers and self.available_memory<self.guard.reserve+heap_mib(self.args.worker_heap)+320,
+                    waiting_for_ram=len(self.workers)<self.max_workers and (self.pressure["level"]!="normal" or self.available_memory<self.guard.reserve+heap_mib(self.args.worker_heap)+320),
+                    memory_pressure=self.pressure,
                     error=self.resource_error)
 
     def check_deadline(self):
@@ -441,13 +465,13 @@ class Coordinator:
         save(self.run/"parallel.json",dict(telemetry_version=2,timestamp_ms=int(time.time()*1000),backend=self.device,phase=self.phase,workers=len(self.workers),active_workers=min(self.admission_limit(self.phase=="evaluation"),sum(w.ready and w.retiring_since is None and w.index<self.max_workers for w in self.workers)),target_workers=self.max_workers,memory_limit=self.guard.limit,resource_mode=self.args.resource_mode,autotune=self.tune_rates,busy=sum(w.job is not None for w in self.workers),
              games=self.games,samples=self.samples,warmup_games=self.warmup,evaluation_games=self.completed_evals,rollout_results=self.n_results,
              games_per_hour=round(self.games*3600/elapsed,1),samples_per_second=round(self.samples/elapsed,1),
-             available_ram_mib=memory.get('ram_available_mib'),ram_reserve_mib=self.guard.reserve,hardware=dict(memory,**cpu,disk_free_mib=round(disk.free/1048576)),resource_control=self.resource_status(),
+             available_ram_mib=memory.get('ram_available_mib'),ram_reserve_mib=self.guard.reserve,hardware=dict(memory,**cpu,disk_free_mib=round(disk.free/1048576),memory_pressure=self.pressure),resource_control=self.resource_status(),
              rollout_target=self.rollout_target,rollout_collected=self.rollout_collected,rollout_mib=round(self.rollout_bytes/1048576,1),rollout_max_mib=self.args.rollout_max_mib,last_packet_mib=self.last_packet_mib,rollout_packets=len(self.rollout_packets),optimized_samples=self.optimized_samples,
              optimization_target=self.optimization_target,optimization_samples=self.optimization_samples,optimization_steps=self.optimization_steps,optimization_samples_per_second=opt_rate,
              eval_stage=self.eval_stage,eval_target=self.eval_target,eval_collected=self.eval_collected,eval_groups=self.eval_groups,worker_stall_seconds=self.args.worker_stall_seconds,worker_restarts=self.retired_restarts+sum(w.restarts for w in self.workers),
              tf32=self.args.tf32 and self.device=="cuda",gpu=gpu,minibatch=self.args.minibatch,epochs=self.args.epochs,amp=self.args.amp and self.device=="cuda",
              loss=self.last_loss,inference=self.inference.stats() if self.inference else {"mode":"local"},architecture=self.architecture,kl=opt.last_kl if opt else None,clip_fraction=opt.last_clip if opt else None,ppo_epochs=opt.last_epochs if opt else 0,optimizer_restored=self.optimizer_restored,policy_version=self.policy_version,prefetch_pending=len(self.prefetch_indices),
-             prefetch_used=self.prefetch_used,prefetch_replayed=self.prefetch_replayed,
+             prefetch_used=self.prefetch_used,prefetch_replayed=self.prefetch_replayed,human_learning=self.human_learning,
              entropy=opt.last_entropy if opt else None,critic_mae=opt.last_critic_mae if opt else None,
              critic_explained_variance=opt.last_explained_variance if opt else None,worker_states=worker_states,performance=perf))
     def pause_if_needed(self):
@@ -500,6 +524,8 @@ class Coordinator:
             env["NEURAL_INFERENCE_SOCKET"]=self.inference.path
         # Browser control lease is handled by this coordinator rather than each isolated JVM.
         initial=min(self.max_workers,resources.worker_capacity(self.worker_ceiling,memory_mib(),heap_mib(self.args.worker_heap),self.guard.reserve,"intensive",self.max_workers))
+        self.memory_tick(time.monotonic())
+        initial=min(initial,self.guard.limit,2 if self.pressure["level"]!="normal" else self.max_workers)
         print(f"PARALLEL TRAIN device={self.device} workers={initial}/{self.max_workers} heap={self.args.worker_heap}",flush=True)
         factory=lambda i:Worker(i,self.run,cp,self.config,self.args.worker_heap,env,java,native_dir,self.args.worker_stall_seconds)
         for i in range(initial):
@@ -509,7 +535,7 @@ class Coordinator:
         while not all((w.path/"ready.json").is_file() for w in self.workers):
             for w in self.workers:w.check()
             if time.monotonic()>deadline:raise TimeoutError("Game workers did not initialize")
-            self.pause_if_needed();time.sleep(.12)
+            self.memory_tick(time.monotonic());self.pause_if_needed();time.sleep(.12)
         for w in self.workers:
             if read(w.path/"ready.json",{}).get("protocol")!=2:raise ValueError("Worker protocol mismatch")
             w.ready=True
@@ -531,7 +557,7 @@ class Coordinator:
         self.optimizer.save(self.run/"progress-optimizer.pt",sha)
         self.last_model=self.run/"progress-policy.bin"
         save(self.run/"progress.json",dict(teacher_games=self.warmup,ppo_games=self.games,teacher_samples=0,
-                 ppo_samples=self.total_samples,optimized_samples=self.optimized_samples,rollout_packets=len(self.rollout_packets),seed=self.config["seed"],model_sha256=sha,backend=self.device,policy_version=self.policy_version,training_scenarios=dict(self.training_scenarios),training_opponents=dict(self.training_opponents),training_curriculum=dict(self.training_curriculum)))
+                 ppo_samples=self.total_samples,optimized_samples=self.optimized_samples,rollout_packets=len(self.rollout_packets),seed=self.config["seed"],model_sha256=sha,backend=self.device,policy_version=self.policy_version,human_learning=self.human_learning,training_scenarios=dict(self.training_scenarios),training_opponents=dict(self.training_opponents),training_curriculum=dict(self.training_curriculum)))
 
     def matches(self,stage,indices,actor,frozen,frozen_by_index=None,next_indices=(),next_mapping=None):
         self.set_phase("rollout" if stage<2 else "evaluation")
@@ -584,8 +610,7 @@ class Coordinator:
         while jobs or previous or any(w.job is not None and w.job["index"] in current for w in self.workers):
             self.pause_if_needed();now=time.monotonic()
             if now-self.last_memory_check>=.5:
-                self.last_memory_check=now;self.available_memory=memory_mib()
-                self.guard.update(self.available_memory,now)
+                self.memory_tick(now)
             if stage<2 and now-disk_checked>=.5:
                 disk_checked=now;disk_free=shutil.disk_usage(self.run).free
             for w in self.workers:
@@ -685,6 +710,18 @@ class Coordinator:
         self.set_phase("optimization");self.telemetry(True)
         try:
             samples=self.optimizer.train(data,self.pause_if_needed)
+            if stage==1 and self.settings["rules"]=="classic" and not self.settings["fog"] and not self.settings["diplomacy"]:
+                fingerprint=tuple((p.name,d["timestamp_ms"]) for p,d in human_replay.manifests(self.root) if d.get("eligible") is True)
+                if self.human_seen!=fingerprint:
+                    self.human_seen=fingerprint
+                    try:
+                        self.human_learning=human_replay.improve(self.optimizer,self.root,data,self.config["seed"]+start,self.pause_if_needed)
+                    except (OSError,ValueError,RuntimeError) as exc:
+                        self.human_learning={"status":"error","accepted":False,"games":0,"samples":0}
+                        print("Human replay skipped safely:",exc,flush=True)
+                    self.human_history.append(dict(self.human_learning,after_ppo_games=start+actual,policy_version=self.policy_version+1))
+                    # Metrics become authoritative only when the corresponding model is committed.
+                    print("HUMAN REPLAY",json.dumps(self.human_learning),flush=True)
         finally:
             data.close()
         if stage==0:self.warmup+=actual
@@ -697,6 +734,7 @@ class Coordinator:
         self.last_packet_mib=round(self.rollout_bytes/1048576,1);self.rollout_bytes=0
         self.policy_version+=1
         self.progress()
+        save(self.run/"human-learning.json",{"rows":self.human_history})
         self.learning_metrics.append(dict(ppo_games=self.games,teacher_games=self.warmup,policy_version=self.policy_version,
              model_sha256=self.digest(self.last_model),entropy=self.optimizer.last_entropy,critic_mae=self.optimizer.last_critic_mae,
              critic_explained_variance=self.optimizer.last_explained_variance,kl=self.optimizer.last_kl,clip_fraction=self.optimizer.last_clip,
@@ -755,8 +793,7 @@ class Coordinator:
         while pending or any(w.job is not None for w in self.workers):
             self.pause_if_needed();now=time.monotonic()
             if now-self.last_memory_check>=.5:
-                self.last_memory_check=now;self.available_memory=memory_mib()
-                self.guard.update(self.available_memory,now)
+                self.memory_tick(now)
             for w in self.workers:
                 if not getattr(w,"ready",True) or getattr(w,"retiring_since",None) is not None:continue
                 result=w.poll()
@@ -802,13 +839,18 @@ class Coordinator:
             self.update(0,self.warmup,min(self.args.rollout_games,self.settings["teacher_games"]-self.warmup))
         imitation=self.run/"imitation-ayn4.bin";shutil.copyfile(self.last_model,imitation);shutil.copyfile(self.last_model,self.frozen)
         total=self.settings["games"];checkpoint=max(8,self.args.rollout_games,total//16*4)
+        # In a league the historical and independent held-out gates remain full-size.
+        # All intermediate candidates use the same paired screen, not a mixture
+        # of different sample populations. Preserve map/faction coverage where possible.
+        validation_games=self.settings["validation"]
+        if self.league:validation_games=min(validation_games,max(24,2*len(self.settings["maps"])*len(self.settings["factions"])))
         validations=[];best=-math.inf;selected_at=0;selected=self.run/"neural-policy.bin"
         checkpoints=[];shortlist=[];league_matches=[]
         if self.league:(self.run/"checkpoints").mkdir(exist_ok=True)
         while self.games<total:
             self.update(1,self.games,resources.next_rollout(self.games,total,checkpoint,self.args.rollout_games))
             if self.games%checkpoint==0 or self.games==total:
-                m=self.evaluate(2,self.settings["validation"],self.last_model)
+                m=self.evaluate(2,validation_games,self.last_model)
                 validations.append(dict(ppo_games=self.games,metrics=m,sha256=self.digest(self.last_model)))
                 save(self.run/"validation.json",{"rows":validations})
                 score=objective(m)
@@ -816,7 +858,7 @@ class Coordinator:
                     path=self.run/"checkpoints"/("at-%d.bin"%self.games)
                     shutil.copyfile(self.last_model,path)
                     self.optimizer.save(path.with_suffix(".pt"),self.digest(path))
-                    checkpoints.append(dict(ppo_games=self.games,sha256=self.digest(path),path=path,metrics=benchmark.summary(m,self.settings["validation"]),objective=score))
+                    checkpoints.append(dict(ppo_games=self.games,sha256=self.digest(path),path=path,metrics=benchmark.summary(m,validation_games),objective=score))
                 if score>best:
                     best=score;selected_at=self.games
                     shutil.copyfile(self.last_model,selected)
@@ -891,8 +933,9 @@ class Coordinator:
             selected_after_ppo_games=selected_at,selected_distance_from_imitation=distance,validation=validations,
             heldout_trained=heldout,heldout_random=random,heldout_imitation=ref,heldout_reference=ref,head_to_head=duel,
             benchmark_id=suite,fixed_candidate=fixed_c,fixed_reference=fixed_r,fixed_archive=archives,
-            evaluation_plan=dict(random_baseline_evaluated=random_baseline,random_baseline_skipped_matches=0 if random_baseline else test),
+            evaluation_plan=dict(validation_screen_games=validation_games,validation_requested=self.settings["validation"],random_baseline_evaluated=random_baseline,random_baseline_skipped_matches=0 if random_baseline else test),
             seed_override=self.config["seed"],round_limit=self.settings["rounds"],large_maps=self.config["large_maps"])
+        report["human_learning"]=self.human_learning
         report["inference"]=self.inference.stats() if self.inference else {"mode":"local"}
         report.update(resource_control=self.resource_status(),worker_restarts=self.retired_restarts+sum(w.restarts for w in self.workers),training_scenarios=dict(self.training_scenarios),training_opponents=dict(self.training_opponents),training_curriculum=dict(self.training_curriculum),ppo_metrics=self.learning_metrics,prefetch_used=self.prefetch_used,prefetch_replayed=self.prefetch_replayed,rollout_packets=self.rollout_packets,optimized_samples=self.optimized_samples,resource_mode=self.args.resource_mode,tf32=self.args.tf32 and self.device=="cuda",performance=self.metrics.snapshot(),minibatch=self.args.minibatch,epochs=self.args.epochs,rollout_games=self.args.rollout_games)
         if self.league:report.update(league_shortlist=shortlist,league_matches=league_matches,league_rollout_opponents=dict(self.opponent_rollouts),league_war_opponent=self.league.get("war_opponent"))

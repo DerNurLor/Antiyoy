@@ -15,7 +15,7 @@ import native_bootstrap
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
-PLAY_PROTOCOL = 3
+PLAY_PROTOCOL = 4
 spec = importlib.util.spec_from_file_location("training_weights", HERE/"train-forever.py")
 weights = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(weights)
@@ -269,8 +269,12 @@ class Controller:
         p=self.process;self.process=None
         if p and p.poll() is None:
             try:
-                os.killpg(p.pid,signal.SIGTERM)
-                p.wait(timeout=5)
+                # Give the Java render thread time to commit an abandoned/result manifest.
+                if self.session:(self.session/"stop").touch()
+                try:p.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    os.killpg(p.pid,signal.SIGTERM)
+                    p.wait(timeout=5)
             except ProcessLookupError:pass
             except subprocess.TimeoutExpired:
                 try:os.killpg(p.pid,signal.SIGKILL)

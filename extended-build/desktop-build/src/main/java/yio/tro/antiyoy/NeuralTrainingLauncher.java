@@ -361,11 +361,12 @@ public final class NeuralTrainingLauncher {
             // Dedicated opening scenarios only during mixed PPO. Never alter the held-out
             // or historical seed/seat schedule, or override the user-selected map set.
             boolean mixedRollout=stage==1&&settings.opponents.equals("mixed");
-            boolean rush=mixedRollout&&(k%16==0||k%16==15);
+            boolean rush=mixedRollout&&(k%16==0||k%16==7||k%16==15);
             boolean neuralPressure=mixedRollout&&k%8==1;
             matchCurriculum=rush?"opening_rush":neuralPressure?"neural_pressure":"standard";
             if(rush||neuralPressure){
-                for(int map:settings.maps)size=Math.min(size,map);
+                // Leave one rush variant on its normally scheduled map.
+                if(k%16!=7)for(int map:settings.maps)size=Math.min(size,map);
                 for(int factions:settings.factions)n=Math.min(n,factions);
             }
             p.levelSize=size;p.fractionsQuantity=n;p.difficulty=Difficulty.NEURAL;p.colorOffset=0;p.slayRules=false;
@@ -402,7 +403,7 @@ public final class NeuralTrainingLauncher {
             matchOpponentDifficulty=-1;
             for(int f=0;f<n;f++){
                 if(seats[f]==0){
-                    gameController.getAiList().set(f,rush?new AiTrainingRush(gameController,f,k%16==15):new AiStrategic(gameController,f,baseline));
+                    gameController.getAiList().set(f,rush?new AiTrainingRush(gameController,f,k%16!=0):new AiStrategic(gameController,f,baseline));
                     matchOpponentDifficulty=rush?Difficulty.GRANDMASTER:baseline;
                 }
                 else if(!(gameController.getAiList().get(f) instanceof AiNeural))throw new AssertionError("Neural factory not active");

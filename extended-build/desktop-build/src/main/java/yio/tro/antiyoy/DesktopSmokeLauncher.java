@@ -20,7 +20,7 @@ import yio.tro.antiyoy.gameplay.rules.GameRules;
 public final class DesktopSmokeLauncher {
     public static void main(String[] args) {
         String mode = args.length == 0 ? "league" : args[0];
-        if (!mode.equals("league") && !mode.equals("world") && !mode.equals("normal") && !mode.equals("graphics") && !mode.equals("doctrine") && !mode.equals("easy") && !mode.equals("neural-world"))
+        if (!mode.equals("league") && !mode.equals("world") && !mode.equals("normal") && !mode.equals("graphics") && !mode.equals("doctrine") && !mode.equals("easy") && !mode.equals("neural-world") && !mode.equals("human-replay"))
             throw new IllegalArgumentException("Expected league, world, graphics or normal");
         YioGdxGame.platformType = PlatformType.pc;
         Lwjgl3ApplicationConfiguration config = new Lwjgl3ApplicationConfiguration();
@@ -56,6 +56,55 @@ public final class DesktopSmokeLauncher {
             System.out.println("ENGINE TERRAIN PASS: "+tiles+" connected cells");
         }
 
+        /** Exercise the exact capture hooks and a real engine finish, in an isolated test directory. */
+        private void verifyHumanReplay(){
+            try{
+                var root=java.nio.file.Files.createTempDirectory("human-replay-smoke-");
+                var actor=yio.tro.antiyoy.ai.neural.NeuralPolicy.randomDeep(53,256);
+                java.io.File model=root.resolve("model.bin").toFile();
+                try(java.io.FileOutputStream out=new java.io.FileOutputStream(model)){actor.write(out);}
+                String sha=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(java.nio.file.Files.readAllBytes(model.toPath())));
+                yio.tro.antiyoy.ai.neural.NeuralRuntime.session=new yio.tro.antiyoy.ai.neural.NeuralRuntime.Session(actor,null,new int[]{0,4},53);
+                LoadingParameters p=LoadingParameters.getInstance();p.loadingType=LoadingType.skirmish;p.playersNumber=1;p.fractionsQuantity=2;
+                p.levelSize=LevelSize.SMALL;p.colorOffset=0;p.difficulty=Difficulty.NEURAL;p.slayRules=false;p.extendedEconomy=false;p.economyRevision=0;
+                p.diplomacy=false;p.fogOfWar=false;p.treesPercentageIndex=2;p.genProvinces=1;p.aiStyle=1;p.campaignLevelIndex=53;
+                p.terrainSettings=new TerrainSettings(60,55,18,1,55);
+                YioGdxGame.random.setSeed(53);gameController.random.setSeed(53);
+                LoadingManager.getInstance().startGame(p);
+                gameController.turn=0;
+                for(var province:gameController.fieldManager.provinces)if(province.getFraction()==0)province.money=1000;
+                yio.tro.antiyoy.gameplay.HumanExperience.start(root.toFile(),gameController,sha,1,1,53,true);
+                for(int i=0;i<6;i++){
+                    var legal=yio.tro.antiyoy.gameplay.NeuralLegalActions.enumerate(gameController,0,false,false);
+                    var candidates=legal.byType[1];
+                    if(candidates.size()<2)throw new AssertionError("Expected multiple real target choices");
+                    var action=candidates.stream().filter(a->a.target.fraction==0&&a.target.isFree()).findFirst().orElse(candidates.get(0));
+                    if(!yio.tro.antiyoy.gameplay.NeuralLegalActions.execute(gameController,0,action))throw new AssertionError("Capture fixture action failed");
+                }
+                // Test-only winner fixture; actual confirmation goes through FinishGameManager.
+                gameController.fieldManager.provinces.removeIf(province->province.getFraction()!=0);
+                gameController.finishGameManager.perform();
+                String result=java.nio.file.Files.readString(root.resolve("human-result.json"));
+                if(!result.contains("\"outcome\":\"won\"")||!result.contains("\"eligible\":true")||!result.contains("\"actions\":6"))throw new AssertionError(result);
+                for(int kind=0;kind<2;kind++){
+                    var file=root.resolve(kind==0?"human-family.bin":"human-spatial.bin");
+                    var data=java.nio.ByteBuffer.wrap(java.nio.file.Files.readAllBytes(file)).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                    int width=896+2+(kind==0?0:16*60);
+                    if(data.remaining()<4*width*4||data.remaining()%(width*4)!=0)throw new AssertionError("Bad capture binary");
+                    while(data.remaining()>0){
+                        for(int j=0;j<896;j++)if(!Float.isFinite(data.getFloat()))throw new AssertionError("Nonfinite observation");
+                        int mask=(int)data.getFloat(),action=(int)data.getFloat();
+                        if(mask<=0||action<0||action>=(kind==0?19:16)||(mask&(1<<action))==0)throw new AssertionError("Illegal recorded choice");
+                        for(int j=898;j<width;j++)if(!Float.isFinite(data.getFloat()))throw new AssertionError("Nonfinite candidate");
+                    }
+                }
+                yio.tro.antiyoy.gameplay.HumanExperience.close();
+                yio.tro.antiyoy.ai.neural.NeuralRuntime.session=null;
+                for(var file:root.toFile().listFiles())file.delete();root.toFile().delete();
+                System.out.println("ENGINE PASS: human-replay");
+            }catch(Exception e){throw new IllegalStateException("Human replay smoke failed",e);}
+        }
+
         @Override public void render() {
             if (System.nanoTime() > deadline) throw new IllegalStateException("Engine test deadline exceeded");
             if (!started) {
@@ -79,6 +128,9 @@ public final class DesktopSmokeLauncher {
                         f.delete();yio.tro.antiyoy.ai.neural.NeuralRuntime.configureImport(null,null,null);
                         System.out.println("ENGINE PASS: imported checkpoint and corrupted checkpoint fallback");
                     }catch(java.io.IOException e){throw new RuntimeException(e);}
+                }
+                if(mode.equals("human-replay")){
+                    verifyHumanReplay();Gdx.app.exit();return;
                 }
                 LoadingParameters p = LoadingParameters.getInstance();
                 p.loadingType = LoadingType.skirmish;

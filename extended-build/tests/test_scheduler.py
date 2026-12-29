@@ -85,7 +85,7 @@ def scheduler():
         c.prefetch_indices=set();c.frozen=f;c.active_workers=1;c.max_workers=3;c.guard=SimpleNamespace(limit=3,update=lambda *_:None)
         trace=[];c.workers=[EvalWorker(i,trace) for i in range(3)];c.digest=lambda x:hashlib.sha256(x.read_bytes()).hexdigest();c.inference=None
         c.serial=0;c.set_phase=lambda *_:None;c.telemetry=lambda *_:None;c.pause_if_needed=lambda:None
-        c.last_memory_check=0;c.available_memory=4096;c.n_results=c.completed_evals=c.peak_workers=0;c.totals=collections.Counter()
+        c.pressure_probe=SimpleNamespace(sample=lambda *_:{"level":"normal"});c.critical_since=None;c.last_memory_check=0;c.available_memory=4096;c.n_results=c.completed_evals=c.peak_workers=0;c.totals=collections.Counter()
         c.metrics=SimpleNamespace(result=lambda *_:None);c.eval_history=[]
         merge=lambda rows:dict(matches=len(rows),indices=[r["mark"] for r in rows])
         # Mixed groups include same stage with different immutable actors.
@@ -116,7 +116,7 @@ def live_resources():
         root=Path(t);clock=[10.];memory=[8192]
         c=object.__new__(mod.Coordinator);c.root=root;c.args=SimpleNamespace(workers=0,resource_mode="intensive",ram_reserve_mib=1024,worker_heap="512m",inference_batch=0)
         c.control=dict(mod.resources.CONTROL_DEFAULT);c.max_workers=c.default_workers=c.active_workers=2;c.worker_ceiling=4
-        c.guard=mod.resources.MemoryGuard(2,1024);c.tune_levels=[1,2];c.tune_rates={};c.inference=None
+        c.pressure_probe=SimpleNamespace(sample=lambda *_:{"level":"normal"});c.critical_since=None;c.guard=mod.resources.MemoryGuard(2,1024);c.tune_levels=[1,2];c.tune_rates={};c.inference=None
         c.last_resource_check=0.;c.retry_resource_after=0.;c.retired_restarts=0;c.resource_error=None;c.peak_pool=2
         c.workers=[PoolWorker(i,root,clock,True) for i in range(2)]
         c.worker_factory=lambda i:PoolWorker(i,root,clock)
