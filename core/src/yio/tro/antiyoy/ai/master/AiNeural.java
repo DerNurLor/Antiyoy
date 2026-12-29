@@ -165,6 +165,13 @@ public final class AiNeural extends AiStrategic {
         for(Province p:gc.fieldManager.provinces)if(p.getFraction()==f){
             s.provinces++;s.cash+=p.money;int profit=p.getProfit();s.profit+=profit;
             if((long)p.money+profit<0)s.insolvent++;
+            // Country-wide cash can hide a province which will lose all of its units
+            // next turn. Evaluate the local 3-turn runway, weighted by land and army.
+            if(profit<0){
+                double risk=Math.max(0,Math.min(1,1-p.money/(-3.0*profit)));
+                s.liquidityRiskLand+=risk*p.hexList.size();
+                if(risk>0)for(Hex owned:p.hexList)if(owned.containsUnit())s.riskyArmy+=risk*owned.unit.strength;
+            }
         }
         if(GameRules.usesNationalEconomy())s.debt=GameRules.countryLedger.debt(f);
         for(Hex h:gc.fieldManager.activeHexes){
@@ -179,9 +186,17 @@ public final class AiNeural extends AiStrategic {
             if(h.objectInside==Obj.FARM)s.farms++;
             if(h.objectInside==Obj.TOWER||h.objectInside==Obj.STRONG_TOWER)s.towers++;
             boolean hostile=false;int threat=2,fort=fortStrength(h),natural=naturalDefense(h);
+            double assetPriority=h.objectInside==Obj.TOWN?2:h.objectInside==Obj.FARM?1:0;
             for(int d=0;d<6;d++){
                 Hex n=h.getAdjacentHex(d);if(n==null||!n.active)continue;
-                if(n.fraction==f){fort=Math.max(fort,fortStrength(n));natural=Math.max(natural,naturalDefense(n));continue;}
+                if(n.fraction==f){
+                    fort=Math.max(fort,fortStrength(n));natural=Math.max(natural,naturalDefense(n));
+                    // Chokepoints shielding a capital/farm are more valuable than
+                    // redundant towers on quiet tiles, even if both add equal area.
+                    if(n.objectInside==Obj.TOWN)assetPriority=Math.max(assetPriority,1.5);
+                    if(n.objectInside==Obj.FARM)assetPriority=Math.max(assetPriority,.5);
+                    continue;
+                }
                 if(n.fraction==GameRules.NEUTRAL_FRACTION||n.fraction<0)continue;
                 hostile=true;if(n.containsUnit())threat=Math.max(threat,Math.min(3,n.unit.strength));
             }
@@ -192,6 +207,10 @@ public final class AiNeural extends AiStrategic {
                 s.protectedWeight+=Math.min(defense,threat);
                 s.usefulFortCoverage+=Math.max(0,Math.min(fort,threat)-Math.min(natural,threat));
                 if(h.objectInside==Obj.FARM&&defense<threat)s.exposedFarmWeight+=1;
+                double priority=1+assetPriority;
+                s.priorityBorderWeight+=priority*threat;
+                s.priorityFortCoverage+=priority*Math.max(0,Math.min(fort,threat)-Math.min(natural,threat));
+                if(defense<threat)s.exposedAssetWeight+=assetPriority*(threat-defense);
             }
         }
         return s;

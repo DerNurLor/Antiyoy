@@ -266,7 +266,7 @@ class Coordinator:
         self.prefetch_replayed=0
         self.prefetch_used=0
         self.learning_metrics=[]
-        self.training_scenarios=collections.Counter();self.training_opponents=collections.Counter()
+        self.training_scenarios=collections.Counter();self.training_opponents=collections.Counter();self.training_curriculum=collections.Counter()
         self.eval_history=[]
         self.opt_cls=Optimizer;self.digest=digest
 
@@ -404,7 +404,7 @@ class Coordinator:
         self.optimizer.save(self.run/"progress-optimizer.pt",sha)
         self.last_model=self.run/"progress-policy.bin"
         save(self.run/"progress.json",dict(teacher_games=self.warmup,ppo_games=self.games,teacher_samples=0,
-                 ppo_samples=self.total_samples,optimized_samples=self.optimized_samples,rollout_packets=len(self.rollout_packets),seed=self.config["seed"],model_sha256=sha,backend=self.device,policy_version=self.policy_version,training_scenarios=dict(self.training_scenarios),training_opponents=dict(self.training_opponents)))
+                 ppo_samples=self.total_samples,optimized_samples=self.optimized_samples,rollout_packets=len(self.rollout_packets),seed=self.config["seed"],model_sha256=sha,backend=self.device,policy_version=self.policy_version,training_scenarios=dict(self.training_scenarios),training_opponents=dict(self.training_opponents),training_curriculum=dict(self.training_curriculum)))
 
     def matches(self,stage,indices,actor,frozen,frozen_by_index=None,next_indices=(),next_mapping=None):
         self.set_phase("rollout" if stage<2 else "evaluation")
@@ -443,6 +443,7 @@ class Coordinator:
                 self.events.update(result["events"])
                 self.training_scenarios[f'{result.get("map_size",0)}:{result.get("factions",0)}']+=1
                 self.training_opponents[str(result.get("opponent_difficulty",-1))]+=1
+                self.training_curriculum[result.get("curriculum","standard")]+=1
                 self.totals["teacher_turns" if stage==0 else "ppo_turns"]+=result["turns"]
                 self.rollout_collected=len(results)
                 self.rollout_bytes+=sum(path.stat().st_size for path,_ in result["paths"])
@@ -509,9 +510,11 @@ class Coordinator:
         mapping={};opponents={}
         if stage==1 and self.league:
             pool=self.league["pool"]
+            war=next((x for x in pool if x["sha256"]==self.league.get("war_opponent")),None)
             for k,slot in resources.opponent_slots(indices,len(pool)).items():
-                if slot:
-                    opponent=pool[slot-1];path=self.root/opponent["path"]
+                opponent=war if k%8==1 and war else pool[slot-1] if slot else None
+                if opponent:
+                    path=self.root/opponent["path"]
                     if path not in opponents:
                         if self.digest(path)!=opponent["sha256"]:raise ValueError("League opponent changed")
                         opponents[path]=opponent["sha256"]
@@ -700,9 +703,8 @@ class Coordinator:
             path=self.root/a["path"]
             if self.digest(path)!=a["sha256"]:raise ValueError("Historical checkpoint changed")
             archive_paths.append((a,path))
-        fixed_r,*archive_metrics=self.evaluate_many([(8,count,self.reference,None)]+[(9,count,path,None) for _,path in archive_paths])
-        archives=[dict(sha256=a["sha256"],metrics=m) for (a,_),m in zip(archive_paths,archive_metrics)]
-        league_tasks=[];league_opponents=[]
+        reference_tasks=[(8,count,self.reference,None)]+[(9,count,path,None) for _,path in archive_paths]
+        league_tasks=[];league_opponents=[];picked=[]
         if self.league:
             branch=self.league["branch"]
             rankings=[sorted(checkpoints,key=lambda x:x["objective"],reverse=True),
@@ -715,8 +717,13 @@ class Coordinator:
                     if x["sha256"] not in seen:
                         picked.append(x);seen.add(x["sha256"]);break
                 if len(picked)>=self.league["shortlist"]:break
+        candidate_tasks=[(7,count,x["path"],None) for x in picked] if self.league else [(7,count,selected,None)]
+        fixed_results=self.evaluate_many(reference_tasks+candidate_tasks)
+        fixed_r=fixed_results[0]
+        archives=[dict(sha256=a["sha256"],metrics=m) for (a,_),m in zip(archive_paths,fixed_results[1:len(reference_tasks)])]
+        if self.league:
             index=read(self.root/"benchmarks"/suite/"index.json")
-            for x,m in zip(picked,self.evaluate_many([(7,count,x["path"],None) for x in picked])):
+            for x,m in zip(picked,fixed_results[len(reference_tasks):]):
                 _,_,gate=benchmark.evaluate(dict(benchmark_id=suite,fixed_candidate=m,fixed_reference=fixed_r,fixed_archive=archives),
                     index,suite,x["sha256"],self.config["champion_sha256"],self.run.name,True,False,[a["sha256"] for a in archives])
                 v=gate["fixed_candidate"]
@@ -734,12 +741,17 @@ class Coordinator:
                 path=self.root/opponent["path"]
                 if self.digest(path)!=opponent["sha256"]:raise ValueError("League opponent changed")
                 league_tasks.append((10,self.league["games"],selected,path));league_opponents.append(opponent["sha256"])
-        else:fixed_c=self.evaluate(7,count,selected)
-        evaluated=self.evaluate_many(league_tasks+[(3,test,selected,None),(4,test,self.initial,None),(5,test,self.reference,None),(6,test,selected,self.reference)])
+        else:fixed_c=fixed_results[-1]
+        # Random-initial diagnostic is not a promotion criterion. In league mode
+        # run it once every four cycles, not at every branch switch.
+        random_baseline=not self.league or self.league.get("random_baseline",True)
+        evaluated=self.evaluate_many(league_tasks+[(3,test,selected,None),(5,test,self.reference,None),(6,test,selected,self.reference)]
+                                     +([(4,test,self.initial,None)] if random_baseline else []))
         for opponent,m in zip(league_opponents,evaluated[:len(league_tasks)]):
             benchmark.summary(m,self.league["games"])
             league_matches.append(dict(opponent=opponent,wins=m["wins_by_territory"],losses=m["opponent_wins"],ties=m["ties"]))
-        heldout,random,ref,duel=evaluated[len(league_tasks):]
+        heldout,ref,duel,*diagnostic=evaluated[len(league_tasks):]
+        random=diagnostic[0] if diagnostic else None
         version,width,weights=read_model(selected);_,_,initial_weights=read_model(imitation)
         distance=float(np.linalg.norm(weights-initial_weights))
         if self.total_samples<100 or distance<=1e-5 or self.totals["spatial_decisions"]<=0 or self.totals["executed_actions"]<=0 or self.totals["invalid_actions"]:
@@ -753,10 +765,11 @@ class Coordinator:
             selected_after_ppo_games=selected_at,selected_distance_from_imitation=distance,validation=validations,
             heldout_trained=heldout,heldout_random=random,heldout_imitation=ref,heldout_reference=ref,head_to_head=duel,
             benchmark_id=suite,fixed_candidate=fixed_c,fixed_reference=fixed_r,fixed_archive=archives,
+            evaluation_plan=dict(random_baseline_evaluated=random_baseline,random_baseline_skipped_matches=0 if random_baseline else test),
             seed_override=self.config["seed"],round_limit=self.settings["rounds"],large_maps=self.config["large_maps"])
         report["inference"]=self.inference.stats() if self.inference else {"mode":"local"}
-        report.update(worker_restarts=sum(w.restarts for w in self.workers),training_scenarios=dict(self.training_scenarios),training_opponents=dict(self.training_opponents),ppo_metrics=self.learning_metrics,prefetch_used=self.prefetch_used,prefetch_replayed=self.prefetch_replayed,rollout_packets=self.rollout_packets,optimized_samples=self.optimized_samples,resource_mode=self.args.resource_mode,tf32=self.args.tf32 and self.device=="cuda",performance=self.metrics.snapshot(),minibatch=self.args.minibatch,epochs=self.args.epochs,rollout_games=self.args.rollout_games)
-        if self.league:report.update(league_shortlist=shortlist,league_matches=league_matches,league_rollout_opponents=dict(self.opponent_rollouts))
+        report.update(worker_restarts=sum(w.restarts for w in self.workers),training_scenarios=dict(self.training_scenarios),training_opponents=dict(self.training_opponents),training_curriculum=dict(self.training_curriculum),ppo_metrics=self.learning_metrics,prefetch_used=self.prefetch_used,prefetch_replayed=self.prefetch_replayed,rollout_packets=self.rollout_packets,optimized_samples=self.optimized_samples,resource_mode=self.args.resource_mode,tf32=self.args.tf32 and self.device=="cuda",performance=self.metrics.snapshot(),minibatch=self.args.minibatch,epochs=self.args.epochs,rollout_games=self.args.rollout_games)
+        if self.league:report.update(league_shortlist=shortlist,league_matches=league_matches,league_rollout_opponents=dict(self.opponent_rollouts),league_war_opponent=self.league.get("war_opponent"))
         save(self.run/"neural-training-report.json",report)
         self.set_phase("complete");self.telemetry(True)
         print("PARALLEL TRAIN PASS",json.dumps({k:report[k] for k in ("backend","parallel_workers","peak_parallel_workers","ppo_games","ppo_samples","optimizer_restored")}),flush=True)

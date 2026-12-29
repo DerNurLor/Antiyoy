@@ -163,6 +163,7 @@ header{margin-bottom:18px}h1{font-size:clamp(23px,3vw,30px);letter-spacing:-.04e
 <section id="leaguePanel" class="panel" style="margin-bottom:16px" hidden>
 <div class="panelhead"><h2>Лига обучаемых моделей</h2><small id="leagueMode"></small></div>
 <p class="muted" id="leagueFocus"></p>
+<p class="muted" id="leagueTransfer"></p>
 <div class="tablewrap"><table><thead><tr><th>Ветка</th><th>Циклов</th><th>Без улучшения</th><th>Рабочий снимок</th><th>Личный рекорд</th></tr></thead><tbody id="leagueBranches"></tbody></table></div>
 <h2>Контрольные снимки последнего цикла</h2>
 <div class="tablewrap"><table><thead><tr><th>После партий</th><th>Модель</th><th>Сила</th><th>Развитие</th><th>Граница</th><th>Контроль</th></tr></thead><tbody id="leagueShortlist"></tbody></table></div>
@@ -332,6 +333,15 @@ function renderLeague(d){
  set('leagueMode',(d.active_run&&cfg?'Сейчас: '+names[cfg.branch]:'Циклов лиги: '+num(l.cycles||0)));
  const changes=Object.entries(cfg?.changes||{}).map(([k,v])=>k+': '+v.base+' → '+v.effective);
  set('leagueFocus',cfg?'Фокус: '+(cfg.focus||[]).map(k=>names[k]||k).join(' + ')+' · '+(changes.join(' · ')||'Без изменения наград'):'');
+ const transfer=cfg?.transfer||(!d.active_run?l.last_result?.league_transfer:null),war=cfg?.war_opponent||(!d.active_run?l.last_result?.league_war_opponent:null);
+ const curriculum=d.progress?.training_curriculum||{};
+ const note=[];
+ if(transfer)note.push('Перенос весов '+transfer.from_sha256.slice(0,12)+' → '+transfer.to_sha256.slice(0,12));
+ if(war)note.push('Военный соперник '+war.slice(0,12));
+ if(d.active_run&&cfg)note.push('Ранний натиск: '+num(curriculum.opening_rush||0)+' · Нейросетевой натиск: '+num(curriculum.neural_pressure||0));
+ if(d.active_run&&cfg?.random_baseline===false)note.push('Случайный baseline: вне расписания');
+ set('leagueTransfer',note.join(' · '));
+ $('leagueTransfer').hidden=!note.length;
  function row(body,fields){const r=body.insertRow();for(const v of fields)r.insertCell().textContent=v;return r}
  const b=$('leagueBranches');b.replaceChildren();
  for(const [k,n] of Object.entries(names)){const v=l.branches?.[k];row(b,[n,num(v?.attempts||0),num(v?.stale||0),v?.head?.sha256?.slice(0,12)||'—',v?.best?.sha256?.slice(0,12)||'—'])}

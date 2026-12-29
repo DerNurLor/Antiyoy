@@ -45,7 +45,7 @@ def unit():
         c.digest=lambda p: hashlib.sha256(Path(p).read_bytes()).hexdigest()
         c.set_phase=lambda *_:None;c.pause_if_needed=lambda:None;c.telemetry=lambda *_:None
         c.metrics=SimpleNamespace(result=lambda *_:None);c.events=collections.Counter();c.totals=collections.Counter()
-        c.training_scenarios=collections.Counter();c.training_opponents=collections.Counter()
+        c.training_scenarios=collections.Counter();c.training_opponents=collections.Counter();c.training_curriculum=collections.Counter()
         c.peak_workers=c.n_results=0
         # Artificial KL rejection for every second prefetched game.
         checks=iter([0.,.1,0.,.1])
@@ -63,7 +63,7 @@ def unit():
         assert [x["index"] for x in second]==list(range(8,16))
         assert c.prefetch_used==1 and c.prefetch_replayed==1
         assert sum(x["policy_version"]==0 for x in second)==1
-        assert c.n_results==16 and c.training_scenarios["1:2"]==16
+        assert c.n_results==16 and c.training_scenarios["1:2"]==16 and c.training_curriculum["standard"]==16
         assert not c.prefetch_indices and not list(root.glob("pipeline-*.bin"))
         assert all(w.job is None for w in c.workers)
         # Version mismatch must never enter a new stage.

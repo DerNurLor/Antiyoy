@@ -21,6 +21,16 @@ public class TrainingRewardTest {
         check(r.potential(good)>r.potential(exposed));
         check(TrainingReward.quality(good)==TrainingReward.quality(redundant));
         check(TrainingReward.quality(good)==TrainingReward.quality(exposed));
+        TrainingReward.State stable=country(),risky=country();
+        stable.army=risky.army=12;
+        risky.liquidityRiskLand=15;risky.riskyArmy=8;
+        check(r.potential(stable)>r.potential(risky));
+        check(stable.economic()==risky.economic()&&stable.armyReady()==risky.armyReady());
+        check(TrainingReward.quality(stable)==TrainingReward.quality(risky));
+        stable.priorityBorderWeight=risky.priorityBorderWeight=30;
+        stable.priorityFortCoverage=20;risky.exposedAssetWeight=10;
+        check(stable.strategicPlacement()>risky.strategicPlacement());
+        check(TrainingReward.quality(stable)==TrainingReward.quality(risky));
         System.out.println("TRAINING REWARD TEST PASS");
     }
 }

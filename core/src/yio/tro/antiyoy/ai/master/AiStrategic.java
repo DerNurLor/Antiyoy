@@ -23,10 +23,14 @@ public class AiStrategic extends AiMaster {
     public AiPersonality getPersonality(){return personality;}
 
     public AiStrategic(GameController controller, int fraction, int mode) {
-        super(controller, fraction);
-        this.mode = mode;
-        personality=AiPersonality.forFaction(GameRules.aiSeed,fraction,GameRules.aiStyle);
-        doctrine=new AiDoctrine(mode,personality);
+        this(controller,fraction,mode,null);
+    }
+
+    protected AiStrategic(GameController controller,int fraction,int mode,AiPersonality personality) {
+        super(controller,fraction);
+        this.mode=mode;
+        this.personality=personality!=null?personality:AiPersonality.forFaction(GameRules.aiSeed,fraction,GameRules.aiStyle);
+        doctrine=new AiDoctrine(mode,this.personality);
         forecast=new OpponentForecast(controller,fraction,doctrine);
     }
 

@@ -127,6 +127,7 @@ public final class NeuralTrainingLauncher {
         final boolean workerMode="1".equals(System.getenv("NEURAL_ROLLOUT_WORKER"));
         String jobId,jobActorId,jobFrozenId;
         int jobPolicyVersion,matchOpponentDifficulty=-1;
+        String matchCurriculum="standard";
         boolean[] livingScratch;
         NeuralPolicy jobActor,jobFrozen;
         private WorkerInference inference;
@@ -357,6 +358,16 @@ public final class NeuralTrainingLauncher {
             int configIndex=evaluating?k/2:k;
             int size=fixed?(new int[]{1,2,4})[configIndex%3]:settings.maps[configIndex%settings.maps.length];
             int n=stage==10?2:fixed?(new int[]{2,4,6})[(configIndex/3+configIndex)%3]:stage==6?2:settings.factions[(configIndex/settings.maps.length+configIndex)%settings.factions.length];
+            // Dedicated opening scenarios only during mixed PPO. Never alter the held-out
+            // or historical seed/seat schedule, or override the user-selected map set.
+            boolean mixedRollout=stage==1&&settings.opponents.equals("mixed");
+            boolean rush=mixedRollout&&(k%16==0||k%16==15);
+            boolean neuralPressure=mixedRollout&&k%8==1;
+            matchCurriculum=rush?"opening_rush":neuralPressure?"neural_pressure":"standard";
+            if(rush||neuralPressure){
+                for(int map:settings.maps)size=Math.min(size,map);
+                for(int factions:settings.factions)n=Math.min(n,factions);
+            }
             p.levelSize=size;p.fractionsQuantity=n;p.difficulty=Difficulty.NEURAL;p.colorOffset=0;p.slayRules=false;
             p.aiStyle=configIndex%3==0?1:0;p.extendedEconomy=!fixed&&(settings.rules.equals("extended")||settings.rules.equals("mixed")&&configIndex%4!=1);p.economyRevision=p.extendedEconomy?3:0;
             p.campaignLevelIndex=seed;p.diplomacy=!fixed&&settings.diplomacy&&n>2;p.fogOfWar=!fixed&&settings.fog;
@@ -368,7 +379,7 @@ public final class NeuralTrainingLauncher {
             else if(stage==1){
                 for(int f=0;f<n;f++){
                     // Some games train against baseline, some against frozen previous policy, others pure self-play.
-                    if(settings.opponents.equals("grandmaster"))seats[f]=(f+k)%2==0?1:0;
+                    if(rush||settings.opponents.equals("grandmaster"))seats[f]=(f+k)%2==0?1:0;
                     else if(settings.opponents.equals("self-play"))seats[f]=k%2==0||f%2==0?1:2;
                     else if(k%4==0)seats[f]=(f+k/4)%2==0?1:0;
                     else if(k%4==1)seats[f]=(f+k/4)%2==0?1:2;
@@ -390,7 +401,10 @@ public final class NeuralTrainingLauncher {
             }
             matchOpponentDifficulty=-1;
             for(int f=0;f<n;f++){
-                if(seats[f]==0){gameController.getAiList().set(f,new AiStrategic(gameController,f,baseline));matchOpponentDifficulty=baseline;}
+                if(seats[f]==0){
+                    gameController.getAiList().set(f,rush?new AiTrainingRush(gameController,f,k%16==15):new AiStrategic(gameController,f,baseline));
+                    matchOpponentDifficulty=rush?Difficulty.GRANDMASTER:baseline;
+                }
                 else if(!(gameController.getAiList().get(f) instanceof AiNeural))throw new AssertionError("Neural factory not active");
             }
             NeuralRuntime.session.events.start();
@@ -618,7 +632,7 @@ public final class NeuralTrainingLauncher {
                     for(int f=0;f<seats.length;f++)if(ses.learning(f))for(TrainingEvents.Kind k:TrainingEvents.KINDS)events[k.ordinal()]+=ses.events.count(f,k);
                 }else{Metrics one=new Metrics();one.add(gameController,seats,winner,rounds,realFinish,choices);raw=one.rawJson();}
                 writeText("result.json","{\"id\":\""+jobId+"\",\"actor_id\":\""+jobActorId+"\",\"frozen_id\":\""+jobFrozenId+"\",\"policy_version\":"+jobPolicyVersion+
-                    ",\"map_size\":"+liveSize+",\"factions\":"+seats.length+",\"opponent_difficulty\":"+matchOpponentDifficulty+",\"stage\":"+stage+",\"samples\":"+samples+
+                    ",\"map_size\":"+liveSize+",\"factions\":"+seats.length+",\"opponent_difficulty\":"+matchOpponentDifficulty+",\"curriculum\":\""+matchCurriculum+"\",\"stage\":"+stage+",\"samples\":"+samples+
                     ",\"turns\":"+turns+",\"decisions\":"+choices+",\"spatial_decisions\":"+ses.spatialDecisions+
                     ",\"executed_actions\":"+ses.executedActions+",\"invalid_actions\":"+ses.invalidActions+
                     ",\"neural_end_turns\":"+ses.endDecisions+",\"safety_stops\":"+ses.safetyStops+

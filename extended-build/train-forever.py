@@ -277,6 +277,8 @@ def finish_cycle(root, state, run):
         else:copy_model(candidate,root/"working-policy.bin")
         preserve_optimizer(root,run)
     details["backend"]=report.get("backend","java")
+    for key in ("training_curriculum","evaluation_plan"):
+        if key in report:details[key]=report[key]
     if "parallel_workers" in report:details["parallel_workers"]=report["parallel_workers"]
     if report.get("performance"):
         details["performance"]=report["performance"]
@@ -319,6 +321,9 @@ def recover(root, state):
                 if e["sha256"]!=snapshot.get("model_sha256"):raise ValueError("Incomplete league checkpoint")
                 if not b.get("best") and config["league"]["seed"].get("metrics"):b["best"]=config["league"]["seed"]
                 b["head"]=e
+                if config["league"].get("transfer") and b.get("last_transfer_sha256")!=config["league"]["transfer"]["to_sha256"]:
+                    b["last_transfer_sha256"]=config["league"]["transfer"]["to_sha256"]
+                    b["transfers"]=b.get("transfers",0)+1
                 save_json(league.path(root,suite),d)
             elif config.get("experiment"):model_hash(progress)
             else:
@@ -524,6 +529,12 @@ def train(args):
                 if opt:
                     optpath=(root/opt).resolve()
                     if optpath.is_relative_to(root) and optpath.is_file():atomic_write(run/"start-optimizer.pt",optpath.read_bytes())
+                # Persist the exact immutable donor, not a mutable champion.bin alias.
+                league_config["seed"]["path"]=str((run/"start-policy.bin").relative_to(root))
+                league_config["seed"].pop("optimizer",None)
+                if (run/"start-optimizer.pt").is_file():league_config["seed"]["optimizer"]=str((run/"start-optimizer.pt").relative_to(root))
+                if league_config.get("transfer"):
+                    print("LEAGUE TRANSFER",json.dumps(league_config["transfer"]),flush=True)
                 for i,e in enumerate(league_config["pool"]):
                     dest=run/("league-opponent-%d.bin"%i)
                     storage.snapshot(root,root/e["path"],dest,expected=e["sha256"])

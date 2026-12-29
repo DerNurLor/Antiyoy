@@ -18,6 +18,8 @@ public final class TrainingReward {
         public long cash,profit,debt;
         public double borderWeight,fortifiedWeight,protectedWeight;
         public double usefulFortCoverage,exposedFarmWeight;
+        // Training-only measurements. Historical quality/economy/defense metrics are unchanged.
+        public double liquidityRiskLand,riskyArmy,priorityBorderWeight,priorityFortCoverage,exposedAssetWeight;
         public State(int total){this.total=Math.max(1,total);}
         public double share(){return (double)land/total;}
         public double farmDensity(){return land<=0?0:(double)farms/land;}
@@ -41,6 +43,13 @@ public final class TrainingReward {
             double exposed=farms>0?Math.min(1,exposedFarmWeight/farms):0;
             return scale()*(.65*coverage+.35*efficiency-.5*exposed);
         }
+        public double localLiquidityRisk(){return land<=0?0:scale()*Math.min(1,liquidityRiskLand/land);}
+        public double riskyArmyShare(){return army<=0?0:Math.min(1,riskyArmy/army);}
+        public double strategicPlacement(){
+            if(land<=0||priorityBorderWeight<=0)return 0;
+            return scale()*(Math.min(1,priorityFortCoverage/priorityBorderWeight)
+                -.45*Math.min(1,exposedAssetWeight/priorityBorderWeight));
+        }
         public double armyReady(){
             if(land<=0)return 0;
             double solvency=1-insolvency(),income=profit>=0?1:Math.max(0,Math.min(1,(cash+profit*3.0)/Math.max(10,land*2.0)));
@@ -49,7 +58,10 @@ public final class TrainingReward {
     }
     public double potential(State s){
         if(s.land<=0)return -1;
-        return territory*s.share()+farms*s.development(farmTarget)+economy*s.economic()+defense*(s.defenses()+.45*s.placement())+military*s.armyReady();
+        return territory*s.share()+farms*s.development(farmTarget)
+            +economy*(s.economic()-.65*s.localLiquidityRisk())
+            +defense*(s.defenses()+.60*s.placement()+.30*s.strategicPlacement())
+            +military*s.armyReady()*(1-.65*s.riskyArmyShare());
     }
     /** Gains caused by our nation's actual turn, not losses suffered in wars between third parties. */
     public double combatReward(State before,State after){
