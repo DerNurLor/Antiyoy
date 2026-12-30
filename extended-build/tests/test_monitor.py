@@ -306,6 +306,31 @@ def behavioral_proof(root):
                 assert results["champion"]["tiles"]==results["current"]["tiles"]
                 assert results["champion"]["executed_actions"]==0
                 assert results["current"]["executed_actions"]>0
+                # A browser session must cross the neutral faction ID without
+                # losing a bot or accidentally assigning a model to neutral.
+                post(base,"start",token,{"model":"champion","size":9,"bots":9})
+                deadline=time.monotonic()+120
+                while time.monotonic()<deadline:
+                    p=request(base)["play"]
+                    if p["error"]:raise AssertionError(p["error"])
+                    if p["frame"] and p["model_verified"]:break
+                    time.sleep(.25)
+                else:raise AssertionError("Nine-opponent browser game failed to start")
+                assert p["game"]["bots"]==p["game"]["neural_bots"]==9
+                assert p["game"]["loaded_model_sha256"]==expected["champion"]
+                deadline=time.monotonic()+60
+                while time.monotonic()<deadline:
+                    p=request(base)["play"]
+                    if p["error"]:raise AssertionError(p["error"])
+                    game=p["game"] or {}
+                    if game.get("end_turns",0)>=9:break
+                    time.sleep(.25)
+                else:raise AssertionError("Nine opponents did not complete their first round")
+                assert game["invalid_actions"]==0 and game["neural_bots"]==9
+                assert game["human_actions"]>=1
+                post(base,"close",token)
+                print("BROWSER 9 OPPONENTS + NEUTRAL SLOT + HUMAN JOURNAL PASS",flush=True)
+
                 print("BROWSER MODEL BEHAVIOR PROOF PASS:",json.dumps({k:{f:v[f] for f in ("loaded_model_sha256","seed","policy_decisions","executed_actions","end_turns")} for k,v in results.items()}),flush=True)
             finally:
                 httpd.shutdown();thread.join()

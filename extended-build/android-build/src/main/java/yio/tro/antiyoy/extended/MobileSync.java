@@ -83,12 +83,12 @@ final class MobileSync {
             String hash=NeuralRuntime.importedHash();
             if(key.isEmpty()||hash==null||!prefs.getBoolean("known:"+address+":"+hash,false)||GameRules.difficulty!=Difficulty.NEURAL||gc.playersNumber!=1||GameRules.slayRules||GameRules.replayMode)return;
             for(int i=0;i<gc.getAiList().size();i++)if(i!=GameRules.NEUTRAL_FRACTION&&!(gc.getAiList().get(i) instanceof AiNeural))return;
-            int bots=GameRules.fractionsQuantity-1-(GameRules.fractionsQuantity>GameRules.NEUTRAL_FRACTION?1:0);
-            if(bots<1)return;
+            int bots=HumanExperience.opponentsForSlots(GameRules.fractionsQuantity);
+            if(bots<1||bots>HumanExperience.MAX_OPPONENTS)return;
             File dir=new File(outbox(address),id());
             if(!dir.mkdirs())throw new IOException("Не удалось создать журнал игры");
             HumanExperience.start(dir,gc,hash,gc.initialParameters.levelSize,bots,gc.initialParameters.campaignLevelIndex,
-                !GameRules.extendedEconomy&&!GameRules.diplomacyEnabled&&!GameRules.fogOfWarEnabled&&bots<=5);
+                !GameRules.extendedEconomy&&!GameRules.diplomacyEnabled&&!GameRules.fogOfWarEnabled);
         }catch(Exception e){toast("Не удалось начать запись опыта: "+e.getMessage());}
     }
     private HttpURLConnection connect(String address,String path,String key)throws Exception{

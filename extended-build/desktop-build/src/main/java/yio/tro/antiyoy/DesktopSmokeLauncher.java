@@ -63,23 +63,23 @@ public final class DesktopSmokeLauncher {
             return candidates.stream().filter(a->a.target.fraction==0&&a.target.isFree()).findFirst().orElse(candidates.get(0));
         }
 
-        private void verifyHumanReplay(){
+        private void verifyHumanReplay(int bots,int size){
             try{
                 var root=java.nio.file.Files.createTempDirectory("human-replay-smoke-");
                 var actor=yio.tro.antiyoy.ai.neural.NeuralPolicy.randomDeep(53,256);
                 java.io.File model=root.resolve("model.bin").toFile();
                 try(java.io.FileOutputStream out=new java.io.FileOutputStream(model)){actor.write(out);}
                 String sha=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(java.nio.file.Files.readAllBytes(model.toPath())));
-                yio.tro.antiyoy.ai.neural.NeuralRuntime.session=new yio.tro.antiyoy.ai.neural.NeuralRuntime.Session(actor,null,new int[]{0,4},53);
-                LoadingParameters p=LoadingParameters.getInstance();p.loadingType=LoadingType.skirmish;p.playersNumber=1;p.fractionsQuantity=2;
-                p.levelSize=LevelSize.SMALL;p.colorOffset=0;p.difficulty=Difficulty.NEURAL;p.slayRules=false;p.extendedEconomy=false;p.economyRevision=0;
+                yio.tro.antiyoy.ai.neural.NeuralRuntime.session=new yio.tro.antiyoy.ai.neural.NeuralRuntime.Session(actor,null,BrowserPlayLauncher.modelSeats(bots),53);
+                LoadingParameters p=LoadingParameters.getInstance();p.loadingType=LoadingType.skirmish;p.playersNumber=1;p.fractionsQuantity=yio.tro.antiyoy.gameplay.HumanExperience.slotsForOpponents(bots);
+                p.levelSize=size;p.colorOffset=0;p.difficulty=Difficulty.NEURAL;p.slayRules=false;p.extendedEconomy=false;p.economyRevision=0;
                 p.diplomacy=false;p.fogOfWar=false;p.treesPercentageIndex=2;p.genProvinces=1;p.aiStyle=1;p.campaignLevelIndex=53;
                 p.terrainSettings=new TerrainSettings(60,55,18,1,55);
                 YioGdxGame.random.setSeed(53);gameController.random.setSeed(53);
                 LoadingManager.getInstance().startGame(p);
                 gameController.turn=0;
                 for(var province:gameController.fieldManager.provinces)if(province.getFraction()==0)province.money=1000;
-                yio.tro.antiyoy.gameplay.HumanExperience.start(root.toFile(),gameController,sha,1,1,53,true);
+                yio.tro.antiyoy.gameplay.HumanExperience.start(root.toFile(),gameController,sha,size,bots,53,true);
                 var family=root.resolve("human-family.bin");
                 var spatial=root.resolve("human-spatial.bin");
                 // An unsuccessful undo does not change anything. Undo the first real
@@ -89,6 +89,12 @@ public final class DesktopSmokeLauncher {
                 var first=humanRecruit();
                 String firstChoice=first.description();
                 if(!yio.tro.antiyoy.gameplay.NeuralLegalActions.execute(gameController,0,first))throw new AssertionError("First action failed");
+                // The observer must see every real country, including IDs beyond
+                // the neutral slot. The neutral fraction is never a country row.
+                float[] countries=((yio.tro.antiyoy.ai.master.AiNeural)gameController.getAiList().get(0)).latestNationFeatures();
+                int observed=0;
+                for(int off=0;off<countries.length;off+=yio.tro.antiyoy.ai.neural.NeuralPolicy.COUNTRY_FEATURES)if(countries[off]>0)observed++;
+                if(observed!=bots+1)throw new AssertionError("Wrong number of observed countries: "+observed+" expected "+(bots+1));
                 byte[] originalFamily=java.nio.file.Files.readAllBytes(family);
                 byte[] originalSpatial=java.nio.file.Files.readAllBytes(spatial);
                 gameController.undoAction();
@@ -130,7 +136,7 @@ public final class DesktopSmokeLauncher {
                 yio.tro.antiyoy.gameplay.HumanExperience.close();
                 yio.tro.antiyoy.ai.neural.NeuralRuntime.session=null;
                 for(var file:root.toFile().listFiles())file.delete();root.toFile().delete();
-                System.out.println("ENGINE PASS: human-replay");
+                System.out.println("ENGINE PASS: human-replay, opponents="+bots);
             }catch(Exception e){throw new IllegalStateException("Human replay smoke failed",e);}
         }
 
@@ -159,7 +165,18 @@ public final class DesktopSmokeLauncher {
                     }catch(java.io.IOException e){throw new RuntimeException(e);}
                 }
                 if(mode.equals("human-replay")){
-                    verifyHumanReplay();Gdx.app.exit();return;
+                    for(int bots=1;bots<=15;bots++){
+                        int[] seats=BrowserPlayLauncher.modelSeats(bots);int opponents=0;
+                        for(int f=1;f<seats.length;f++){
+                            if(f==GameRules.NEUTRAL_FRACTION){if(seats[f]!=0)throw new AssertionError("Neutral is not a bot");}
+                            else{if(seats[f]!=4)throw new AssertionError("Missing neural bot");opponents++;}
+                        }
+                        if(opponents!=bots)throw new AssertionError("Wrong browser seat count");
+                    }
+                    verifyHumanReplay(1,LevelSize.SMALL);
+                    verifyHumanReplay(9,LevelSize.HUGE);
+                    verifyHumanReplay(15,LevelSize.HUGE);
+                    Gdx.app.exit();return;
                 }
                 LoadingParameters p = LoadingParameters.getInstance();
                 p.loadingType = LoadingType.skirmish;

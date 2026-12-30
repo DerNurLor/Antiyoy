@@ -196,6 +196,8 @@ def human_text(d):
         lines.append(f"Архив: обучение {num(h['training_pool'])} · контроль {num(h.get('holdout_pool',0))} · сценариев {num(h.get('scenario_count',0))}")
     if "legacy_undo_matches" in h:
         lines.append(f"Откаты: очищенных партий {num(h.get('cleaned_undo_matches',0))} · удалено действий {num(h.get('discarded_actions',0))} · старых неполных {num(h['legacy_undo_matches'])}")
+    if h.get("legacy_opponent_limit_matches",0):
+        lines.append(f"Старые матчи без опыта из-за лимита 5 соперников: {num(h['legacy_opponent_limit_matches'])}")
     if "training_games" in l:
         mode={"whole_game":"отдельные сценарии","reserved_tail":"отложенный хвост"}.get(l.get("holdout_mode"),"нет")
         lines.append(f"Выбрано: обучение {num(l['training_games'])} · контроль {num(l.get('holdout_games',0))} ({mode})")

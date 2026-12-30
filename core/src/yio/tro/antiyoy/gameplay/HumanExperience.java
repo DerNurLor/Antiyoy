@@ -16,6 +16,19 @@ public final class HumanExperience {
     private static Runnable onCommitted;
     public static void configureCommitListener(Runnable listener){onCommitted=listener;}
     private static final long MAX_BYTES=96L*1024*1024;
+    // One observer country + up to fifteen opponents; neutral faction ID 7
+    // is an engine slot, never a country or an opponent.
+    public static final int MAX_OPPONENTS=Math.min(NeuralPolicy.COUNTRY_SLOTS-1,GameRules.MAX_FRACTIONS_QUANTITY-2);
+    public static int slotsForOpponents(int opponents){
+        if(opponents<1||opponents>MAX_OPPONENTS)throw new IllegalArgumentException("Invalid opponent count");
+        int countries=opponents+1;
+        return countries>=GameRules.NEUTRAL_FRACTION?countries+1:countries;
+    }
+    public static int opponentsForSlots(int slots){
+        if(slots<2||slots>GameRules.MAX_FRACTIONS_QUANTITY)throw new IllegalArgumentException("Invalid faction slots");
+        return slots-1-(slots>GameRules.NEUTRAL_FRACTION?1:0);
+    }
+
     public static final class Decision {
         final float[] x; final int mask,action; final float[][] candidates;
         public Decision(float[] x,int mask,int action,float[][] candidates){
@@ -40,9 +53,9 @@ public final class HumanExperience {
     private String invalid="",outcome="playing";
 
     private HumanExperience(File dir,GameController gc,String hash,int size,int bots,int seed,boolean compatible){
-        this.dir=dir;this.gc=gc;this.hash=hash;this.size=size;this.bots=bots;this.seed=seed;this.compatible=compatible;
+        this.dir=dir;this.gc=gc;this.hash=hash;this.size=size;this.bots=bots;this.seed=seed;this.compatible=compatible&&bots>=1&&bots<=MAX_OPPONENTS;
         observer=gc.getAiList().get(0) instanceof AiNeural?(AiNeural)gc.getAiList().get(0):null;
-        if(!compatible||observer==null){invalid="unsupported_rules";return;}
+        if(!this.compatible||observer==null){invalid="unsupported_rules";return;}
         try{
             familyFile=new FileOutputStream(new File(dir,"human-family.bin"));
             spatialFile=new FileOutputStream(new File(dir,"human-spatial.bin"));
@@ -153,7 +166,7 @@ public final class HumanExperience {
         if(done)return;done=true;outcome=result;closeStreams();
         File tmp=new File(dir,"human-result.tmp");
         try(FileOutputStream out=new FileOutputStream(tmp)){
-            String json="{\"schema\":1,\"outcome\":\""+outcome+"\",\"winner\":"+winner+",\"model_sha256\":\""+hash+"\",\"size\":"+size+",\"bots\":"+bots+",\"seed\":"+seed+",\"compatible\":"+compatible+",\"eligible\":"+eligible()+",\"invalid\":\""+invalid+"\",\"actions\":"+actions+",\"turns\":"+turns+",\"skipped\":"+skipped+",\"family_rows\":"+familyRows+",\"spatial_rows\":"+spatialRows+",\"recording_revision\":2,\"undo_count\":"+undoCount+",\"discarded_actions\":"+discardedActions+",\"timestamp_ms\":"+System.currentTimeMillis()+"}";
+            String json="{\"schema\":1,\"outcome\":\""+outcome+"\",\"winner\":"+winner+",\"model_sha256\":\""+hash+"\",\"size\":"+size+",\"bots\":"+bots+",\"seed\":"+seed+",\"compatible\":"+compatible+",\"eligible\":"+eligible()+",\"invalid\":\""+invalid+"\",\"actions\":"+actions+",\"turns\":"+turns+",\"skipped\":"+skipped+",\"family_rows\":"+familyRows+",\"spatial_rows\":"+spatialRows+",\"recording_revision\":3,\"undo_count\":"+undoCount+",\"discarded_actions\":"+discardedActions+",\"timestamp_ms\":"+System.currentTimeMillis()+"}";
             out.write(json.getBytes("UTF-8"));out.getFD().sync();
         }catch(IOException e){System.err.println("Human result not saved: "+e);return;}
         if(!tmp.renameTo(new File(dir,"human-result.json")))System.err.println("Human result not committed");

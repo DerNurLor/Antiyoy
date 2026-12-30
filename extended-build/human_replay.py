@@ -15,6 +15,8 @@ INPUTS, ACTIONS, CANDIDATES, FEATURES = 896, 19, 16, 60
 WIDTHS = (INPUTS+2, INPUTS+2+CANDIDATES*FEATURES)
 NAMES = ("human-family.bin", "human-spatial.bin")
 MAX_BYTES = 96*1024*1024
+LEGACY_MAX_OPPONENTS = 5
+MAX_OPPONENTS = 15  # 16 actual country slots in AYN4/AYN5, neutral excluded
 MAX_GAMES = 12  # training games per update, not a limit on the archive
 MAX_HOLDOUT_GAMES = 4
 VERIFY_FACTOR = 4
@@ -43,7 +45,7 @@ def recording_metadata_valid(d):
     keys=("recording_revision","undo_count","discarded_actions")
     if not any(k in d for k in keys):
         return True
-    return (type(d.get("recording_revision")) is int and d["recording_revision"]==2
+    return (type(d.get("recording_revision")) is int and d["recording_revision"] in (2,3)
             and all(type(d.get(k)) is int and 0<=d[k]<=10**15 for k in keys[1:])
             and (d["undo_count"]>0 or d["discarded_actions"]==0))
 
@@ -52,7 +54,8 @@ def qualified(d):
     return (recording_metadata_valid(d) and d.get("eligible") is True and d.get("compatible") is True
             and d.get("outcome")=="won" and d.get("winner")==0
             and d.get("invalid")=="" and d["skipped"]*20<=d["actions"]
-            and d["size"] in (1,2,4,9,16,36,64) and 1<=d["bots"]<=5
+            and d["size"] in (1,2,4,9,16,36,64) and 1<=d["bots"]<=MAX_OPPONENTS
+            and (d["bots"]<=LEGACY_MAX_OPPONENTS or d.get("recording_revision")==3)
             and min(d["family_rows"],d["spatial_rows"])>=4
             and sum(d[k]*w*4 for k,w in zip(("family_rows","spatial_rows"),WIDTHS))<=MAX_BYTES)
 
@@ -160,6 +163,21 @@ def manifests(root):
             continue
     return sorted(output,key=lambda item:(item[1]["timestamp_ms"],item[0].name),reverse=True)
 
+def exclusion_reason(d):
+    if qualified(d):return ""
+    # Revision 1/2 clients could not capture these scenarios. The original
+    # unsupported_rules flag was also overwritten by undo in revision 1.
+    if d.get("recording_revision")!=3 and d.get("bots",0)>LEGACY_MAX_OPPONENTS:
+        return "legacy_opponent_limit"
+    if not d.get("compatible"):return "unsupported_rules"
+    if d.get("invalid"):
+        return "legacy_undo" if d["invalid"]=="undo" else d["invalid"]
+    if d.get("outcome")!="won":return d.get("outcome","not_won")
+    if min(d["family_rows"],d["spatial_rows"])<4:return "too_few_examples"
+    if d["skipped"]*20>d["actions"]:return "too_many_skipped"
+    return "ineligible"
+
+
 def summary(root):
     rows = manifests(root)
     eligible=[(p,d) for p,d in rows if qualified(d)]
@@ -168,13 +186,14 @@ def summary(root):
                 losses=sum(d["outcome"]=="lost" for _,d in rows),
                 abandoned=sum(d["outcome"]=="abandoned" for _,d in rows),
                 victories_available=len(eligible),
-                legacy_undo_matches=sum(d["invalid"]=="undo" for _,d in rows),
+                legacy_undo_matches=sum(exclusion_reason(d)=="legacy_undo" for _,d in rows),
+                legacy_opponent_limit_matches=sum(exclusion_reason(d)=="legacy_opponent_limit" for _,d in rows),
                 cleaned_undo_matches=sum(d.get("undo_count",0)>0 and d["invalid"]=="" for _,d in rows),
                 discarded_actions=sum(d.get("discarded_actions",0) for _,d in rows),
                 qualified_games=len(eligible),training_pool=len(eligible)-heldout,holdout_pool=heldout,
                 scenario_count=len({scenario(d) for _,d in eligible}),
                 rows=sum(d["family_rows"]+d["spatial_rows"] for _,d in eligible),
-                recent=[dict(d,partition=("holdout" if is_holdout(d) else "train") if qualified(d) else "excluded") for _,d in rows[:8]])
+                recent=[dict(d,exclusion_reason=exclusion_reason(d),partition=("holdout" if is_holdout(d) else "train") if qualified(d) else "excluded") for _,d in rows[:8]])
 
 def verified(path,d,deep,hash_cache=None):
     """Pin source policy and ensure the capture layout matches current observation semantics."""

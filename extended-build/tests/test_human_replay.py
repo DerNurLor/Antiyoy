@@ -82,6 +82,31 @@ def undo_journal_archive():
     print("HUMAN REPLAY: legacy undo quarantine, revised journal and stale tail rejection PASS")
 
 
+def wide_matches():
+    with tempfile.TemporaryDirectory() as t:
+        root=Path(t)
+        def save(path,d): (path/"human-result.json").write_text(json.dumps(d))
+        # Historical nine-opponent wins were never captured (not an undo bug).
+        old,d=create(root,"1"*20,bots=9,size=9,source="android")
+        d.update(compatible=False,eligible=False,invalid="undo",family_rows=0,spatial_rows=0)
+        save(old,d)
+        for name in h.NAMES:(old/name).unlink()
+        old2,d=create(root,"2"*20,bots=9,size=9,source="android")
+        d.update(recording_revision=2,undo_count=0,discarded_actions=0,compatible=False,eligible=False,invalid="unsupported_rules")
+        save(old2,d)
+        for i,bots in ((3,9),(4,15)):
+            p,d=create(root,str(i)*20,bots=bots,size=9,source="android" if i==3 else "browser")
+            d.update(recording_revision=3,undo_count=1,discarded_actions=3)
+            save(p,d)
+            assert h.qualified(d) and h.verified(p,d,False)
+            assert not h.qualified(dict(d,recording_revision=2))
+            assert not h.qualified(dict(d,bots=16))
+        summary=h.summary(root)
+        assert summary["qualified_games"]==2 and summary["legacy_opponent_limit_matches"]==2 and summary["legacy_undo_matches"]==0
+        assert {x["exclusion_reason"] for x in summary["recent"]}=={"","legacy_opponent_limit"}
+    print("HUMAN REPLAY: 9 and 15 opponents, legacy cap, neutral slot and archive exclusion PASS")
+
+
 def archive_rotation():
     with tempfile.TemporaryDirectory() as t:
         root=Path(t)
@@ -305,6 +330,7 @@ if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("--torch",action="store_true");a=p.parse_args()
     sampling()
     undo_journal_archive()
+    wide_matches()
     archive_rotation()
     scheduling()
     if a.torch:

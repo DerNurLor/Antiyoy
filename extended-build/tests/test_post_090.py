@@ -94,6 +94,19 @@ with tempfile.TemporaryDirectory() as temp:
     rejects(lambda:accept(packet(),"c"*20))
     assert not (root/"play-sessions"/("c"*20)).exists()
 
+    # New client handles all real countries, but never retroactively qualifies
+    # a legacy nine-opponent capture. The archived packet is unchanged.
+    result.update(recording_revision=3,undo_count=2,discarded_actions=5,bots=9,size=9)
+    assert accept(packet(),"d"*20)["eligible"]
+    result.update(bots=15)
+    assert accept(packet(),"e"*20)["eligible"]
+    result.update(recording_revision=2)
+    rejects(lambda:accept(packet(),"f"*20))
+    result.update(recording_revision=3,bots=16)
+    rejects(lambda:accept(packet(),"0"*20))
+    rows=human_replay.manifests(root)
+    assert len(rows)==4 and all(human_replay.verified(*row,False) for row in rows)
+
     # Malformed config, revocation and no authorization bypass.
     link.configure({"action":"disable"})
     assert not link.authorize("Bearer "+token)

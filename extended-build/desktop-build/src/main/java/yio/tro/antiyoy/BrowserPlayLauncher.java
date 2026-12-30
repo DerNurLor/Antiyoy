@@ -17,6 +17,7 @@ import java.util.HexFormat;
 import java.nio.charset.StandardCharsets;
 import yio.tro.antiyoy.gameplay.*;
 import yio.tro.antiyoy.gameplay.loading.*;
+import yio.tro.antiyoy.gameplay.rules.GameRules;
 import java.awt.image.BufferedImage;
 import java.io.*;
 import java.nio.ByteBuffer;
@@ -31,13 +32,20 @@ public final class BrowserPlayLauncher {
         if(args.length==8&&Boolean.parseBoolean(args[6]))throw new IllegalArgumentException("Neural diplomacy is not implemented");
         File dir=new File(args[0]),model=new File(args[1]);
         int size=Integer.parseInt(args[2]),bots=Integer.parseInt(args[3]),seed=Integer.parseInt(args[4]);
-        if(!dir.isDirectory()||!model.isFile()||bots<1||bots>5||!(size==1||size==2||size==4||size==9||size==16))throw new IllegalArgumentException("Invalid match options");
+        if(!dir.isDirectory()||!model.isFile()||bots<1||bots>HumanExperience.MAX_OPPONENTS||!(size==1||size==2||size==4||size==9||size==16))throw new IllegalArgumentException("Invalid match options");
         YioGdxGame.platformType=PlatformType.pc;
         Lwjgl3ApplicationConfiguration cfg=new Lwjgl3ApplicationConfiguration();
         cfg.setTitle("Antiyoy browser match");cfg.setWindowedMode(WIDTH,HEIGHT);cfg.setResizable(false);
         cfg.useVsync(false);cfg.setForegroundFPS(45);
         cfg.setPreferencesConfig(new File(dir,"preferences").getAbsolutePath()+File.separator,Files.FileType.Absolute);
         new Lwjgl3Application(new PlayGame(dir,model,size,bots,seed,args.length==8&&args[5].equals("extended"),args.length==8&&Boolean.parseBoolean(args[6]),args.length==8&&Boolean.parseBoolean(args[7])),cfg);
+    }
+
+    static int[] modelSeats(int bots){
+        int[] seats=new int[HumanExperience.slotsForOpponents(bots)];
+        Arrays.fill(seats,4);seats[0]=0;
+        if(seats.length>GameRules.NEUTRAL_FRACTION)seats[GameRules.NEUTRAL_FRACTION]=0;
+        return seats;
     }
 
     private static final class PlayGame extends YioGdxGame {
@@ -65,7 +73,7 @@ public final class BrowserPlayLauncher {
                 modelFormat=new String(bytes,0,4,StandardCharsets.US_ASCII);
                 // All bot seats use the *same* immutable, explicitly loaded instance.
                 // Evaluation seats do not record trajectories, update weights or consult the packaged model.
-                int[] seats=new int[bots+1];Arrays.fill(seats,4);seats[0]=0;
+                int[] seats=modelSeats(bots);
                 playSession=new NeuralRuntime.Session(checkedActor,null,seats,seed);
                 NeuralRuntime.session=playSession;
                 System.out.println("BROWSER MODEL VERIFIED: "+modelFormat+" "+modelSha256);
@@ -75,11 +83,15 @@ public final class BrowserPlayLauncher {
             if(NeuralRuntime.session!=playSession||playSession==null||playSession.main!=checkedActor)
                 throw new IllegalStateException("Browser neural actor was changed");
             int count=0;
-            for(int f=1;f<=bots;f++){
+            if(gameController.getAiList().size()!=playSession.seats.length)
+                throw new IllegalStateException("Mismatch in browser faction slots");
+            for(int f=1;f<playSession.seats.length;f++){
+                if(f==GameRules.NEUTRAL_FRACTION)continue;
                 if(!(gameController.getAiList().get(f) instanceof AiNeural)||playSession.seats[f]!=4)
                     throw new IllegalStateException("Non-neural bot in browser match");
                 count++;
             }
+            if(count!=bots)throw new IllegalStateException("Mismatch in browser opponent count");
             return count;
         }
 
@@ -92,7 +104,7 @@ public final class BrowserPlayLauncher {
                 SettingsManager.autosave=false;SettingsManager.soundEnabled=false;SettingsManager.musicEnabled=false;SettingsManager.replaysEnabled=false;
                 MusicManager.getInstance().stop();DebugFlags.testMode=false;
                 loadExactModel();
-                LoadingParameters p=LoadingParameters.getInstance();p.loadingType=LoadingType.skirmish;p.playersNumber=1;p.fractionsQuantity=bots+1;
+                LoadingParameters p=LoadingParameters.getInstance();p.loadingType=LoadingType.skirmish;p.playersNumber=1;p.fractionsQuantity=HumanExperience.slotsForOpponents(bots);
                 p.levelSize=size;p.colorOffset=0;p.difficulty=Difficulty.NEURAL;p.slayRules=false;p.extendedEconomy=extended;p.economyRevision=extended?3:0;
                 p.aiStyle=1;p.campaignLevelIndex=seed;p.diplomacy=diplomacy&&bots>1;p.fogOfWar=fog;p.treesPercentageIndex=2;p.genProvinces=1;
                 p.terrainSettings=new TerrainSettings(60,55,18,1,55);
@@ -143,7 +155,7 @@ public final class BrowserPlayLauncher {
                 if(!ImageIO.write(image,"jpg",tmp))throw new IOException("Missing JPEG encoder");
                 java.nio.file.Files.move(tmp.toPath(),dst.toPath(),StandardCopyOption.REPLACE_EXISTING);
                 long decisions=0;
-                for(int f=1;f<=bots;f++)decisions+=((AiNeural)gameController.getAiList().get(f)).neuralDecisions;
+                for(int f=1;f<playSession.seats.length;f++)if(f!=GameRules.NEUTRAL_FRACTION)decisions+=((AiNeural)gameController.getAiList().get(f)).neuralDecisions;
                 File meta=new File(dir,"game.json.tmp");
                 java.nio.file.Files.writeString(meta.toPath(),"{\"human\":1,\"bots\":"+bots+",\"seed\":"+seed+",\"tiles\":"+gameController.fieldManager.activeHexes.size()+",\"turn\":"+gameController.turn+",\"events\":"+eventCount+",\"ai_decisions\":"+decisions+
                     ",\"play_protocol\":"+PLAY_PROTOCOL+",\"model_verified\":true,\"loaded_model_sha256\":\""+modelSha256+"\",\"source_format\":\""+modelFormat+"\",\"policy_format\":\""+checkedActor.format()+"\",\"neural_bots\":"+bots+

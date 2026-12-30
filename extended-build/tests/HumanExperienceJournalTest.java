@@ -19,8 +19,8 @@ public class HumanExperienceJournalTest {
                 "gameplay/Unit","package yio.tro.antiyoy.gameplay; public class Unit {}",
                 "gameplay/Hex","package yio.tro.antiyoy.gameplay; public class Hex {}",
                 "gameplay/NeuralLegalActions","package yio.tro.antiyoy.gameplay; public class NeuralLegalActions {public static final int END=0;}",
-                "gameplay/rules/GameRules","package yio.tro.antiyoy.gameplay.rules; public class GameRules {public static boolean replayMode,inEditorMode;}",
-                "ai/neural/NeuralPolicy","package yio.tro.antiyoy.ai.neural; public class NeuralPolicy {public static final int INPUTS=3,POINTER_WIDTH=2,CANDIDATE_FEATURES=2,ACTIONS=4;}",
+                "gameplay/rules/GameRules","package yio.tro.antiyoy.gameplay.rules; public class GameRules {public static boolean replayMode,inEditorMode; public static final int MAX_FRACTIONS_QUANTITY=17,NEUTRAL_FRACTION=7;}",
+                "ai/neural/NeuralPolicy","package yio.tro.antiyoy.ai.neural; public class NeuralPolicy {public static final int INPUTS=3,POINTER_WIDTH=2,CANDIDATE_FEATURES=2,ACTIONS=4,COUNTRY_SLOTS=16;}",
                 "ai/master/AiNeural","""
                     package yio.tro.antiyoy.ai.master;
                     import java.util.*;
@@ -53,6 +53,11 @@ public class HumanExperienceJournalTest {
                     static void start(Path p,GameController gc)throws Exception{HumanExperience.start(Files.createDirectory(p).toFile(),gc,HASH,1,1,1,true);}
                     public static void main(String[] args)throws Exception{
                         Path base=Path.of(args[0]),record=base.resolve("record"),baseline=base.resolve("baseline");
+                        for(int bots=1;bots<=15;bots++){
+                            int slots=HumanExperience.slotsForOpponents(bots);
+                            check(slots<=17&&HumanExperience.opponentsForSlots(slots)==bots);
+                        }
+                        check(HumanExperience.slotsForOpponents(9)==11&&HumanExperience.slotsForOpponents(15)==17);
                         GameController gc=new GameController();
                         start(record,gc);
                         var first=HumanExperience.checkpoint(gc);
