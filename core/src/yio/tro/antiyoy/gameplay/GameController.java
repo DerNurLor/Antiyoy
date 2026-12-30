@@ -433,11 +433,13 @@ public class GameController {
         if (!canEndTurn()) return;
 
         HumanExperience.commit(HumanExperience.before(this,NeuralLegalActions.END,null,null,null));
+        int reviewActor=turn;
         readyToEndTurn = false;
         endTurnActions();
         if (leagueNextPending || leagueFinished || finishGameManager.isFinished()) return;
         turn = getNextTurnIndex();
         turnStartActions();
+        MatchReview.turnEnded(this,reviewActor);
     }
 
 
@@ -974,6 +976,7 @@ public class GameController {
         }
         GameRules.fiscalPolicyCode = newCode;
         replayManager.onFiscalPolicyChanged(fraction, policy);
+        MatchReview.action(this,fraction,NeuralLegalActions.TAX,null,null);
         return true;
     }
 
@@ -995,6 +998,7 @@ public class GameController {
         if (borrow) province.money += ledger.borrow(faction, lands, amount);
         else province.money -= ledger.repay(faction, amount);
         replayManager.recordTreasuries();
+        MatchReview.action(this,faction,borrow?NeuralLegalActions.BORROW:NeuralLegalActions.REPAY,null,province.getCapital());
         return true;
     }
 
@@ -1189,9 +1193,9 @@ public class GameController {
         }
 
         Hex oldHumanHex=unit.currentHex;
-        HumanExperience.Pending human=HumanExperience.before(this,
-            target.fraction==unit.getFraction()?(target.containsTree()?NeuralLegalActions.CUT:NeuralLegalActions.MOVE):
-            target.fraction==GameRules.NEUTRAL_FRACTION?NeuralLegalActions.NEUTRAL:NeuralLegalActions.ATTACK,unitProvince,unit,target);
+        int reviewKind=target.fraction==unit.getFraction()?(target.containsTree()?NeuralLegalActions.CUT:NeuralLegalActions.MOVE):
+            target.fraction==GameRules.NEUTRAL_FRACTION?NeuralLegalActions.NEUTRAL:NeuralLegalActions.ATTACK;
+        HumanExperience.Pending human=HumanExperience.before(this,reviewKind,unitProvince,unit,target);
         replayManager.onUnitMoved(unit.currentHex, target);
         if (isMovementPeaceful(unit, target)) {
             moveUnitPeacefully(unit, target);
@@ -1199,7 +1203,10 @@ public class GameController {
             moveUnitWithAttack(unit, target, unitProvince);
         }
 
-        if(oldHumanHex.unit!=unit&&target.containsUnit()&&target.fraction==turn)HumanExperience.commit(human);
+        if(oldHumanHex.unit!=unit&&target.containsUnit()&&target.fraction==turn){
+            HumanExperience.commit(human);
+            MatchReview.action(this,turn,reviewKind,oldHumanHex,target);
+        }
         if (isPlayerTurn()) {
             fieldManager.moveZoneManager.hide();
         }

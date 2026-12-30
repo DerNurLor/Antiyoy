@@ -63,6 +63,7 @@ public final class HumanExperience {
     }
     public static void start(File dir,GameController gc,String hash,int size,int bots,int seed,boolean compatible){
         close();active=new HumanExperience(dir,gc,hash,size,bots,seed,compatible);
+        MatchReview.start(dir,gc);
     }
     private static HumanExperience forGame(GameController gc){
         HumanExperience h=active;
@@ -163,7 +164,7 @@ public final class HumanExperience {
     }
     private boolean eligible(){return outcome.equals("won")&&compatible&&invalid.isEmpty()&&skipped*20<=actions&&familyRows>=4&&spatialRows>=4;}
     private void finish(String result,int winner){
-        if(done)return;done=true;outcome=result;closeStreams();
+        if(done)return;done=true;outcome=result;MatchReview.finish(gc);closeStreams();
         File tmp=new File(dir,"human-result.tmp");
         try(FileOutputStream out=new FileOutputStream(tmp)){
             String json="{\"schema\":1,\"outcome\":\""+outcome+"\",\"winner\":"+winner+",\"model_sha256\":\""+hash+"\",\"size\":"+size+",\"bots\":"+bots+",\"seed\":"+seed+",\"compatible\":"+compatible+",\"eligible\":"+eligible()+",\"invalid\":\""+invalid+"\",\"actions\":"+actions+",\"turns\":"+turns+",\"skipped\":"+skipped+",\"family_rows\":"+familyRows+",\"spatial_rows\":"+spatialRows+",\"recording_revision\":3,\"undo_count\":"+undoCount+",\"discarded_actions\":"+discardedActions+",\"timestamp_ms\":"+System.currentTimeMillis()+"}";

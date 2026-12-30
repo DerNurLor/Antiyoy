@@ -124,6 +124,18 @@ header{margin-bottom:18px}h1{font-size:clamp(23px,3vw,30px);letter-spacing:-.04e
 @media(max-width:420px){.resource-options{grid-template-columns:1fr}.resource-box{padding:11px}}
 
 .connection-panel{margin-bottom:16px}.connection-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px}.connection-card{border:1px solid var(--border);padding:16px;border-radius:10px;background:#142028;min-width:0}.connection-card h3{margin:0 0 8px;font-size:15px}.connection-card label{display:block;color:var(--muted);font-size:13px;margin:12px 0 5px}.connection-card label.check{display:flex;align-items:center;gap:8px;color:var(--fg)}.connection-card input:not([type=checkbox]),.connection-card textarea{font:inherit;width:100%;border:1px solid #3c5159;border-radius:7px;background:#10212a;color:var(--fg);padding:9px}.connection-card textarea{min-height:120px;resize:vertical;font:12px/1.5 monospace}.connection-card .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.connection-card .message{margin-top:8px;font-size:12px;min-height:20px;overflow-wrap:anywhere;color:var(--muted)}.connection-card .message.bad{color:#ed9d8b}.connection-card a{color:var(--accent);overflow-wrap:anywhere}.connection-card pre{max-height:230px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#0e151b;padding:10px;font-size:11px}.connection-card .warn{color:var(--warn)}.connection-card small{display:block;margin:6px 0}.connection-card .state{color:var(--accent);font-weight:600}.connection-card .pair{margin-top:12px;padding:10px;border:1px solid #3c5159;border-radius:7px}.connection-card .pair input{margin-top:6px}.connection-card .pair a{display:inline-block;margin-top:8px}
+
+/* Match review: original dashboard design, dedicated replay workspace. */
+.review-layout{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(245px,1fr);gap:16px;align-items:start}
+.review-map-wrap{position:relative;background:#101c25;border:1px solid var(--border);border-radius:10px;overflow:hidden}
+#reviewMap{display:block;width:100%;height:clamp(280px,49vh,580px);touch-action:none;cursor:grab}
+.review-map-tools{position:absolute;right:9px;bottom:9px;display:flex;gap:5px}.review-map-tools button{padding:7px 10px;background:#233740}
+.review-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}.review-controls input[type=range]{width:100%;accent-color:var(--accent)}
+.review-eval{margin:12px 0}.review-eval-labels{display:flex;justify-content:space-between;gap:12px;font-size:13px;font-variant-numeric:tabular-nums;margin:0 0 6px}
+.review-eval-track{height:13px;overflow:hidden;border-radius:4px;background:#ce9179;border:1px solid #536a6f;position:relative}.review-eval-track>div{height:100%;background:#79d6a0;width:50%}.review-eval-track:after{content:'';position:absolute;left:50%;height:100%;width:2px;top:0;background:#24353b;opacity:.8}
+#reviewChart{display:block;width:100%;height:100px;cursor:crosshair;background:#101c25;border-radius:8px;border:1px solid var(--border)}
+.review-nations{display:grid;gap:6px;max-height:300px;overflow:auto}.review-nation{display:grid;grid-template-columns:11px 1fr auto;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid var(--border);font-size:13px}.review-dot{width:10px;height:10px;border-radius:3px}.review-nation b{font-variant-numeric:tabular-nums}.review-mark{display:inline-block;font-size:13px;color:var(--muted);font-weight:600}.review-mark.strong{color:#8fe2ac}.review-mark.weak{color:#efa18b}.review-selected{background:#263b41}.review-subtle{font-size:12px;color:var(--muted);margin:7px 0}.review-nav{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.review-list{max-height:460px;overflow:auto}
+@media(max-width:850px){.review-layout{grid-template-columns:1fr}#reviewMap{height:clamp(260px,48vh,480px)}}
 </style>
 </head>
 <body>
@@ -180,6 +192,7 @@ header{margin-bottom:18px}h1{font-size:clamp(23px,3vw,30px);letter-spacing:-.04e
 <button type="button" class="tab" aria-pressed="false" data-tab="results">Результаты</button>
 <button type="button" class="tab" aria-pressed="false" data-tab="diagnostics">Диагностика</button>
 <button type="button" class="tab" aria-pressed="false" data-tab="play">Играть</button>
+<button type="button" class="tab" aria-pressed="false" data-tab="reviews">Реплеи</button>
 <button type="button" class="tab" aria-pressed="false" data-tab="settings">Настройки</button>
 </nav>
 <div class="tab-page" id="tab-overview">
@@ -313,12 +326,22 @@ header{margin-bottom:18px}h1{font-size:clamp(23px,3vw,30px);letter-spacing:-.04e
 <button class="primary" type="button" id="startPlay">Играть в браузере</button></div>
 <p id="playmessage" role="status">Проверяем состояние тренера и сохранённых весов…</p><p id="playoperation" role="status" class="muted" hidden></p>
 <div id="playarea" hidden><div id="playframe"><img id="gameimage" alt="Игровой экран Antiyoy" draggable="false"><div id="gameempty">Запуск игры…</div></div>
-<div class="play-side"><h2>Управление</h2><p id="gameinfo">Ожидание запуска</p><p id="modelproof" style="overflow-wrap:anywhere;font-size:12px;color:var(--muted)">Проверка модели…</p><p>Нажимай на клетки и кнопки игры. Перетаскивание двигает карту, колёсико мыши меняет масштаб. На сенсорном экране доступен жест двумя пальцами.</p><button id="gameback" type="button">Назад в меню (Esc)</button> <button id="endTurn" type="button">Закончить ход (Space)</button><p id="humanLive">Ожидание записи человеческого опыта</p><p>Победы в обычных правилах без тумана используются при следующем безопасном обновлении PPO.</p><button class="primary" id="finishPlay" type="button">Закончить игру и продолжить обучение</button></div></div>
+<div class="play-side"><h2>Управление</h2><p id="gameinfo">Ожидание запуска</p><div id="liveReview" class="review-eval" hidden><div class="review-eval-labels"><span>Ты / сильнейший соперник</span><strong id="liveReviewValue">—</strong></div><div class="review-eval-track" id="liveReviewBar" role="meter" aria-label="Относительное преимущество" aria-valuemin="0" aria-valuemax="100"><div></div></div><p class="review-subtle" id="liveReviewMove"></p><p class="review-subtle">Оценка ресурсов, не вероятность победы. Значимое изменение от 0,5 п.п.</p></div><p id="modelproof" style="overflow-wrap:anywhere;font-size:12px;color:var(--muted)">Проверка модели…</p><p>Нажимай на клетки и кнопки игры. Перетаскивание двигает карту, колёсико мыши меняет масштаб. На сенсорном экране доступен жест двумя пальцами.</p><button id="gameback" type="button">Назад в меню (Esc)</button> <button id="endTurn" type="button">Закончить ход (Space)</button><p id="humanLive">Ожидание записи человеческого опыта</p><p>Победы в обычных правилах без тумана используются при следующем безопасном обновлении PPO.</p><button class="primary" id="finishPlay" type="button">Закончить игру и продолжить обучение</button></div></div>
 </section>
 <section class="panel"><div class="panelhead"><h2>Твой опыт</h2><small id="humanLearnStatus">—</small></div>
 <div class="meta"><span id="humanWins">—</span><span id="humanLosses">—</span><span id="humanEligible">—</span><span id="humanExamples">—</span></div>
 <p id="humanLearnDetail" class="muted">—</p>
 <div style="overflow:auto"><table><thead><tr><th>Завершение</th><th>Результат</th><th>Карта</th><th>Противники</th><th>Примеров</th><th>Группа отбора</th><th>Отмены / причина исключения</th></tr></thead><tbody id="humanHistory"></tbody></table></div></section>
+</div><div class="tab-page" id="tab-reviews" hidden>
+<section class="panel"><div class="panelhead"><h2>Архив партий</h2><button id="reviewRefresh" type="button">Обновить</button></div><div class="review-nav"><button id="reviewPrevPage" type="button" disabled>Назад</button><button id="reviewNextPage" type="button" disabled>Далее</button><small id="reviewListStatus" role="status">—</small></div>
+<div class="review-list"><table><thead><tr><th>Дата</th><th>Источник</th><th>Результат</th><th>Карта</th><th>Соперники</th><th>Действий</th><th>Запись</th><th>Просмотр</th></tr></thead><tbody id="reviewRows"></tbody></table></div></section>
+<section class="panel" id="reviewViewer" hidden><div class="panelhead"><h2 id="reviewTitle">Реплей</h2></div><p class="muted" id="reviewMetadata"></p><p role="status" id="reviewMessage"></p>
+<div id="reviewContent" hidden><div class="review-layout"><div><div class="review-map-wrap"><canvas id="reviewMap" aria-label="Карта записанной позиции"></canvas><div class="review-map-tools"><button id="reviewZoomOut" type="button" aria-label="Уменьшить">−</button><button id="reviewResetZoom" type="button">Вся карта</button><button id="reviewZoomIn" type="button" aria-label="Увеличить">+</button></div></div>
+<div class="review-controls"><input id="reviewSeek" type="range" min="0" max="0" value="0" aria-label="Позиция в реплее"><button id="reviewFirst" type="button">В начало</button><button id="reviewBack" type="button">←</button><button id="reviewPlay" class="primary" type="button">Воспроизвести</button><button id="reviewForward" type="button">→</button><button id="reviewLast" type="button">В конец</button><label>Скорость <select id="reviewSpeed"><option value="1000">0.5×</option><option value="500" selected>1×</option><option value="250">2×</option><option value="125">4×</option></select></label><small id="reviewPosition">—</small></div>
+<canvas id="reviewChart" aria-label="График преимущества по партии"></canvas><p class="review-subtle">Нажми на график, чтобы перейти к выбранной позиции.</p></div>
+<div><h3>Оценка положения</h3><div class="review-eval"><div class="review-eval-labels"><span>Ты <b id="reviewShare">50%</b></span><span>Сильнейший соперник <b id="reviewOpponentShare">50%</b></span></div><div id="reviewBar" class="review-eval-track" role="meter" aria-label="Относительное преимущество" aria-valuemin="0" aria-valuemax="100"><div></div></div></div>
+<p id="reviewMove" style="font-weight:650;margin-bottom:4px">—</p><p id="reviewMoveBadge" class="review-mark"></p><div class="review-nav"><button id="reviewStrong" type="button">Следующий сильный ход</button><button id="reviewWeak" type="button">Следующая потеря</button></div><label class="review-subtle">Порог сильного хода <select id="reviewSensitivity"><option value="25">0,25 п.п.</option><option value="50" selected>0,5 п.п.</option><option value="100">1 п.п.</option><option value="250">2,5 п.п.</option></select></label><p class="review-subtle" id="reviewMoveNotice" role="status"></p>
+<h3>Силы государств</h3><div id="reviewNations" class="review-nations"></div><p class="review-subtle">Эвристика: территория, армии, фермы, укрепления и ограниченный вклад казны. Сравнение с сильнейшим соперником, не вероятность победы. Сильный ход — прирост оценки действующего государства на выбранный порог; потеря — снижение на тот же порог. Это оценка результата, не поиск лучшего альтернативного хода.</p></div></div></div></section>
 </div><div class="tab-page" id="tab-settings" hidden>
 <details class="panel profile-panel" open><summary>Настройки обучения</summary>
 <small id="activeProfile">Текущий цикл: —</small>
@@ -437,7 +460,8 @@ const stages=['Разогрев PPO против Grandmaster','PPO · самоо
 let view=null,data=null,paused=false,zoom=1,pan={x:0,y:0},mapKey='',lastMapStamp='',historyDrawKey=null,staticDrawKey=null,geometry=null,drag=null,requesting=false;
 let activeTab='overview',workerDrawKey='',evalDrawKey='';
 function switchTab(name){
- if(!['overview','results','diagnostics','play','settings'].includes(name))return;
+ if(!['overview','results','diagnostics','play','reviews','settings'].includes(name))return;
+ if(activeTab==='reviews'&&name!=='reviews')window.reviewCloseTab?.();
  activeTab=name;
  for(const el of document.querySelectorAll('.tab-page'))el.hidden=el.id!=='tab-'+name;
  for(const b of document.querySelectorAll('[data-tab]')){const active=b.dataset.tab===name;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active))}
@@ -446,6 +470,7 @@ function switchTab(name){
    if(name==='results')charts();
    if(name==='diagnostics')renderDiagnostics(data,true);
  }
+ if(name==='reviews')window.reviewOpenTab?.();
  refresh();
 }
 for(const button of document.querySelectorAll('[data-tab]'))button.addEventListener('click',()=>switchTab(button.dataset.tab));
@@ -798,7 +823,7 @@ function render(d){
  const total=d.config?.games||v?.ppo_total,cycleGames=active?currentGames:(p.ppo_games??v?.ppo_games??0);set('cycleprog',num(cycleGames)+' / '+num(total));set('phaseHint',par.phase==='evaluation'?'Пауза PPO: идут контрольные матчи':par.phase==='optimization'?'Обновление весов':Number.isFinite(par.performance?.collected_ppo_games)?'Собрано '+num(par.performance.collected_ppo_games)+' · сохранено '+num(cycleGames):'Сохранено');bar('gamebar',total?100*cycleGames/total:0);
  const hkey=d.history_revision||JSON.stringify(d.history);if(hkey!==historyDrawKey){historyDrawKey=hkey;history(d.history);charts()}const skey=JSON.stringify([hkey,d.benchmark,d.league,d.config?.league,d.active_run,!!d.play?.playing,!!d.play?.launching]);if(skey!==staticDrawKey){staticDrawKey=skey;renderBenchmark(d);renderLeague(d);charts()}renderPlay(d.play||{},d.trainer||{running:d.running});renderHuman(d);renderProfile(d);renderDiagnostics(d);
 }
-async function refresh(){if(document.hidden||requesting)return;requesting=true;const wanted=$('workerSelect').value;try{const r=await fetch('/api/status?worker='+encodeURIComponent(wanted)+'&preferred='+encodeURIComponent(data?.selected_worker??-1)+'&observe='+(activeTab==='overview'&&!paused?'1':'0')+'&detail='+((activeTab==='overview'||activeTab==='play')?'0':'1')+'&history_rev='+encodeURIComponent(data?.history_revision||''),{cache:'no-store',signal:deadlineSignal(6000)});if(r.status===401){location.replace('/');return}if(!r.ok){let detail;try{detail=(await r.json()).error}catch(e){}throw Error(detail||'HTTP '+r.status)}const next=await r.json();if(wanted===$('workerSelect').value)render(next)}catch(e){$('status').className='status wait';set('statuslabel','Нет связи');set('statusdetail',e.name==='AbortError'||e.name==='TimeoutError'?'Монитор не ответил вовремя. Повторяем запрос.':'Ошибка: '+String(e.message||e).slice(0,200)+'. Настройки подключения доступны.');if(data){data.parallel_fresh=false;renderResources(data);set('summaryCPU','—');set('summaryTrainCPU','Нет связи')}$('snapshot').className='snapshot-tag warning';set('snapshot','Нет связи'+(view?.timestamp_ms?' · последний снимок '+time(view.timestamp_ms):''))}finally{requesting=false}}
+async function refresh(){if(document.hidden||requesting)return;requesting=true;const wanted=$('workerSelect').value;try{const r=await fetch('/api/status?worker='+encodeURIComponent(wanted)+'&preferred='+encodeURIComponent(data?.selected_worker??-1)+'&observe='+(activeTab==='overview'&&!paused?'1':'0')+'&detail='+((activeTab==='overview'||activeTab==='play'||activeTab==='reviews')?'0':'1')+'&history_rev='+encodeURIComponent(data?.history_revision||''),{cache:'no-store',signal:deadlineSignal(6000)});if(r.status===401){location.replace('/');return}if(!r.ok){let detail;try{detail=(await r.json()).error}catch(e){}throw Error(detail||'HTTP '+r.status)}const next=await r.json();if(wanted===$('workerSelect').value)render(next)}catch(e){$('status').className='status wait';set('statuslabel','Нет связи');set('statusdetail',e.name==='AbortError'||e.name==='TimeoutError'?'Монитор не ответил вовремя. Повторяем запрос.':'Ошибка: '+String(e.message||e).slice(0,200)+'. Настройки подключения доступны.');if(data){data.parallel_fresh=false;renderResources(data);set('summaryCPU','—');set('summaryTrainCPU','Нет связи')}$('snapshot').className='snapshot-tag warning';set('snapshot','Нет связи'+(view?.timestamp_ms?' · последний снимок '+time(view.timestamp_ms):''))}finally{requesting=false}}
 $('workerSelect').onchange=()=>refresh();
 for(const [id,mode] of [['exportReport','compact'],['exportFull','full']])$(id).addEventListener('click',()=>{$(id).href='/api/export?mode='+mode+'&worker='+encodeURIComponent($('workerSelect').value)+'&preferred='+encodeURIComponent(data?.selected_worker??-1)});
 $('freeze').onclick=()=>{paused=!paused;$('freeze').textContent=paused?'Продолжить просмотр':'Пауза просмотра';$('freeze').setAttribute('aria-pressed',String(paused));if(data)render(data);if(!paused)refresh()};
@@ -853,6 +878,7 @@ function renderHuman(d){
 }
 function renderPlay(p,t=trainerState){
  playState=p;trainerState=t;
+ window.reviewLive?.(p.model_verified?p.game:null);
  if(p.control_token)controlToken=p.control_token;
  const active=p.playing||p.launching,waiting=p.requested&&!p.paused,running=!!t.running,starting=!!t.starting;
  $('pauseTraining').disabled=acting||!running||starting||!!p.requested||!!active;
@@ -931,5 +957,6 @@ $('saveProfile').onclick=async()=>{try{for(const input of profileBox.querySelect
  const r=await fetch('/api/profile',{method:'POST',headers:{'Content-Type':'application/json','X-Antiyoy-Token':controlToken||''},body:JSON.stringify({profile:p})});const result=await r.json();if(!r.ok)throw Error(result.error||'HTTP '+r.status);profileDirty=false;lastProfile='';set('profileMessage','Сохранено. Вступит в силу со следующего цикла.');await refresh()}catch(e){set('profileMessage','Не удалось сохранить: '+e.message)}};
 refresh();setInterval(refresh,1000);
 </script>
+<script src="/review-ui.js"></script>
 </body>
 </html>

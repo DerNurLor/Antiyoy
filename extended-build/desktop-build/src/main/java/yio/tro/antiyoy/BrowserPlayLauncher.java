@@ -160,7 +160,7 @@ public final class BrowserPlayLauncher {
                 java.nio.file.Files.writeString(meta.toPath(),"{\"human\":1,\"bots\":"+bots+",\"seed\":"+seed+",\"tiles\":"+gameController.fieldManager.activeHexes.size()+",\"turn\":"+gameController.turn+",\"events\":"+eventCount+",\"ai_decisions\":"+decisions+
                     ",\"play_protocol\":"+PLAY_PROTOCOL+",\"model_verified\":true,\"loaded_model_sha256\":\""+modelSha256+"\",\"source_format\":\""+modelFormat+"\",\"policy_format\":\""+checkedActor.format()+"\",\"neural_bots\":"+bots+
                     ",\"policy_decisions\":"+playSession.decisions+",\"spatial_decisions\":"+playSession.spatialDecisions+",\"executed_actions\":"+playSession.executedActions+",\"end_turns\":"+playSession.endDecisions+",\"invalid_actions\":"+playSession.invalidActions+
-                    HumanExperience.status()+",\"timestamp_ms\":"+System.currentTimeMillis()+"}");
+                    HumanExperience.status()+MatchReview.status(gameController)+",\"timestamp_ms\":"+System.currentTimeMillis()+"}");
                 java.nio.file.Files.move(meta.toPath(),new File(dir,"game.json").toPath(),StandardCopyOption.REPLACE_EXISTING);
             }catch(Exception e){System.err.println("Browser frame skipped: "+e.getMessage());}
             finally{if(p!=null)p.dispose();}

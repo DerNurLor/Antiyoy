@@ -39,7 +39,7 @@ final class MobileSync {
     private static final class UploadResult{
         int sent,rejected;
     }
-    private static final String[] FILES={"human-result.json","human-family.bin","human-spatial.bin"};
+    private static final String[] FILES={"human-result.json","human-family.bin","human-spatial.bin","match-review.bin"};
     MobileSync(AndroidLauncher a,File model){
         activity=a;this.model=model;prefs=a.getSharedPreferences("training_pc",0);
         executor.scheduleWithFixedDelay(()->sync(false),0,30,TimeUnit.SECONDS);

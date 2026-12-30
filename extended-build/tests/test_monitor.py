@@ -318,17 +318,34 @@ def behavioral_proof(root):
                 else:raise AssertionError("Nine-opponent browser game failed to start")
                 assert p["game"]["bots"]==p["game"]["neural_bots"]==9
                 assert p["game"]["loaded_model_sha256"]==expected["champion"]
-                deadline=time.monotonic()+60
+                deadline=time.monotonic()+120
                 while time.monotonic()<deadline:
                     p=request(base)["play"]
                     if p["error"]:raise AssertionError(p["error"])
                     game=p["game"] or {}
-                    if game.get("end_turns",0)>=9:break
-                    time.sleep(.25)
-                else:raise AssertionError("Nine opponents did not complete their first round")
+                    if game.get("review_round",0)>=2 and game.get("turn")==0:break
+                    if game.get("turn")==0 and game.get("human_actions",0)==0:
+                        post(base,"input",token,{"events":[[6,0,0,0]]})
+                    time.sleep(.5)
+                else:raise AssertionError("Nine opponents did not complete their first round: "+str(game))
                 assert game["invalid_actions"]==0 and game["neural_bots"]==9
-                assert game["human_actions"]>=1
+                assert game["human_actions"]>=1 and game["end_turns"]>=1
+                session=p["session"]
                 post(base,"close",token)
+                archive=request(base,"/api/reviews")
+                assert any(x["id"]==session and x["visual"] for x in archive["items"]),archive
+                from io import BytesIO
+                import match_review
+                with urlopen(base+"/api/reviews/"+session,timeout=10) as response:raw=response.read()
+                details=match_review.validate(BytesIO(raw));assert details["rounds"]>=2
+                # The actual visual journal must contain each of the ten turn endings,
+                # skipping the reserved neutral faction. No artificial END counter.
+                _,cells,slots=struct.unpack_from(">3i",raw);off=12+8*cells;ended=[]
+                while off<len(raw):
+                    actor,kind,_,_,_,changes,*_=match_review.FRAME.unpack_from(raw,off)
+                    if kind==0:ended.append(actor)
+                    off+=match_review.FRAME.size+8*changes
+                assert ended[:10]==[0,1,2,3,4,5,6,8,9,10],ended
                 print("BROWSER 9 OPPONENTS + NEUTRAL SLOT + HUMAN JOURNAL PASS",flush=True)
 
                 print("BROWSER MODEL BEHAVIOR PROOF PASS:",json.dumps({k:{f:v[f] for f in ("loaded_model_sha256","seed","policy_decisions","executed_actions","end_turns")} for k,v in results.items()}),flush=True)

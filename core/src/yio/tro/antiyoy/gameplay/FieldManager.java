@@ -912,6 +912,7 @@ public class FieldManager implements EncodeableYio{
             buildUnitByAttack(province, hex, strength);
         }
         HumanExperience.commit(human);
+        MatchReview.action(gameController,gameController.turn,strength,null,hex);
         return true;
     }
 
@@ -971,6 +972,7 @@ public class FieldManager implements EncodeableYio{
             gameController.getMatchStatistics().onMoneySpent(gameController.turn, GameRules.PRICE_TOWER);
             gameController.updateCacheOnceAfterSomeTime();
             HumanExperience.commit(human);
+            MatchReview.action(gameController,gameController.turn,NeuralLegalActions.TOWER,null,hex);
             return true;
         }
 
@@ -995,6 +997,7 @@ public class FieldManager implements EncodeableYio{
             gameController.getMatchStatistics().onMoneySpent(gameController.turn, GameRules.PRICE_STRONG_TOWER);
             gameController.updateCacheOnceAfterSomeTime();
             HumanExperience.commit(human);
+            MatchReview.action(gameController,gameController.turn,NeuralLegalActions.FORT,null,hex);
             return true;
         }
 
@@ -1023,6 +1026,7 @@ public class FieldManager implements EncodeableYio{
             addAnimHex(hex);
             gameController.updateCacheOnceAfterSomeTime();
             HumanExperience.commit(human);
+            MatchReview.action(gameController,gameController.turn,NeuralLegalActions.FARM,null,hex);
             return true;
         }
 
@@ -1043,6 +1047,7 @@ public class FieldManager implements EncodeableYio{
             gameController.getMatchStatistics().onMoneySpent(gameController.turn, GameRules.PRICE_TREE);
             gameController.updateCacheOnceAfterSomeTime();
             HumanExperience.commit(human);
+            MatchReview.action(gameController,gameController.turn,NeuralLegalActions.TREE,null,hex);
             return true;
         }
 

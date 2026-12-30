@@ -31,6 +31,7 @@ public class LevelSnapshot {
     private boolean sparse;
     boolean used;
     HumanExperience.Checkpoint humanCheckpoint;
+    MatchReview.Checkpoint reviewCheckpoint;
 
 
     public LevelSnapshot(GameController gameController) {
@@ -52,6 +53,7 @@ public class LevelSnapshot {
 
     void defaultValues() {
         humanCheckpoint = null;
+        reviewCheckpoint = null;
         if (fieldCopy != null) {
             for (int i = 0; i < fieldCopy.length; i++) java.util.Arrays.fill(fieldCopy[i], null);
         }

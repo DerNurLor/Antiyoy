@@ -11,6 +11,7 @@ import training_storage
 import monitor_export
 import resource_plan as resources
 import human_replay
+import match_review
 import mobile_link
 import zipfile
 import monitor_access
@@ -279,6 +280,7 @@ def server(root, port, *, lan=False, password=None, tls=None, telegram_token=Non
         ssl_context.load_cert_chain(*tls)
     mobile=mobile_link.MobileLink(root)
     mobile_slots=threading.BoundedSemaphore(2)
+    review_slots=threading.BoundedSemaphore(2)
     ctl=browser_control.Controller(root)
     trainer=Trainer(root,ctl)
     resource_lock=threading.RLock()
@@ -343,7 +345,7 @@ def server(root, port, *, lan=False, password=None, tls=None, telegram_token=Non
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Referrer-Policy","no-referrer")
-            self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+            self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
             self.end_headers()
         def reply(self,payload,content_type,code=200,cookie=None):
             self.reply_headers(len(payload),content_type,code,cookie=cookie)
@@ -372,7 +374,9 @@ def server(root, port, *, lan=False, password=None, tls=None, telegram_token=Non
                 finally:mobile_slots.release()
                 return
             if not self.authorize():return
-            if path=="/api/settings":
+            if path=="/review-ui.js":
+                self.reply((HERE/"review-ui.js").read_bytes(),"application/javascript; charset=utf-8")
+            elif path=="/api/settings":
                 self.json_reply(panel_settings(self.admin()))
             elif path=="/api/trainer/log":
                 if not self.admin():self.send_error(403);return
@@ -410,6 +414,22 @@ def server(root, port, *, lan=False, password=None, tls=None, telegram_token=Non
                     self.reply_headers(size,"application/gzip" if mode=="full" else "application/json; charset=utf-8",filename=filename)
                     try:shutil.copyfileobj(output,self.wfile,length=65536)
                     except (OSError,ConnectionResetError):pass
+            elif path=="/api/reviews":
+                try:
+                    offset=int(parse_qs(url.query).get("offset",["0"])[0])
+                    self.json_reply(match_review.listing(root,offset))
+                except (ValueError,OSError):self.send_error(400)
+            elif path.startswith("/api/reviews/"):
+                if not review_slots.acquire(blocking=False):self.send_error(503);return
+                try:
+                    with match_review.open_review(root,path.rsplit("/",1)[-1]) as f:
+                        self.reply_headers(os.fstat(f.fileno()).st_size,"application/octet-stream")
+                        shutil.copyfileobj(f,self.wfile,65536)
+                except FileNotFoundError:self.send_error(404)
+                except ValueError:self.send_error(422,"Invalid visual replay")
+                except (BrokenPipeError,ConnectionResetError,TimeoutError):pass
+                except OSError:self.send_error(503)
+                finally:review_slots.release()
             elif path=="/api/play/frame":
                 frame=ctl.frame(parse_qs(url.query).get("session",[None])[0])
                 if frame:self.reply(frame,"image/jpeg")

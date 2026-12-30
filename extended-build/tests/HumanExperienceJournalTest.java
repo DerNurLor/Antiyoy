@@ -15,6 +15,7 @@ public class HumanExperienceJournalTest {
                 Path.of(args[0],"core/src/yio/tro/antiyoy/gameplay/HumanExperience.java").toString()));
             Map<String,String> stubs=Map.of(
                 "gameplay/GameController","package yio.tro.antiyoy.gameplay; import java.util.*; import yio.tro.antiyoy.ai.master.AiNeural; public class GameController {public int turn; public final AiNeural observer=new AiNeural(); public List<AiNeural> getAiList(){return List.of(observer);} public boolean isPlayerTurn(){return turn==0;}}",
+                "gameplay/MatchReview","package yio.tro.antiyoy.gameplay; public class MatchReview {public static void start(java.io.File d,GameController g){} public static void finish(GameController g){} }",
                 "gameplay/Province","package yio.tro.antiyoy.gameplay; public class Province {}",
                 "gameplay/Unit","package yio.tro.antiyoy.gameplay; public class Unit {}",
                 "gameplay/Hex","package yio.tro.antiyoy.gameplay; public class Hex {}",

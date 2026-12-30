@@ -5,13 +5,14 @@ import hashlib,hmac,json,os,re,secrets,shutil,tempfile,threading,zipfile
 from pathlib import Path
 import model_format
 import human_replay
+import match_review
 from checkpoint_commit import syncdir,link
 
 HEX=re.compile(r"[0-9a-f]{64}")
 SESSION=re.compile(r"[0-9a-f]{20}")
-MAX_UPLOAD=human_replay.MAX_BYTES+128*1024
+MAX_UPLOAD=human_replay.MAX_BYTES+match_review.MAX_BYTES+128*1024
 RESULT="human-result.json"
-NAMES=(RESULT,*human_replay.NAMES)
+NAMES=(RESULT,*human_replay.NAMES,match_review.NAME)
 
 def sha(data):return hashlib.sha256(data).hexdigest()
 
@@ -24,7 +25,7 @@ def verified_file(path,digest):
 
 def same_packet(first,second):
     """Retries must match every committed replay byte, not only the manifest."""
-    for name in human_replay.NAMES:
+    for name in (*human_replay.NAMES,match_review.NAME):
         a,b=first/name,second/name
         if a.is_symlink() or b.is_symlink():return False
         if a.exists()!=b.exists():return False
@@ -109,7 +110,7 @@ class MobileLink:
             with zipfile.ZipFile(archive) as z:
                 infos=z.infolist();names=[i.filename for i in infos]
                 if len(names)!=len(set(names)) or RESULT not in names or not set(names)<=set(NAMES):raise ValueError("Invalid replay files")
-                if sum(i.file_size for i in infos)>human_replay.MAX_BYTES+8192:raise ValueError("Replay too large")
+                if sum(i.file_size for i in infos)>human_replay.MAX_BYTES+match_review.MAX_BYTES+8192:raise ValueError("Replay too large")
                 if z.getinfo(RESULT).file_size>8192:raise ValueError("Invalid manifest size")
                 d=json.loads(z.read(RESULT))
                 if not isinstance(d,dict) or d.get("schema")!=1 or d.get("outcome") not in ("won","lost","abandoned"):raise ValueError("Invalid replay result")
@@ -134,6 +135,11 @@ class MobileLink:
                     if z.getinfo(name).file_size!=size:raise ValueError("Wrong replay length")
                     with z.open(name) as inp,(packet/name).open("wb") as out:
                         shutil.copyfileobj(inp,out,65536);out.flush();os.fsync(out.fileno())
+                if match_review.NAME in names:
+                    if not 12<=z.getinfo(match_review.NAME).file_size<=match_review.MAX_BYTES:raise ValueError("Visual replay too large")
+                    with z.open(match_review.NAME) as inp,(packet/match_review.NAME).open("wb") as out:
+                        shutil.copyfileobj(inp,out,65536);out.flush();os.fsync(out.fileno())
+                    with (packet/match_review.NAME).open("rb") as inp:match_review.validate(inp)
                 link(source,packet/"model.bin")
                 # Verify the exact archived bytes in the committed packet.
                 if not verified_file(packet/"model.bin",sha256):raise ValueError("Phone checkpoint changed during upload")

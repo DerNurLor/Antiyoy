@@ -133,6 +133,19 @@ public final class DesktopSmokeLauncher {
                         for(int j=898;j<width;j++)if(!Float.isFinite(data.getFloat()))throw new AssertionError("Nonfinite candidate");
                     }
                 }
+                // Six final actions remain in the visual journal, not the discarded branch.
+                var visual=root.resolve("match-review.bin");
+                try(var in=new java.io.DataInputStream(java.nio.file.Files.newInputStream(visual))){
+                    if(in.readInt()!=0x41595231)throw new AssertionError("Bad visual replay header");
+                    int cells=in.readInt(),slots=in.readInt();if(cells<=0||slots!=p.fractionsQuantity)throw new AssertionError("Bad visual replay geometry");
+                    in.skipNBytes(8L*cells);int moves=0,last=-1;while(in.available()>0){
+                        int actorId=in.readInt(),kind=in.readInt();in.readInt();in.readInt();in.readInt();int changes=in.readInt();
+                        if(actorId==0&&kind>0&&kind<19)moves++;
+                        if(changes<0||changes>cells)throw new AssertionError("Bad review delta");
+                        in.skipNBytes(17*4L+8L*changes);last=kind;
+                    }
+                    if(moves!=6||last!=21)throw new AssertionError("Visual replay retained discarded actions: "+moves);
+                }
                 yio.tro.antiyoy.gameplay.HumanExperience.close();
                 yio.tro.antiyoy.ai.neural.NeuralRuntime.session=null;
                 for(var file:root.toFile().listFiles())file.delete();root.toFile().delete();

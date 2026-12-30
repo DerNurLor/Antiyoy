@@ -63,6 +63,7 @@ public class SnapshotManager {
         LevelSnapshot snapshot = getNextSnapshot();
         snapshot.take();
         snapshot.humanCheckpoint = HumanExperience.checkpoint(gameController);
+        snapshot.reviewCheckpoint = MatchReview.checkpoint(gameController);
 
         levelSnapshots.add(snapshot);
     }
@@ -102,7 +103,9 @@ public class SnapshotManager {
         LevelSnapshot lastSnapshot = levelSnapshots.get(lastIndex);
         lastSnapshot.recreate();
         HumanExperience.restore(gameController, lastSnapshot.humanCheckpoint);
+        MatchReview.restore(gameController, lastSnapshot.reviewCheckpoint);
         lastSnapshot.humanCheckpoint = null;
+        lastSnapshot.reviewCheckpoint = null;
 
         levelSnapshots.remove(lastSnapshot);
         addFreeSnapshot(lastSnapshot);
