@@ -125,7 +125,7 @@ header{margin-bottom:18px}h1{font-size:clamp(23px,3vw,30px);letter-spacing:-.04e
 </head>
 <body>
 <main>
-<header><div><h1>Antiyoy<span> / </span>Обучение ИИ</h1><small id="statusdetail">Подключение к локальному монитору</small></div><div class="header-actions"><a class="export-link" id="exportReport" href="/api/export?worker=auto" download title="Скачать настройки, телеметрию, полную историю и отчёты обучения для анализа">Скачать JSON</a><div class="status" id="status"><i class="dot"></i><span id="statuslabel">Подключение</span></div></div></header>
+<header><div><h1>Antiyoy<span> / </span>Обучение ИИ</h1><small id="statusdetail">Подключение к локальному монитору</small></div><div class="header-actions"><a class="export-link" id="exportReport" href="/api/export?worker=auto" download title="Компактный отчёт: последние циклы, диагностика и сводка старой истории">Скачать JSON</a><a class="export-link" id="exportFull" href="/api/export?mode=full&amp;worker=auto" download title="Полная исходная история и отчёты в сжатом архиве">Полный .gz</a><div class="status" id="status"><i class="dot"></i><span id="statuslabel">Подключение</span></div></div></header>
 <nav class="tabs" aria-label="Разделы монитора">
 <button type="button" class="tab active" aria-pressed="true" data-tab="overview">Обзор</button>
 <button type="button" class="tab" aria-pressed="false" data-tab="results">Результаты</button>
@@ -655,7 +655,7 @@ function render(d){
 }
 async function refresh(){if(document.hidden||requesting)return;requesting=true;const wanted=$('workerSelect').value;try{const r=await fetch('/api/status?worker='+encodeURIComponent(wanted)+'&preferred='+encodeURIComponent(data?.selected_worker??-1)+'&observe='+(activeTab==='overview'&&!paused?'1':'0')+'&history_rev='+encodeURIComponent(data?.history_revision||''),{cache:'no-store',signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error('HTTP '+r.status);const next=await r.json();if(wanted===$('workerSelect').value)render(next)}catch(e){$('status').className='status wait';set('statuslabel','Нет связи');set('statusdetail','Локальный монитор недоступен. Последние данные сохранены на экране.');if(data){data.parallel_fresh=false;renderResources(data);set('summaryCPU','—');set('summaryTrainCPU','Нет связи')}$('snapshot').className='snapshot-tag warning';set('snapshot','Нет связи'+(view?.timestamp_ms?' · последний снимок '+time(view.timestamp_ms):''))}finally{requesting=false}}
 $('workerSelect').onchange=()=>refresh();
-$('exportReport').addEventListener('click',()=>{$('exportReport').href='/api/export?worker='+encodeURIComponent($('workerSelect').value)+'&preferred='+encodeURIComponent(data?.selected_worker??-1)});
+for(const [id,mode] of [['exportReport','compact'],['exportFull','full']])$(id).addEventListener('click',()=>{$(id).href='/api/export?mode='+mode+'&worker='+encodeURIComponent($('workerSelect').value)+'&preferred='+encodeURIComponent(data?.selected_worker??-1)});
 $('freeze').onclick=()=>{paused=!paused;$('freeze').textContent=paused?'Продолжить просмотр':'Пауза просмотра';$('freeze').setAttribute('aria-pressed',String(paused));if(data)render(data);if(!paused)refresh()};
 $('reset').onclick=()=>{zoom=1;pan={x:0,y:0};drawMap()};
 const map=$('map');map.addEventListener('wheel',e=>{e.preventDefault();zoom=Math.max(.75,Math.min(8,zoom*Math.exp(-e.deltaY*.0015)));drawMap()},{passive:false});

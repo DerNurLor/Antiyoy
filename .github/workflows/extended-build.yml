@@ -156,6 +156,8 @@ jobs:
           python3 extended-build/tests/test_scheduler.py
           python3 extended-build/tests/test_monitor_metrics.py
           python3 extended-build/tests/test_monitor_export.py
+          python3 extended-build/tests/test_monitor_lan.py
+          python3 extended-build/tests/test_telegram_bot.py
           python3 extended-build/tests/test_training_storage.py
           javac -d "$RUNNER_TEMP/reward-test" core/src/yio/tro/antiyoy/ai/neural/TrainingReward.java core/src/yio/tro/antiyoy/ai/neural/TrainingEvents.java extended-build/tests/TrainingRewardTest.java extended-build/tests/TrainingEventsTest.java
           java -cp "$RUNNER_TEMP/reward-test" TrainingRewardTest

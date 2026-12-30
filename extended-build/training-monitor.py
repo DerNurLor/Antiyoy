@@ -11,6 +11,12 @@ import training_storage
 import monitor_export
 import resource_plan as resources
 import human_replay
+import monitor_access
+import gzip
+import os
+import getpass
+import ssl
+import threading
 import shutil
 import tempfile
 from datetime import datetime, timezone
@@ -155,7 +161,7 @@ def training_diagnostics(root, active):
     return out
 
 
-def status(root, worker=0, history_rev=None, observe=True, preferred=None):
+def status(root, worker=0, history_rev=None, observe=True, preferred=None, detailed=True, include_live=True):
     now = int(time.time() * 1000)
     state = read_json(root / "state.json", {})
     rev=revision(root/'history.jsonl');history=latest_history(root)
@@ -192,7 +198,7 @@ def status(root, worker=0, history_rev=None, observe=True, preferred=None):
             if observe and running and active and path.is_dir() and (job or not parallel.get("worker_states")):
                 try:(path/'.monitor-heartbeat').touch()
                 except OSError:pass
-            live=read_json(path/'live.json',limit=16*1024*1024)
+            live=read_json(path/'live.json',limit=16*1024*1024) if include_live else None
             if live and live.get('cells'):
                 live=dict(live,worker=selected_worker,ppo_games=progress.get('ppo_games',0),ppo_samples=progress.get('ppo_samples',0),loss=parallel.get('loss'))
             else:live=None
@@ -201,7 +207,7 @@ def status(root, worker=0, history_rev=None, observe=True, preferred=None):
             try:(root/'.monitor-heartbeat').touch()
             except OSError:pass
     elif run:
-        live=read_json(run/'live.json',limit=16*1024*1024)
+        live=read_json(run/'live.json',limit=16*1024*1024) if include_live else None
         if observe and running and active:
             try:(root/'.monitor-heartbeat').touch()
             except OSError:pass
@@ -229,7 +235,7 @@ def status(root, worker=0, history_rev=None, observe=True, preferred=None):
     league_data=read_json(root/"leagues"/league_suite/"index.json",{},limit=16*1024*1024) if benchmark.valid_id(league_suite) else {}
     try:resource_control=resources.load_control(root);resource_error=None
     except (OSError,ValueError) as exc:resource_control=dict(resources.CONTROL_DEFAULT);resource_error=str(exc)
-    d=dict(human_experience=human_replay.summary(root),resource_control=resource_control,resource_error=resource_error,diagnostics_runs=training_diagnostics(root,name),storage=storage_status(root),league=league_data,parallel=parallel,parallel_fresh=parallel_fresh,parallel_age_ms=parallel_age,selected_worker=selected_worker,worker_auto=worker_auto,selected_job=job,snapshot_status=snapshot_status,snapshot_age_ms=snapshot_age,snapshot_job_matches=job_matches,benchmark=bench,profile=profile,profile_error=profile_error,presets={name:profiles.preset(name) for name in profiles.WEIGHTS},now_ms=now, running=running, live_fresh=actual_live, state=state,
+    d=dict(human_experience=human_replay.summary(root),resource_control=resource_control,resource_error=resource_error,diagnostics_runs=training_diagnostics(root,name) if detailed else [],storage=storage_status(root),league=league_data,parallel=parallel,parallel_fresh=parallel_fresh,parallel_age_ms=parallel_age,selected_worker=selected_worker,worker_auto=worker_auto,selected_job=job,snapshot_status=snapshot_status,snapshot_age_ms=snapshot_age,snapshot_job_matches=job_matches,benchmark=bench,profile=profile,profile_error=profile_error,presets={name:profiles.preset(name) for name in profiles.WEIGHTS} if detailed else {},now_ms=now, running=running, live_fresh=actual_live, state=state,
                 active_run=active, viewed_run=name, config=config, progress=progress,live=live,history_revision=rev)
     if history_rev!=rev:d['history']=history
     return d
@@ -243,16 +249,37 @@ def observer_query(query):
     except ValueError:preferred=None
     return worker,preferred
 
-def server(root, port):
+def server(root, port, *, lan=False, password=None, tls=None, telegram_token=None, telegram_reset=False):
     root.mkdir(parents=True, exist_ok=True)
     html = (HERE / "training-monitor.html").read_bytes()
+    access=monitor_access.Access(lan,password,secure=tls is not None)
+    if lan and not access.interfaces:
+        raise ValueError("Не найден локальный IPv4-интерфейс. Подключись к LAN/Wi-Fi и проверь команду ip -4 addr.")
+    ssl_context=None
+    if tls:
+        ssl_context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ssl_context.minimum_version=ssl.TLSVersion.TLSv1_2
+        ssl_context.load_cert_chain(*tls)
     ctl = browser_control.Controller(root)
+    resource_lock=threading.RLock()
+    bot=None
+    def bot_snapshot(observe=False,include_live=False,detailed=False):
+        result=status(root,"auto",observe=observe,detailed=detailed,include_live=include_live)
+        result["play"]=ctl.state()
+        return result
     class Handler(BaseHTTPRequestHandler):
-        def allowed(self):
-            hosts=("127.0.0.1:"+str(self.server.server_port),"localhost:"+str(self.server.server_port))
-            if self.headers.get("Host","").lower() not in hosts:return False
-            origin=self.headers.get("Origin")
-            return not origin or origin in tuple("http://"+host for host in hosts)
+        def authorize(self):
+            peer=self.client_address[0]
+            if not access.allowed(self.headers.get("Host",""),self.headers.get("Origin"),peer,self.server.server_port):
+                self.send_error(403);return False
+            result=access.authenticate(self.headers.get("Authorization"),peer)
+            if result=="ok":return True
+            if result=="limited":
+                self.send_response(429);self.send_header("Retry-After","60")
+            else:
+                self.send_response(401);self.send_header("WWW-Authenticate",'Basic realm="Antiyoy LAN", charset="UTF-8"')
+            self.send_header("Cache-Control","no-store");self.send_header("Content-Length","0");self.end_headers()
+            return False
 
         def reply_headers(self,size,content_type,code=200,filename=None):
             self.send_response(code)
@@ -262,6 +289,7 @@ def server(root, port):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy","no-referrer")
             self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
             self.end_headers()
 
@@ -274,7 +302,7 @@ def server(root, port):
             self.reply(json.dumps(data,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode(),"application/json; charset=utf-8",code)
 
         def do_GET(self):
-            if not self.allowed():self.send_error(403);return
+            if not self.authorize():return
             url=urlsplit(self.path);path=url.path
             if path=="/":
                 self.reply(html,"text/html; charset=utf-8")
@@ -283,16 +311,22 @@ def server(root, port):
                 d=status(root,worker,parse_qs(url.query).get("history_rev",[None])[0],observe=parse_qs(url.query).get("observe",["1"])[0]!="0",preferred=preferred);d["play"]=ctl.state();self.json_reply(d)
             elif path=="/api/export":
                 worker,preferred=observer_query(url.query)
-                # A large history spills to a temporary file instead of growing RAM.
-                with tempfile.SpooledTemporaryFile(max_size=2*1024*1024, mode="w+b") as output:
+                mode=parse_qs(url.query).get("mode",["compact"])[0]
+                if mode not in ("compact","full","full-json"):self.send_error(400);return
+                # One compact export by default; full archive is compressed.
+                with tempfile.SpooledTemporaryFile(max_size=512*1024,mode="w+b") as output:
                     try:
-                        monitor_export.write_report(output,root,status(root,worker,observe=False,preferred=preferred),ctl.state())
+                        snapshot=status(root,worker,observe=False,preferred=preferred,detailed=mode!="compact",include_live=mode!="compact")
+                        play=ctl.state()
+                        if mode=="full":
+                            with gzip.GzipFile(fileobj=output,mode="wb",mtime=0) as compressed:
+                                monitor_export.write_report(compressed,root,snapshot,play,mode="full")
+                        else:monitor_export.write_report(output,root,snapshot,play,mode="compact" if mode=="compact" else "full")
                         size=output.tell();output.seek(0)
                     except (OSError,ValueError,RecursionError):
-                        self.json_reply({"error":"Не удалось сформировать диагностический отчёт"},500)
-                        return
-                    filename="antiyoy-report-"+datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")+".json"
-                    self.reply_headers(size,"application/json; charset=utf-8",filename=filename)
+                        self.json_reply({"error":"Не удалось сформировать диагностический отчёт"},500);return
+                    filename="antiyoy-report-"+datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")+(".json.gz" if mode=="full" else ".json")
+                    self.reply_headers(size,"application/gzip" if mode=="full" else "application/json; charset=utf-8",filename=filename)
                     try:shutil.copyfileobj(output,self.wfile,length=65536)
                     except (OSError,ConnectionResetError):pass
             elif path=="/api/play/frame":
@@ -302,7 +336,8 @@ def server(root, port):
             else:self.send_error(404)
 
         def do_POST(self):
-            if not self.allowed() or self.headers.get("X-Antiyoy-Token")!=ctl.control_token:
+            if not self.authorize():return
+            if self.headers.get("X-Antiyoy-Token")!=ctl.control_token:
                 self.send_error(403);return
             try:
                 length=int(self.headers.get("Content-Length","0"))
@@ -313,7 +348,7 @@ def server(root, port):
                 path=urlsplit(self.path).path
                 if path=="/api/profile":profiles.save(root,data.get("profile"))
                 elif path=="/api/resources":
-                    result=resources.save_control(root,data.get("resources"))
+                    with resource_lock:result=resources.save_control(root,data.get("resources"))
                     self.json_reply({"ok":True,"resources":result});return
                 elif path=="/api/play/pause":ctl.pause()
                 elif path=="/api/play/start":ctl.start(data)
@@ -326,12 +361,23 @@ def server(root, port):
             pass
     class Server(ThreadingHTTPServer):
         def server_close(self):
+            if bot:bot.close()
             ctl.close()
             super().server_close()
+    httpd=None
     try:
-        return Server(("127.0.0.1",port),Handler)
+        httpd=Server(("0.0.0.0" if lan else "127.0.0.1",port),Handler)
+        httpd.lan_interfaces=access.interfaces
+        if ssl_context:httpd.socket=ssl_context.wrap_socket(httpd.socket,server_side=True)
+        if telegram_token:
+            from telegram_bot import Bot
+            bot=Bot(root,telegram_token,ctl,bot_snapshot,resource_lock,reset=telegram_reset)
+            bot.start()
+        return httpd
     except Exception:
-        ctl.close();raise
+        if httpd is not None:httpd.server_close()
+        else:ctl.close()
+        raise
 
 
 def main():
@@ -339,12 +385,33 @@ def main():
     parser.add_argument("--data-dir", type=Path, default=Path.home()/".local/share/antiyoy-training")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--open", action="store_true", help="open default browser")
+    parser.add_argument("--lan",action="store_true",help="allow authenticated clients from directly connected private IPv4 networks")
+    parser.add_argument("--tls-cert",type=Path,help="PEM certificate for HTTPS (optional)")
+    parser.add_argument("--tls-key",type=Path,help="PEM private key for HTTPS")
+    parser.add_argument("--telegram",action="store_true",help="enable Telegram bot in this monitor; token from ANTIYOY_TELEGRAM_TOKEN or private prompt")
+    parser.add_argument("--telegram-reset-owner",action="store_true",help="pair a new Telegram owner (requires --telegram)")
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error("port must be 1024..65535")
-    with server(args.data_dir.expanduser().resolve(), args.port) as httpd:
-        url = f"http://127.0.0.1:{httpd.server_port}"
+    if bool(args.tls_cert)!=bool(args.tls_key):parser.error("Use --tls-cert and --tls-key together")
+    if args.telegram_reset_owner and not args.telegram:parser.error("--telegram-reset-owner requires --telegram")
+    password=None;token=None
+    if args.lan:
+        password=os.environ.get("ANTIYOY_LAN_PASSWORD") or getpass.getpass("Пароль доступа из LAN (минимум 12 символов): ")
+        if len(password)<12:parser.error("LAN password must contain at least 12 characters")
+    if args.telegram:
+        from telegram_bot import TOKEN_RE
+        token=os.environ.get("ANTIYOY_TELEGRAM_TOKEN") or getpass.getpass("Токен Telegram-бота (@BotFather): ")
+        if not TOKEN_RE.fullmatch(token):parser.error("Invalid Telegram bot token")
+    tls=(args.tls_cert,args.tls_key) if args.tls_cert else None
+    with server(args.data_dir.expanduser().resolve(),args.port,lan=args.lan,password=password,tls=tls,telegram_token=token,telegram_reset=args.telegram_reset_owner) as httpd:
+        scheme="https" if tls else "http"
+        url = f"{scheme}://127.0.0.1:{httpd.server_port}"
         print(f"Antiyoy self-play monitor: {url}\nCtrl+C closes any browser match and resumes training.", flush=True)
+        if args.lan:
+            print("LAN: логин antiyoy. Адреса для телефона и других устройств:",flush=True)
+            for iface in httpd.lan_interfaces:print(f"  {scheme}://{iface.ip}:{httpd.server_port}",flush=True)
+            if not tls:print("Внимание: HTTP без шифрования, используй только доверенную локальную сеть. Для HTTPS: --tls-cert и --tls-key.",flush=True)
         if args.open:
             import webbrowser
             webbrowser.open(url)

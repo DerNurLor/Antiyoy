@@ -1,5 +1,6 @@
 """One-click JSON export, including the complete history and private-data exclusions."""
 import fcntl
+import gzip
 import json
 from pathlib import Path
 import tempfile
@@ -67,7 +68,7 @@ def test_export():
                 token = status["play"]["control_token"]
                 with (root / ".lock").open("w") as lock:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    with urlopen(base + "/api/export?worker=1", timeout=15) as response:
+                    with urlopen(base + "/api/export?worker=1&mode=full-json", timeout=15) as response:
                         assert response.headers["Content-Disposition"].startswith('attachment; filename="antiyoy-report-')
                         assert response.headers["Cache-Control"] == "no-store"
                         assert response.headers["Content-Type"].startswith("application/json")
@@ -94,6 +95,25 @@ def test_export():
                 for private in (token.encode(), str(root).encode(), b"PRIVATE-SECRET", b"PRIVATE-TOKEN",
                                 b"PRIVATE-WEIGHTS", b"PRIVATE-LOG"):
                     assert private not in raw
+                with urlopen(base+"/api/export?worker=1") as response:
+                    compact_raw = response.read()
+                compact = json.loads(compact_raw)
+                assert compact["version"] == 2 and compact["mode"] == "compact"
+                assert compact["history_overview"]["completed"] == 150
+                assert len(compact["history"]) == 65
+                assert sum(b["cycles"] for b in compact["history_trend"]) == 86
+                assert len(compact["history_trend"]) <= 48
+                assert compact["diagnostics"]["total_run_count"] == 2
+                assert len(compact["runs"]) == 2
+                assert "diagnostics_runs" not in compact["status"]
+                assert b"test_padding" not in compact_raw and b"PRIVATE-TOKEN" not in compact_raw
+                assert len(compact_raw) < 200000
+                with urlopen(base+"/api/export?mode=full&worker=1") as response:
+                    assert response.headers["Content-Type"] == "application/gzip"
+                    assert response.headers["Content-Disposition"].endswith('.json.gz"')
+                    restored = json.loads(gzip.decompress(response.read()))
+                assert restored["history"] == rows
+                assert restored["status"]["live"]["cells"] == [[1,2,0,3,0]]
                 try:
                     urlopen(Request(base+"/api/export", headers={"Host": "attacker.example"}))
                 except HTTPError as exc:
@@ -116,7 +136,7 @@ def test_export():
             finally:
                 server.shutdown()
                 thread.join()
-    print("MONITOR FULL JSON EXPORT PASS")
+    print("MONITOR COMPACT / FULL / GZIP EXPORT PASS")
 
 
 if __name__ == "__main__":
