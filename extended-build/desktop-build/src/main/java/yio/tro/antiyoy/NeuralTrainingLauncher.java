@@ -362,8 +362,9 @@ public final class NeuralTrainingLauncher {
             // or historical seed/seat schedule, or override the user-selected map set.
             boolean mixedRollout=stage==1&&settings.opponents.equals("mixed");
             boolean rush=mixedRollout&&(k%16==0||k%16==7||k%16==15);
+            boolean fortifiedRush=rush&&k%16==7;
             boolean neuralPressure=mixedRollout&&k%8==1;
-            matchCurriculum=rush?"opening_rush":neuralPressure?"neural_pressure":"standard";
+            matchCurriculum=fortifiedRush?"fortified_rush":rush?"opening_rush":neuralPressure?"neural_pressure":"standard";
             if(rush||neuralPressure){
                 // Leave one rush variant on its normally scheduled map.
                 if(k%16!=7)for(int map:settings.maps)size=Math.min(size,map);
@@ -407,7 +408,7 @@ public final class NeuralTrainingLauncher {
             matchOpponentDifficulty=-1;
             for(int f=0;f<n;f++){
                 if(seats[f]==0){
-                    gameController.getAiList().set(f,rush?new AiTrainingRush(gameController,f,k%16!=0):new AiStrategic(gameController,f,baseline));
+                    gameController.getAiList().set(f,rush?new AiTrainingRush(gameController,f,k%16!=0,fortifiedRush):new AiStrategic(gameController,f,baseline));
                     matchOpponentDifficulty=rush?Difficulty.GRANDMASTER:baseline;
                 }
                 else if(!(gameController.getAiList().get(f) instanceof AiNeural))throw new AssertionError("Neural factory not active");
@@ -509,16 +510,33 @@ public final class NeuralTrainingLauncher {
             for(int f=0;f<n;f++){total+=lands[f];if(lands[f]>max){max=lands[f];winner=f;}else if(lands[f]==max)winner=-1;}
             if(max<=0)winner=-1;
             double[] score=new double[n],terminal=new double[n];
+            int learners=0,survivors=0,rushSeats=0,openingTowers=0;
+            double landShare=0,farmDensity=0,fortifiedBorder=0;
             for(int f=0;f<n;f++){
                 TrainingReward.State state=AiNeural.measure(gameController,f);
                 score[f]=settings.reward.potential(state);
                 terminal[f]=settings.reward.terminal(state,winner==f,n);
+                if(workerMode&&stage==1){
+                    if(NeuralRuntime.session.learning(f)){
+                        learners++;if(state.land>0)survivors++;
+                        landShare+=state.share();farmDensity+=state.farmDensity();fortifiedBorder+=state.fortified();
+                    }else if(gameController.getAiList().get(f) instanceof AiTrainingRush){
+                        AiTrainingRush ai=(AiTrainingRush)gameController.getAiList().get(f);
+                        rushSeats++;openingTowers+=ai.getOpeningTowers();
+                    }
+                }
             }
             long choices=NeuralRuntime.session.decisions;totalChoices+=choices;
             totalSpatial+=NeuralRuntime.session.spatialDecisions;totalExecuted+=NeuralRuntime.session.executedActions;
             totalInvalid+=NeuralRuntime.session.invalidActions;totalEnds+=NeuralRuntime.session.endDecisions;totalStops+=NeuralRuntime.session.safetyStops;
             if(workerMode){
-                workerResult(score,terminal,winner,realFinish,choices);
+                boolean contested=learners>0&&learners<n;
+                boolean learnerWon=contested&&winner>=0&&NeuralRuntime.session.learning(winner);
+                String outcome=stage==1?String.format(Locale.ROOT,
+                    "{\"learner_seats\":%d,\"survivors\":%d,\"contested_games\":%d,\"territory_wins\":%d,\"actual_finishes\":%d,\"actual_wins\":%d,\"land_sum\":%.8f,\"farm_sum\":%.8f,\"defense_sum\":%.8f,\"rush_seats\":%d,\"opening_towers\":%d}",
+                    learners,survivors,contested?1:0,learnerWon?1:0,contested&&realFinish?1:0,learnerWon&&realFinish?1:0,
+                    landShare,farmDensity,fortifiedBorder,rushSeats,openingTowers):"null";
+                workerResult(score,terminal,winner,realFinish,choices,outcome);
                 NeuralRuntime.session=null;match=false;return;
             }
             if(stage<2){
@@ -649,7 +667,7 @@ public final class NeuralTrainingLauncher {
                 }
             }
         }
-        private void workerResult(double[] score,double[] terminal,int winner,boolean realFinish,long choices){
+        private void workerResult(double[] score,double[] terminal,int winner,boolean realFinish,long choices,String outcome){
             long[] events=new long[TrainingEvents.KINDS.length];int samples=0;String raw="null";
             NeuralRuntime.Session ses=NeuralRuntime.session;
             try{
@@ -663,7 +681,7 @@ public final class NeuralTrainingLauncher {
                     ",\"turns\":"+turns+",\"decisions\":"+choices+",\"spatial_decisions\":"+ses.spatialDecisions+
                     ",\"executed_actions\":"+ses.executedActions+",\"invalid_actions\":"+ses.invalidActions+
                     ",\"neural_end_turns\":"+ses.endDecisions+",\"safety_stops\":"+ses.safetyStops+
-                    ",\"events\":"+eventJson(events)+",\"metrics\":"+raw+"}");
+                    ",\"events\":"+eventJson(events)+",\"rollout_outcome\":"+outcome+",\"metrics\":"+raw+"}");
             }catch(IOException e){throw new RuntimeException("Cannot export real rollout",e);}
         }
         private void finish(){

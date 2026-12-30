@@ -249,6 +249,58 @@ def optimizer_test(deep=False):
         else:raise AssertionError("Interrupt swallowed")
         assert changed[0] and all(torch.equal(v,snapshot[k]) for k,v in model.state_dict().items())
     print("HUMAN REPLAY: "+("AYN5 ULTRA" if deep else "AYN4")+" supervised two-head update, trust region and rollback PASS")
+def backtracking_test():
+    import torch
+    from unittest.mock import patch
+    torch.set_num_threads(1)
+    class CoupledPolicy(torch.nn.Module):
+        """One shared parameter with intentionally sensitive value head."""
+        def __init__(self):
+            super().__init__()
+            self.weight=torch.nn.Parameter(torch.zeros(()))
+        def forward(self,x,mask,candidates=None):
+            width=h.ACTIONS if candidates is None else h.CANDIDATES
+            indices=torch.arange(width,device=x.device)
+            allowed=(mask[:,None] & (1<<indices))!=0
+            logits=(self.weight*(indices==1).float()).expand(len(x),width)
+            return logits.masked_fill(~allowed,-1e9), self.weight.expand(len(x))*30
+    with tempfile.TemporaryDirectory() as t:
+        root=Path(t);create(root,"1"*20)
+        model=CoupledPolicy()
+        opt=SimpleNamespace(model=model,device=torch.device("cpu"),deep=False)
+        groups=[[],[]]
+        for kind,w in enumerate(h.WIDTHS):
+            a=np.zeros((32,w+4),np.float32)
+            a[:,0]=1;a[:,h.INPUTS]=7;a[:,h.INPUTS+1]=1
+            if kind:a[:,h.INPUTS+6+60]=1
+            groups[kind]=[(0,len(a),a)]
+        rollouts=SimpleNamespace(counts=[32,32],groups=groups)
+        r=h.improve(opt,root,rollouts,42)
+        assert r["accepted"] and r["applied_scale"]<1 and r["line_search_trials"]>1,r
+        assert "critic_drift" in r["full_proposal"]["rejection_reasons"]
+        assert max(r["critic_shift"])<=h.MAX_CRITIC_SHIFT and max(r["ppo_anchor_kl"])<=h.MAX_ANCHOR_KL,r
+        assert not r["rejection_reasons"] and model.weight.item()>0
+        # A conflicting held-out label cannot be accepted at any tested scale.
+        model.weight.data.zero_()
+        train,hold,ids=h.load_samples(root,False,np.random.default_rng(42))
+        for a in hold:a[:,h.INPUTS+1]=0
+        with patch.object(h,"load_samples",return_value=(train,hold,ids)):
+            r=h.improve(opt,root,rollouts,42)
+        assert not r["accepted"] and r["applied_scale"]==0 and model.weight.item()==0,r
+        assert r["line_search_trials"]==len(h.BACKTRACK_SCALES),r
+        # Interrupt after a trial has actually been shrunk, not before gradients.
+        peak=[0.]
+        def stop():
+            value=model.weight.item()
+            if 0<value<peak[0]:raise KeyboardInterrupt
+            peak[0]=max(peak[0],value)
+        try:h.improve(opt,root,rollouts,42,stop)
+        except KeyboardInterrupt:pass
+        else:raise AssertionError("Expected rollback during line search")
+        assert model.weight.item()==0
+    print("HUMAN REPLAY: critic-drift backtracking, contradictory holdout and interrupted trial rollback PASS")
+
+
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("--torch",action="store_true");a=p.parse_args()
     sampling()
@@ -258,3 +310,4 @@ if __name__=="__main__":
     if a.torch:
         optimizer_test()
         optimizer_test(deep=True)
+        backtracking_test()

@@ -202,6 +202,9 @@ def human_text(d):
     if isinstance(l.get("training_sources"),dict):
         src=l["training_sources"]
         lines.append(f"Источники: Android {num(src.get('android',0))} · браузер {num(src.get('browser',0))}")
+    if "line_search_trials" in l:
+        scale=l.get("applied_scale",0)
+        lines.append(f"Проб шага: {num(l['line_search_trials'])} · применено {scale:.1%}" if l.get("accepted") else f"Проб шага: {num(l['line_search_trials'])} · обновление отменено")
     if "retry_in_ppo_games" in l:
         lines.append(f"Повтор без новых побед через {num(l['retry_in_ppo_games'])} PPO-игр")
     return "\n".join(lines)

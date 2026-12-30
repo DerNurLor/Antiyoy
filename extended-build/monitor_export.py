@@ -103,7 +103,7 @@ def report_summary(d,detail=True):
           "optimizer_restored","training_events","profile_name","rules","diplomacy","fog","seed","teacher_games","ppo_games","teacher_turns",
           "ppo_turns","teacher_samples","ppo_samples","all_decisions","spatial_decisions","executed_actions","invalid_actions","neural_end_turns",
           "safety_stops","selected_after_ppo_games","selected_distance_from_imitation","benchmark_id","evaluation_plan","seed_override","round_limit",
-          "large_maps","inference","resource_control","worker_restarts","training_scenarios","training_opponents","training_curriculum","prefetch_used",
+          "large_maps","inference","resource_control","worker_restarts","training_scenarios","training_opponents","training_curriculum","training_matchups","prefetch_used",
           "prefetch_replayed","optimized_samples","resource_mode","tf32","performance","minibatch","epochs","rollout_games","rollout_packets","league_shortlist",
           "league_matches","league_rollout_opponents","league_war_opponent","human_learning","human_replay_schedule")
     out=select(d,keys)

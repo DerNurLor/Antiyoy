@@ -279,7 +279,7 @@ def finish_cycle(root, state, run):
         else:copy_model(candidate,root/"working-policy.bin")
         preserve_optimizer(root,run)
     details["backend"]=report.get("backend","java")
-    for key in ("training_curriculum","evaluation_plan"):
+    for key in ("training_curriculum","training_matchups","evaluation_plan"):
         if key in report:details[key]=report[key]
     if "parallel_workers" in report:details["parallel_workers"]=report["parallel_workers"]
     if report.get("performance"):

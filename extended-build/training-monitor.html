@@ -289,6 +289,11 @@ header{margin-bottom:18px}h1{font-size:clamp(23px,3vw,30px);letter-spacing:-.04e
 <h3 style="margin-top:16px">Сохранённые валидации</h3><div class="tablewrap"><table><thead><tr><th>После партий</th><th>Модель</th><th>Матчей</th><th>Победы</th><th>Развитие</th><th>Выживаемость</th></tr></thead><tbody id="validationRows"></tbody></table></div>
 <h3 style="margin-top:16px">Эффективность по картам и государствам</h3><p class="muted" id="scenarioSource"></p>
 <div class="tablewrap"><table><thead><tr><th>Карта</th><th>Государств</th><th>Матчей</th><th>Победы</th><th>Территория</th><th>Развитие</th><th>Выживаемость</th><th>Размещение</th></tr></thead><tbody id="scenarioRows"></tbody></table></div>
+<div id="rolloutOutcomePanel" hidden>
+<h3 style="margin-top:16px">Самообучение: результаты PPO</h3><p class="muted" id="rolloutOutcomeSource"></p>
+<div class="tablewrap"><table><thead><tr><th>Тренировка</th><th>Матчей</th><th>Лидеры*</th><th>Победы*</th><th>Выживаемость</th><th>Фермы</th><th>Укрепления</th><th>Башни в начале**</th></tr></thead><tbody id="rolloutOutcomeRows"></tbody></table></div>
+<p class="muted">* Только матчи с отдельными соперниками: лидерство по территории учитывает лимит ходов; победы — только фактически завершённые партии. ** Башни и усиления rush-соперников за первые 12 ходов на одного соперника.</p>
+</div>
 </section>
 <section id="storagePanel" class="panel" style="margin-bottom:16px" hidden>
 <div class="panelhead"><h2>Хранилище обучения</h2><small id="storageState">—</small></div>
@@ -504,6 +509,14 @@ function renderDiagnostics(d,force=false){
  const source=r.scenario_source||{},names={1:'Small',2:'Medium',4:'Big',9:'Huge',16:'Grand',36:'Vast',64:'World'};
  set('scenarioSource',source.stage==null?'Ожидание валидации':(source.stage===3?'Независимый тест':'Валидация')+' · '+(source.complete?'завершена':'частичная: '+num(source.collected)+' / '+num(source.target))+' · модель '+(source.sha256?.slice(0,12)||'—'));
  table('scenarioRows',r.scenarios.map(x=>[names[x.map_size]||num(x.map_size),num(x.factions),num(x.matches),ratio(x.wins_by_territory,x.matches),pct(x.model_mean_territory),pct(x.model_mean_quality),ratio(x.model_survivors,x.model_seats),Number.isFinite(x.model_mean_placement)?x.model_mean_placement.toFixed(3):'—']));
+ const m=r.training_matchups;
+ $('rolloutOutcomePanel').hidden=!(m?.version===1&&m.games>0);
+ if(m?.version===1&&m.games>0){
+   const curricula={standard:'Обычные',opening_rush:'Ранний натиск',fortified_rush:'Натиск + башни',neural_pressure:'Нейросетевой натиск'};
+   const groups=[...Object.entries(m.curriculum||{}).map(([k,v])=>[curricula[k]||k,v]),...Object.entries(m.scenarios||{}).map(([k,v])=>{const [size,n]=k.split(':');return [(names[size]||size)+' · '+n+' гос.',v]})];
+   set('rolloutOutcomeSource',num(m.games)+' сохранённых PPO-матчей'+(m.missing?' · без статистики: '+num(m.missing):'')+' · сначала тип соперника, затем карта и число государств.');
+   table('rolloutOutcomeRows',groups.map(([label,x])=>[label,num(x.games),ratio(x.territory_wins,x.contested_games),ratio(x.actual_wins,x.actual_finishes),ratio(x.survivors,x.learner_seats),ratio(x.farm_sum,x.learner_seats),ratio(x.defense_sum,x.learner_seats),x.rush_seats>0?(x.opening_towers/x.rush_seats).toFixed(2):'—']));
+ }
 }
 $('diagnosticsRun').onchange=()=>{diagUserChoice=true;renderDiagnostics(data,true)};
 const benchNames={overall:'Общий рекорд',economy:'Экономика',defense:'Оборона',war:'Военная эффективность'};
@@ -519,7 +532,7 @@ function renderLeague(d){
  const note=[];
  if(transfer)note.push('Перенос весов '+transfer.from_sha256.slice(0,12)+' → '+transfer.to_sha256.slice(0,12));
  if(war)note.push('Военный соперник '+war.slice(0,12));
- if(d.active_run&&cfg)note.push('Ранний натиск: '+num(curriculum.opening_rush||0)+' · Нейросетевой натиск: '+num(curriculum.neural_pressure||0));
+ if(d.active_run&&cfg)note.push('Ранний натиск: '+num(curriculum.opening_rush||0)+' · Натиск + башни: '+num(curriculum.fortified_rush||0)+' · Нейросетевой натиск: '+num(curriculum.neural_pressure||0));
  if(d.active_run&&cfg?.random_baseline===false)note.push('Случайный baseline: вне расписания');
  set('leagueTransfer',note.join(' · '));
  $('leagueTransfer').hidden=!note.length;
@@ -832,7 +845,10 @@ function renderHuman(d){
  const selected=l.training_games!=null?'Обучение: '+num(l.training_games)+' партий · контроль: '+num(l.holdout_games??0)+partition+' · '+num(l.samples??0)+' примеров':l.games?'В последнем обновлении: '+num(l.games)+' партий, '+num(l.samples)+' примеров':'Сыграй и победи модель. Неполные или несовместимые записи не используются.';
  const sources=l.training_sources?' · Android: '+num(l.training_sources.android??0)+' / браузер: '+num(l.training_sources.browser??0):'';
  const cooldown=l.retry_in_ppo_games!=null?' · Повтор без новых побед через '+num(l.retry_in_ppo_games)+' PPO-игр':'';
- set('humanLearnDetail',selected+(l.ppo_anchor_kl?' · KL: '+l.ppo_anchor_kl.map(x=>Number(x).toFixed(4)).join(' / '):'')+sources+cooldown);
+ const reasons={policy_drift:'изменение политики',critic_drift:'изменение критика',head_regression:'ухудшение головы',no_heldout_gain:'нет улучшения контроля',nonfinite:'некорректные числа'};
+ const search=l.line_search_trials!=null?' · проб масштаба: '+num(l.line_search_trials)+(l.accepted?' · применено '+pct(l.applied_scale):' · не применено'):'';
+ const rejected=l.rejection_reasons?.length?' · причина: '+l.rejection_reasons.map(k=>reasons[k]||k).join(', '):'';
+ set('humanLearnDetail',selected+(l.ppo_anchor_kl?' · KL: '+l.ppo_anchor_kl.map(x=>Number(x).toFixed(4)).join(' / '):'')+(l.critic_shift?' · сдвиг критика: '+l.critic_shift.map(x=>Number(x).toFixed(3)).join(' / '):'')+search+rejected+sources+cooldown);
  const table=$('humanHistory');table.replaceChildren();for(const g of h.recent||[]){const tr=document.createElement('tr');for(const v of [new Date(g.timestamp_ms).toLocaleString()+(g.source==='android'?' · Android':' · Браузер'),({won:'Победа',lost:'Поражение',abandoned:'Прервана'})[g.outcome]||'—',({1:'Small',2:'Medium',4:'Big',9:'Huge',16:'Grand',36:'Vast',64:'World'})[g.size]||'—',num(g.bots),num(g.family_rows+g.spatial_rows),g.partition==='train'?'Обучение':g.partition==='holdout'?'Контроль':g.partition==='excluded'?'Нет':g.eligible?'Доступна':'Нет',g.invalid==='undo'?'Старая неполная запись':g.invalid==='undo_untracked'||g.invalid==='recording_error'?'Ошибка записи':g.recording_revision===2?num(g.undo_count)+' · удалено действий: '+num(g.discarded_actions):'—']){const td=document.createElement('td');td.textContent=v;tr.append(td)}table.append(tr)}
 }
 function renderPlay(p,t=trainerState){

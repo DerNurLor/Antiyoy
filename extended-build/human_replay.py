@@ -373,10 +373,30 @@ def ppo_anchors(rollouts,rng,limit=192):
         result.append(np.concatenate(pieces))
     return result
 
+MAX_ANCHOR_KL = .015
+MAX_CRITIC_SHIFT = .15
+MAX_HEAD_NLL_REGRESSION = .005
+MIN_NLL_GAIN = .0001
+BACKTRACK_SCALES = (1., .5, .25, .125, .0625)
+
+
+def assess_update(before,after,kl,shift):
+    if not all(math.isfinite(x) for x in before+after+kl+shift):
+        return ["nonfinite"]
+    reasons=[]
+    if any(x>MAX_ANCHOR_KL for x in kl):reasons.append("policy_drift")
+    if any(x>MAX_CRITIC_SHIFT for x in shift):reasons.append("critic_drift")
+    if any(a>b+MAX_HEAD_NLL_REGRESSION for a,b in zip(after,before)):reasons.append("head_regression")
+    if sum(after)>=sum(before)-MIN_NLL_GAIN:reasons.append("no_heldout_gain")
+    return reasons
+
+
 def improve(optimizer,root,rollouts,seed,interrupt=lambda:None,*,rows=None,rotation=None,prefer_newest=True):
     """Conservative behaviour cloning with a PPO-state trust region.
     Uses separate stateless SGD; the PPO Adam state is not overwritten.
-    All CPU weights are restored if acceptance fails or the update is interrupted.
+    Backtrack a rejected finite proposal along its original update direction;
+    no acceptance threshold is weakened. All weights are restored on rejection
+    or interruption, and the PPO optimizer state is not changed.
     """
     import numpy as np
     import torch
@@ -412,6 +432,9 @@ def improve(optimizer,root,rollouts,seed,interrupt=lambda:None,*,rows=None,rotat
     with torch.no_grad():
         before=[nll(d) for d in hold]
         anchor0=[tuple(t.detach() for t in forward(d)) for d in ref]
+    if not all(math.isfinite(x) for x in before):
+        return dict(result,status="nonfinite_update",rejection_reasons=["nonfinite"])
+
     def drift():
         with torch.no_grad():
             kl=[];value_shift=[]
@@ -440,18 +463,39 @@ def improve(optimizer,root,rollouts,seed,interrupt=lambda:None,*,rows=None,rotat
             torch.nn.utils.clip_grad_norm_(model.parameters(),.75,error_if_nonfinite=True)
             step.step()
             kl,shift=drift()
-            if any(not math.isfinite(x) or x>.015 for x in kl) or any(not math.isfinite(x) or x>.15 for x in shift):
+            if any(not math.isfinite(x) or x>MAX_ANCHOR_KL for x in kl) or any(not math.isfinite(x) or x>MAX_CRITIC_SHIFT for x in shift):
                 break
-        with torch.no_grad():after=[nll(d) for d in hold]
-        kl,shift=drift()
-        if not all(math.isfinite(x) for x in after+kl+shift):
-            result["status"]="nonfinite_update"
-            return result
-        result.update(heldout_nll_after=after,ppo_anchor_kl=kl,critic_shift=shift)
-        # Both decision heads protected. A small reduction must be measurable.
-        if (all(x<=.015 for x in kl) and all(x<=.15 for x in shift)
-                and all(a<=b+.005 for a,b in zip(after,before)) and sum(after)<sum(before)-.0001):
-            result.update(accepted=True,status="accepted")
+        proposal=None
+        result.update(applied_scale=0.,line_search_trials=0)
+        for scale in BACKTRACK_SCALES:
+            interrupt()
+            if scale!=1.:
+                if proposal is None:
+                    # Only allocate a second CPU snapshot on a failed full-size
+                    # proposal. Interpolate from the same immutable endpoints,
+                    # never repeatedly shrink an already shrunken proposal.
+                    proposal={k:v.detach().cpu().clone() for k,v in model.state_dict().items()}
+                with torch.no_grad():
+                    for k,v in model.state_dict().items():
+                        v.copy_(torch.lerp(saved[k],proposal[k],scale) if v.is_floating_point() else saved[k])
+                interrupt()
+            with torch.no_grad():after=[nll(d) for d in hold]
+            kl,shift=drift()
+            reasons=assess_update(before,after,kl,shift)
+            result["line_search_trials"]+=1
+            if "nonfinite" in reasons:
+                result.update(status="nonfinite_update",rejection_reasons=reasons)
+                return result
+            trial=dict(heldout_nll_after=after,ppo_anchor_kl=kl,critic_shift=shift,rejection_reasons=reasons)
+            if scale==1.:
+                result["full_proposal"]=dict(trial)
+            result.update(trial)
+            if not reasons:
+                # A stop requested while evaluating the candidate still rolls
+                # back to the exact original model before setting the commit flag.
+                interrupt()
+                result.update(accepted=True,status="accepted",applied_scale=scale)
+                break
         return result
     finally:
         if not result["accepted"]:model.load_state_dict(saved)

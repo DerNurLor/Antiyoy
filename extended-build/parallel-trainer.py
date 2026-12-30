@@ -23,6 +23,7 @@ import native_bootstrap
 import human_replay
 import checkpoint_commit
 import fixed_evaluation
+from rollout_stats import RolloutStats
 from monitor_metrics import CycleMetrics, CPUUsage, system_memory
 
 def save(path, data):
@@ -291,7 +292,7 @@ class Coordinator:
         self.prefetch_replayed=0
         self.prefetch_used=0
         self.learning_metrics=[]
-        self.training_scenarios=collections.Counter();self.training_opponents=collections.Counter();self.training_curriculum=collections.Counter()
+        self.training_scenarios=collections.Counter();self.training_opponents=collections.Counter();self.training_curriculum=collections.Counter();self.training_matchups=RolloutStats()
         self.eval_history=[]
         self.fixed_cache=None;self.fixed_fresh=0;self.fixed_reused=0
         self.opt_cls=Optimizer;self.digest=digest
@@ -585,7 +586,7 @@ class Coordinator:
 
     def progress(self):
         checkpoint_commit.publish(self.run,self.optimizer,dict(teacher_games=self.warmup,ppo_games=self.games,teacher_samples=0,
-                 ppo_samples=self.total_samples,optimized_samples=self.optimized_samples,rollout_packets=len(self.rollout_packets),seed=self.config["seed"],backend=self.device,policy_version=self.policy_version,human_learning=self.human_learning,human_replay_schedule=self.human_schedule,training_scenarios=dict(self.training_scenarios),training_opponents=dict(self.training_opponents),training_curriculum=dict(self.training_curriculum)),save)
+                 ppo_samples=self.total_samples,optimized_samples=self.optimized_samples,rollout_packets=len(self.rollout_packets),seed=self.config["seed"],backend=self.device,policy_version=self.policy_version,human_learning=self.human_learning,human_replay_schedule=self.human_schedule,training_scenarios=dict(self.training_scenarios),training_opponents=dict(self.training_opponents),training_curriculum=dict(self.training_curriculum),training_matchups=self.training_matchups.snapshot()),save)
         self.last_model=self.run/"progress-policy.bin"
 
     def matches(self,stage,indices,actor,frozen,frozen_by_index=None,next_indices=(),next_mapping=None):
@@ -626,6 +627,7 @@ class Coordinator:
                 self.training_scenarios[f'{result.get("map_size",0)}:{result.get("factions",0)}']+=1
                 self.training_opponents[str(result.get("opponent_difficulty",-1))]+=1
                 self.training_curriculum[result.get("curriculum","standard")]+=1
+                if stage==1:self.training_matchups.add(result)
                 self.totals["teacher_turns" if stage==0 else "ppo_turns"]+=result["turns"]
                 self.rollout_collected=len(results)
                 self.rollout_bytes+=sum(path.stat().st_size for path,_ in result["paths"])
@@ -1023,7 +1025,7 @@ class Coordinator:
         report["human_learning"]=self.human_learning
         report["human_replay_schedule"]=self.human_schedule
         report["inference"]=self.inference.stats() if self.inference else {"mode":"local"}
-        report.update(resource_control=self.resource_status(),worker_restarts=self.retired_restarts+sum(w.restarts for w in self.workers),training_scenarios=dict(self.training_scenarios),training_opponents=dict(self.training_opponents),training_curriculum=dict(self.training_curriculum),ppo_metrics=self.learning_metrics,prefetch_used=self.prefetch_used,prefetch_replayed=self.prefetch_replayed,rollout_packets=self.rollout_packets,optimized_samples=self.optimized_samples,resource_mode=self.args.resource_mode,tf32=self.args.tf32 and self.device=="cuda",performance=self.metrics.snapshot(),minibatch=self.args.minibatch,epochs=self.args.epochs,rollout_games=self.args.rollout_games)
+        report.update(resource_control=self.resource_status(),worker_restarts=self.retired_restarts+sum(w.restarts for w in self.workers),training_scenarios=dict(self.training_scenarios),training_opponents=dict(self.training_opponents),training_curriculum=dict(self.training_curriculum),training_matchups=self.training_matchups.snapshot(),ppo_metrics=self.learning_metrics,prefetch_used=self.prefetch_used,prefetch_replayed=self.prefetch_replayed,rollout_packets=self.rollout_packets,optimized_samples=self.optimized_samples,resource_mode=self.args.resource_mode,tf32=self.args.tf32 and self.device=="cuda",performance=self.metrics.snapshot(),minibatch=self.args.minibatch,epochs=self.args.epochs,rollout_games=self.args.rollout_games)
         if self.league:report.update(league_shortlist=shortlist,league_matches=league_matches,league_rollout_opponents=dict(self.opponent_rollouts),league_war_opponent=self.league.get("war_opponent"))
         save(self.run/"neural-training-report.json",report)
         self.set_phase("complete");self.telemetry(True)

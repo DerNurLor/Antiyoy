@@ -96,7 +96,15 @@ def integration(root,seed):
         assert r["league_matches"] and sum(x["wins"]+x["losses"]+x["ties"] for x in r["league_matches"])==4*len(r["league_matches"])
         assert r["league_rollout_opponents"] and sum(r["league_rollout_opponents"].values())>0
         assert r["invalid_actions"]==0 and config["league"]["branch"]==kind
-        assert r["training_curriculum"]=={"standard":11,"opening_rush":3,"neural_pressure":2}
+        assert r["training_curriculum"]=={"standard":11,"opening_rush":2,"fortified_rush":1,"neural_pressure":2}
+        m=r["training_matchups"]
+        assert m["games"]==16 and m["missing"]==0 and sum(x["games"] for x in m["scenarios"].values())==16
+        assert {k:v["games"] for k,v in m["curriculum"].items()}==r["training_curriculum"]
+        assert m["curriculum"]["fortified_rush"]["rush_seats"]>0
+        for x in m["curriculum"].values():
+            assert 0<=x["actual_wins"]<=x["actual_finishes"]<=x["contested_games"]<=x["games"]
+            assert 0<=x["survivors"]<=x["learner_seats"]
+
         assert r["evaluation_plan"]["random_baseline_evaluated"]==(kind=="overall")
         assert (r["heldout_random"] is not None)==(kind=="overall")
         for x in r["league_shortlist"]:
