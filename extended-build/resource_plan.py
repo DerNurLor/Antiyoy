@@ -72,22 +72,63 @@ def opponent_slots(indices,pool_size):
     if pool_size<0:raise ValueError("Invalid opponent pool")
     return {i:(i//8)%(pool_size+1) for i in indices}
 
+# Soft resource reduction is deliberately independent of an emergency exit.
+# PSI measures time stalled on memory, not the amount of available RAM.
 class MemoryGuard:
     """Hysteresis for admitting new matches, never kill running JVMs mid-game."""
     def __init__(self,workers,reserve):
-        self.maximum=workers;self.limit=workers;self.reserve=reserve;self.last_raise=0.
+        self.maximum=workers;self.limit=workers;self.reserve=reserve
+        self.last_raise=0.;self.last_lower=float("-inf")
     def reconfigure(self,workers,reserve):
         self.maximum=workers;self.reserve=reserve
         self.limit=min(self.limit,workers)
     def update(self,available,now,pressure="normal"):
         low=max(512,self.reserve//2)
-        if pressure=="critical" or available<low:
-            self.limit=1;self.last_raise=now
-        elif pressure=="high" or available<self.reserve:
-            self.limit=max(1,self.limit-1);self.last_raise=now
+        if available<low:
+            self.limit=1;self.last_raise=now;self.last_lower=now
+        elif pressure in ("high","critical") or available<self.reserve:
+            # With healthy headroom, moderate global pressure only holds the
+            # current pool; strong pressure may reduce it to half. Less RAM
+            # permits deeper reductions. Never raise a previously lower limit
+            # while pressure is still present.
+            comfortable=available>=self.reserve+512
+            floor=(self.maximum+1)//2 if comfortable else 1
+            should_reduce=not comfortable or pressure=="critical"
+            if should_reduce and self.limit>floor and now-self.last_lower>=3:
+                self.limit-=1;self.last_lower=now
+            self.last_raise=now
         elif available>self.reserve+512 and now-self.last_raise>=3:
             self.limit=min(self.maximum,self.limit+1);self.last_raise=now
         return self.limit
+
+class MemoryEmergency:
+    """Require sustained, corroborated memory exhaustion before a safe exit.
+
+    Global PSI and swap activity can come from unrelated processes, and PSI
+    avg10 lags behind recovery. A soft RAM reserve is not an OOM threshold.
+    Only count consecutive observed samples, not time spent off-CPU or paused
+    between samples; never stop merely because swap is occupied.
+    """
+    def __init__(self):
+        self.since=None;self.last_sample=None
+    def update(self,available,now,reserve,pressure):
+        hard=256
+        # Absolute cap: requesting a large soft reserve must not turn several
+        # GiB of available RAM into an emergency.
+        low=min(1024,max(512,reserve//2))
+        exhausted=available<hard
+        corroborated=available<low and pressure=="critical"
+        reason="very_low_ram" if exhausted else "low_ram_and_pressure" if corroborated else None
+        if reason is None:
+            self.since=None
+        elif self.since is None or self.last_sample is None or now-self.last_sample>3 or now<self.last_sample:
+            self.since=now
+        self.last_sample=now
+        duration=max(0.,now-self.since) if self.since is not None else 0.
+        wait=4 if exhausted else 12
+        return dict(armed=reason is not None,reason=reason,available_mib=available,
+                    low_ram_mib=low,hard_ram_mib=hard,elapsed_seconds=round(duration,2),
+                    stop_after_seconds=wait if reason else None,stop_requested=reason is not None and duration>=wait)
 
 class MemoryPressure:
     """Linux PSI distinguishes active reclaim/thrashing from harmless occupied swap."""

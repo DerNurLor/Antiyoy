@@ -247,7 +247,7 @@ class Coordinator:
         self.guard=resources.MemoryGuard(self.max_workers,reserve)
         self.pressure_probe=resources.MemoryPressure()
         self.pressure=self.pressure_probe.sample(time.monotonic())
-        self.critical_since=None
+        self.memory_emergency=resources.MemoryEmergency();self.emergency_armed=False
         self.worker_factory=None;self.last_resource_check=0.;self.retry_resource_after=0.;self.retired_restarts=0
         self.peak_pool=0
         self.last_memory_check=0.;self.available_memory=memory_mib()
@@ -323,22 +323,31 @@ class Coordinator:
         print("LIVE RESOURCES",control,"target",self.max_workers,flush=True)
 
     def memory_tick(self,now):
+        # Match loops, setup and resource_tick may call this in quick succession.
+        # Avoid noisy instantaneous swap rates and repeated throttle decisions.
+        if self.last_memory_check and now-self.last_memory_check<.4:return
         self.available_memory=memory_mib()
         self.pressure=self.pressure_probe.sample(now)
         level=self.pressure["level"]
         self.guard.update(self.available_memory,now,level)
         self.last_memory_check=now
-        if level=="critical":
-            if self.critical_since is None:self.critical_since=now
-            # Prolonged active pressure can kill the entire desktop cgroup.
-            # Exit via the ordinary checkpoint-preserving stop, never promote an
-            # incompletely updated candidate. Do not disable systemd-oomd.
-            # If pressure clears while workers drain, training proceeds normally.
-            if now-self.critical_since>=8:
-                print("Critical memory pressure: stopping at last committed checkpoint.",flush=True)
-                self.telemetry(True)
-                raise KeyboardInterrupt
-        else:self.critical_since=None
+        emergency=self.memory_emergency.update(self.available_memory,now,self.guard.reserve,level)
+        self.pressure["emergency"]=emergency
+        if emergency["armed"]!=self.emergency_armed or emergency["stop_requested"]:
+            # Always print actual evidence, rather than a generic RAM error.
+            message=("Critical memory pressure: stopping at last committed checkpoint." if emergency["stop_requested"]
+                     else "Memory protection armed; draining workers." if emergency["armed"] else "Memory protection recovered; training continues.")
+            print(message,
+                  f"MemAvailable={self.available_memory} MiB; reserve={self.guard.reserve} MiB; "
+                  f"emergency threshold={emergency['low_ram_mib']} MiB; "
+                  f"PSI full avg10={self.pressure.get('full_avg10',0):.2f}%; "
+                  f"swap I/O={self.pressure.get('swap_io_mib_s',0):.2f} MiB/s; "
+                  f"reason={emergency['reason']}; duration={emergency['elapsed_seconds']:.1f}s; "
+                  f"worker limit={self.guard.limit}/{self.max_workers}",flush=True)
+        self.emergency_armed=emergency["armed"]
+        if emergency["stop_requested"]:
+            self.telemetry(True)
+            raise KeyboardInterrupt
 
     def resource_tick(self,force=False):
         # Called only by the coordinator, outside dispatch/accept loops. No
@@ -528,7 +537,9 @@ class Coordinator:
         # Browser control lease is handled by this coordinator rather than each isolated JVM.
         initial=min(self.max_workers,resources.worker_capacity(self.worker_ceiling,memory_mib(),heap_mib(self.args.worker_heap),self.guard.reserve,"intensive",self.max_workers))
         self.memory_tick(time.monotonic())
-        initial=min(initial,self.guard.limit,2 if self.pressure["level"]!="normal" else self.max_workers)
+        # Avoid simultaneous JVM initialization spikes; the normal live
+        # pool grows one worker at a time after the optimizer is initialized.
+        initial=min(initial,self.guard.limit,2)
         print(f"PARALLEL TRAIN device={self.device} workers={initial}/{self.max_workers} heap={self.args.worker_heap}",flush=True)
         factory=lambda i:Worker(i,self.run,cp,self.config,self.args.worker_heap,env,java,native_dir,self.args.worker_stall_seconds)
         for i in range(initial):

@@ -160,13 +160,17 @@ def status_text(d):
 def resource_text(d):
     p=d.get("parallel") or {};hw=p.get("hardware") or {};g=p.get("gpu") or {};ctrl=p.get("resource_control") or d.get("resource_control") or {}
     pressure=hw.get("memory_pressure") or {}
+    emergency=pressure.get("emergency") or {}
+    protection=("остановка по нехватке RAM" if emergency.get("stop_requested") else
+                f"защита {num(emergency.get('elapsed_seconds'))}/{num(emergency.get('stop_after_seconds'))} с" if emergency.get("armed") else
+                "снижение нагрузки" if pressure.get("level") in ("high","critical") else "нормально" if pressure.get("level")=="normal" else "—")
     return "\n".join(["🖥 Ресурсы"+(" · последний снимок" if not d.get("parallel_fresh") else ""),
         f"CPU: {num(hw.get('cpu_percent'),1)}% · обучение: {num(hw.get('cpu_training_percent'),1)}%",
         f"GPU: {num(g.get('utilization'),1)}% · {num(g.get('temperature'))} °C",
         f"VRAM: {fmt_counts(g.get('vram_used_mib'),g.get('vram_total_mib'))} МиБ",
         f"Свободно RAM: {fmt_counts(hw.get('ram_available_mib',p.get('available_ram_mib')),hw.get('ram_total_mib'))} МиБ",
         f"Swap: {fmt_counts(hw.get('swap_used_mib'),hw.get('swap_total_mib'))} МиБ",
-        f"Давление RAM: {pressure.get('level','—')} · PSI full {num(pressure.get('full_avg10'),2)}%",
+        f"RAM: {protection} · PSI full {num(pressure.get('full_avg10'),2)}% · swap I/O {num(pressure.get('swap_io_mib_s'),2)} МиБ/с",
         f"Процессы: {fmt_counts(p.get('busy'),p.get('workers'))} · лимит {num(p.get('memory_limit'))}",
         f"Резерв RAM: {num(ctrl.get('reserve_mib',p.get('ram_reserve_mib')))} МиБ · Inference {num(ctrl.get('inference_batch'))}",
         f"Свободно на диске: {num(hw.get('disk_free_mib'))} МиБ"])
@@ -392,9 +396,11 @@ class Bot:
         elif prev["running"] and self.stop_since is None:self.stop_since=now
         if self.stop_since is not None and now-self.stop_since>=12:
             messages.append("⚠ Обучение остановилось. Сохранённые веса остаются на ПК. /status");self.stop_since=None
-        critical=pressure.get("level")=="critical" and d.get("parallel_fresh")
-        if critical and not self.last_pressure:messages.append("⚠ Критическое давление RAM. Тренер сокращает процессы или безопасно остановится. /resources")
-        self.last_pressure=critical
+        emergency=pressure.get("emergency") or {}
+        alarm=bool(d.get("parallel_fresh")) and ("emergency" if emergency.get("armed") else "throttle" if pressure.get("level")=="critical" else False)
+        if alarm and alarm!=self.last_pressure:
+            messages.append("⚠ Мало доступной RAM: "+num(emergency.get("available_mib"))+" МиБ. Если нехватка сохранится, тренер безопасно остановится. /resources" if alarm=="emergency" else "⚠ Сильное давление памяти: тренер уменьшает нагрузку без остановки обучения. /resources")
+        self.last_pressure=alarm
         age=d.get("parallel_age_ms")
         stale=current["running"] and not play.get("requested") and type(age) is int and age>30000
         if stale and self.stale_since is None:self.stale_since=now

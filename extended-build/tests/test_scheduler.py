@@ -82,10 +82,10 @@ def scheduler():
         p=Path(t);a=p/"a";b=p/"b";f=p/"f"
         for i,path in enumerate((a,b,f)):path.write_bytes(bytes([i]))
         c=object.__new__(mod.Coordinator);c.run=p;c.settings=dict(maps=[1,4],factions=[2,4]);c.games=64;c.policy_version=2
-        c.prefetch_indices=set();c.frozen=f;c.active_workers=1;c.max_workers=3;c.guard=SimpleNamespace(limit=3,update=lambda *_:None)
+        c.prefetch_indices=set();c.frozen=f;c.active_workers=1;c.max_workers=3;c.guard=SimpleNamespace(limit=3,reserve=1024,update=lambda *_:None)
         trace=[];c.workers=[EvalWorker(i,trace) for i in range(3)];c.digest=lambda x:hashlib.sha256(x.read_bytes()).hexdigest();c.inference=None
         c.serial=0;c.set_phase=lambda *_:None;c.telemetry=lambda *_:None;c.pause_if_needed=lambda:None
-        c.pressure_probe=SimpleNamespace(sample=lambda *_:{"level":"normal"});c.critical_since=None;c.last_memory_check=0;c.available_memory=4096;c.n_results=c.completed_evals=c.peak_workers=0;c.totals=collections.Counter()
+        c.pressure_probe=SimpleNamespace(sample=lambda *_:{"level":"normal"});c.memory_emergency=mod.resources.MemoryEmergency();c.emergency_armed=False;c.last_memory_check=0;c.available_memory=4096;c.n_results=c.completed_evals=c.peak_workers=0;c.totals=collections.Counter()
         c.metrics=SimpleNamespace(result=lambda *_:None);c.eval_history=[]
         merge=lambda rows:dict(matches=len(rows),indices=[r["mark"] for r in rows])
         # Mixed groups include same stage with different immutable actors.
@@ -116,8 +116,8 @@ def live_resources():
         root=Path(t);clock=[10.];memory=[8192]
         c=object.__new__(mod.Coordinator);c.root=root;c.args=SimpleNamespace(workers=0,resource_mode="intensive",ram_reserve_mib=1024,worker_heap="512m",inference_batch=0)
         c.control=dict(mod.resources.CONTROL_DEFAULT);c.max_workers=c.default_workers=c.active_workers=2;c.worker_ceiling=4
-        c.pressure_probe=SimpleNamespace(sample=lambda *_:{"level":"normal"});c.critical_since=None;c.guard=mod.resources.MemoryGuard(2,1024);c.tune_levels=[1,2];c.tune_rates={};c.inference=None
-        c.last_resource_check=0.;c.retry_resource_after=0.;c.retired_restarts=0;c.resource_error=None;c.peak_pool=2
+        c.pressure_probe=SimpleNamespace(sample=lambda *_:{"level":"normal"});c.memory_emergency=mod.resources.MemoryEmergency();c.emergency_armed=False;c.guard=mod.resources.MemoryGuard(2,1024);c.tune_levels=[1,2];c.tune_rates={};c.inference=None
+        c.last_memory_check=0.;c.last_resource_check=0.;c.retry_resource_after=0.;c.retired_restarts=0;c.resource_error=None;c.peak_pool=2
         c.workers=[PoolWorker(i,root,clock,True) for i in range(2)]
         c.worker_factory=lambda i:PoolWorker(i,root,clock)
         def control(n):
@@ -152,4 +152,35 @@ def live_resources():
             assert len(c.workers)==1 and c.resource_error and c.workers[0].ready
     print("LIVE POOL GROW, DRAIN, RAM GUARD, AUTO RESTORE AND FAILED SPAWN PASS")
 
-if __name__=="__main__":watchdog();scheduler();live_resources()
+def memory_protection():
+    c=object.__new__(mod.Coordinator);c.max_workers=6
+    c.guard=mod.resources.MemoryGuard(6,1536)
+    c.memory_emergency=mod.resources.MemoryEmergency();c.emergency_armed=False
+    c.last_memory_check=0.;c.available_memory=4096
+    memory=[4096];pressure=["critical"];saved=[]
+    c.pressure_probe=SimpleNamespace(sample=lambda *_:dict(level=pressure[0],full_avg10=3.5,swap_io_mib_s=12.))
+    c.telemetry=lambda force:saved.append((force,c.pressure.copy()))
+    with patch.object(mod,"memory_mib",lambda:memory[0]):
+        # Exact regression: critical PSI persists far longer than the old
+        # 8-second timer, but available RAM is healthy.
+        for t in range(1,61):c.memory_tick(t)
+        assert not saved and c.guard.limit==3 and not c.pressure["emergency"]["armed"]
+        pressure[0]="normal"
+        for t in range(61,74):c.memory_tick(t)
+        assert c.guard.limit==6
+        # Short low-memory episode does not stop and recovers.
+        pressure[0]="critical";memory[0]=600
+        for t in range(74,81):c.memory_tick(t)
+        assert c.pressure["emergency"]["armed"] and c.guard.limit==1
+        memory[0]=4096;c.memory_tick(81)
+        assert not c.pressure["emergency"]["armed"] and not saved
+        # Actual sustained pressure with low RAM triggers checkpoint-safe stop.
+        memory[0]=600
+        for t in range(82,94):c.memory_tick(t)
+        try:c.memory_tick(94)
+        except KeyboardInterrupt:pass
+        else:raise AssertionError("Emergency did not stop safely")
+        assert len(saved)==1 and saved[0][0] and saved[0][1]["emergency"]["stop_requested"]
+    print("SUSTAINED PSI WITH HEALTHY RAM CONTINUES / LOW RAM RECOVERY / CONFIRMED EMERGENCY PASS")
+
+if __name__=="__main__":watchdog();scheduler();live_resources();memory_protection()

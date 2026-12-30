@@ -686,7 +686,9 @@ function renderParallel(d){
  set('summaryVRAM',g.vram_total_mib?'VRAM '+num(g.vram_used_mib)+' / '+num(g.vram_total_mib)+' МиБ':'Нет данных');
  set('summaryRAM',Number.isFinite(hw.ram_available_mib??p.available_ram_mib)?((hw.ram_available_mib??p.available_ram_mib)/1024).toFixed(1)+' ГиБ':'—');
  const pressure=hw.memory_pressure||{};
- set('memoryPressure',pressure.level?'Давление памяти: '+({normal:'нормальное',high:'высокое — сокращаем процессы',critical:'критическое — безопасная остановка'}[pressure.level]||pressure.level)+' · PSI full '+Number(pressure.full_avg10||0).toFixed(2)+'% · swap '+num(pressure.swap_io_mib_s)+' МиБ/с':'');
+ const emergency=pressure.emergency||{};
+ const pressureLabel=emergency.stop_requested?'Защита остановила обучение: нехватка RAM':emergency.armed?'Мало RAM — защита '+num(emergency.elapsed_seconds)+' / '+num(emergency.stop_after_seconds)+' с':({normal:'Давление памяти: нормальное',high:'Давление памяти: снижаем нагрузку',critical:'Сильное давление памяти — снижаем нагрузку'}[pressure.level]||pressure.level);
+ set('memoryPressure',pressure.level?pressureLabel+' · PSI full '+Number(pressure.full_avg10||0).toFixed(2)+'% · swap '+num(pressure.swap_io_mib_s)+' МиБ/с'+(emergency.armed?' · доступно '+num(emergency.available_mib)+' МиБ':'')+(!fresh?' · снимок':''):'');
  set('parallelRate',legacy?'Средняя за цикл: '+num(p.games_per_hour)+' партий/ч':'Сбор (PPO и разогрев): '+num(f.recent_rollout_games_per_hour)+' /ч (окно '+dur(f.rollout_window_seconds)+')');
  set('parallelSamples',legacy?num(p.samples_per_second)+' примеров PPO/с (средняя)':'Сбор примеров: '+num(f.recent_rollout_samples_per_second)+' /с');
  set('parallelEffective',legacy?'':'PPO за время всего цикла: '+num(f.effective_games_per_hour)+' партий/ч');
