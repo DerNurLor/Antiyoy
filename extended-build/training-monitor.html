@@ -121,11 +121,52 @@ header{margin-bottom:18px}h1{font-size:clamp(23px,3vw,30px);letter-spacing:-.04e
 .resource-note{display:block;color:var(--muted);font-size:12px;margin-top:10px;line-height:1.4}.resource-note.warn{color:var(--warn)}
 @media(max-width:850px){.resource-grid{grid-template-columns:1fr}}
 @media(max-width:420px){.resource-options{grid-template-columns:1fr}.resource-box{padding:11px}}
+
+.connection-panel{margin-bottom:16px}.connection-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px}.connection-card{border:1px solid var(--border);padding:16px;border-radius:10px;background:#142028;min-width:0}.connection-card h3{margin:0 0 8px;font-size:15px}.connection-card label{display:block;color:var(--muted);font-size:13px;margin:12px 0 5px}.connection-card label.check{display:flex;align-items:center;gap:8px;color:var(--fg)}.connection-card input:not([type=checkbox]),.connection-card textarea{font:inherit;width:100%;border:1px solid #3c5159;border-radius:7px;background:#10212a;color:var(--fg);padding:9px}.connection-card textarea{min-height:120px;resize:vertical;font:12px/1.5 monospace}.connection-card .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.connection-card .message{margin-top:8px;font-size:12px;min-height:20px;overflow-wrap:anywhere;color:var(--muted)}.connection-card .message.bad{color:#ed9d8b}.connection-card a{color:var(--accent);overflow-wrap:anywhere}.connection-card pre{max-height:230px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#0e151b;padding:10px;font-size:11px}.connection-card .warn{color:var(--warn)}.connection-card small{display:block;margin:6px 0}.connection-card .state{color:var(--accent);font-weight:600}.connection-card .pair{margin-top:12px;padding:10px;border:1px solid #3c5159;border-radius:7px}.connection-card .pair input{margin-top:6px}.connection-card .pair a{display:inline-block;margin-top:8px}
 </style>
 </head>
 <body>
 <main>
-<header><div><h1>Antiyoy<span> / </span>Обучение ИИ</h1><small id="statusdetail">Подключение к локальному монитору</small></div><div class="header-actions"><a class="export-link" id="exportReport" href="/api/export?worker=auto" download title="Компактный отчёт: последние циклы, диагностика и сводка старой истории">Скачать JSON</a><a class="export-link" id="exportFull" href="/api/export?mode=full&amp;worker=auto" download title="Полная исходная история и отчёты в сжатом архиве">Полный .gz</a><div class="status" id="status"><i class="dot"></i><span id="statuslabel">Подключение</span></div></div></header>
+<header><div><h1>Antiyoy<span> / </span>Обучение ИИ</h1><small id="statusdetail">Подключение к локальному монитору</small></div><div class="header-actions"><button type="button" id="openConnections" aria-expanded="false">Подключения и запуск</button><a class="export-link" id="exportReport" href="/api/export?worker=auto" download title="Компактный отчёт: последние циклы, диагностика и сводка старой истории">Скачать JSON</a><a class="export-link" id="exportFull" href="/api/export?mode=full&amp;worker=auto" download title="Полная исходная история и отчёты в сжатом архиве">Полный .gz</a><div class="status" id="status"><i class="dot"></i><span id="statuslabel">Подключение</span></div></div></header>
+<section class="panel connection-panel" id="connections" hidden>
+<div class="panelhead"><div><h2>Подключения и запуск</h2><small id="connectionSummary" role="status">Загрузка настроек…</small></div><button type="button" id="closeConnections">Закрыть</button></div>
+<div class="connection-grid">
+<div class="connection-card">
+<h3>Тренировка</h3><div class="state" id="trainerState">—</div>
+<small>Запуск продолжает сохранённые веса и историю; новая модель не создаётся.</small>
+<div class="actions"><button type="button" class="primary" id="trainerStart">Запустить / продолжить</button></div>
+<div id="trainerAdmin" hidden>
+<label for="trainerOptions">Параметры следующего запуска</label><textarea id="trainerOptions" spellcheck="false"></textarea>
+<small id="trainerSource">—</small><small>Карты, награды и число партий регулируются на вкладке «Настройки».</small>
+<div class="actions"><button type="button" id="trainerSave">Сохранить параметры</button><button type="button" id="trainerLog">Журнал запуска</button></div>
+<pre id="trainerLogText" hidden></pre>
+</div><div class="message" id="trainerMessage" role="status"></div>
+</div>
+<div class="connection-card" id="lanCard" hidden>
+<h3>Локальная сеть</h3>
+<label class="check"><input id="lanEnable" type="checkbox"> Разрешить доступ по LAN</label>
+<label class="check"><input id="lanPasswordEnable" type="checkbox"> Защищать доступ паролем</label>
+<label for="lanPassword">Пароль</label><input id="lanPassword" type="password" autocomplete="new-password" placeholder="Новый пароль">
+<small>Длина пароля не ограничена настройками. Чтобы оставить сохранённый пароль, не заполняй поле.</small>
+<label class="check"><input id="showLanPassword" type="checkbox"> Показать введённый пароль</label>
+<small id="lanWarning" class="warn"></small>
+<div class="actions"><button type="button" class="primary" id="lanSave">Применить</button></div>
+<div id="lanAddresses"></div><div class="message" id="lanMessage" role="status"></div>
+</div>
+<div class="connection-card" id="telegramCard" hidden>
+<h3>Telegram</h3><div id="telegramState" class="state">—</div>
+<label class="check"><input id="telegramEnable" type="checkbox"> Включить бота</label>
+<label for="telegramToken">Токен BotFather</label>
+<input id="telegramToken" type="password" autocomplete="off" placeholder="Токен нового бота" spellcheck="false">
+<label class="check"><input id="showTelegramToken" type="checkbox"> Показать введённый токен</label>
+<small>Сохранённый токен не отображается. Поле можно оставить пустым.</small>
+<div class="actions"><button type="button" class="primary" id="telegramSave">Применить / подключить</button><button type="button" id="telegramClear">Удалить токен</button></div>
+<div id="telegramPair" class="pair" hidden><small>Отправь команду в личном чате бота (или открой ссылку):</small><input type="text" id="pairCommand" readonly><div class="actions"><button type="button" id="copyPair">Копировать</button><a id="openBot" target="_blank" rel="noopener noreferrer">Открыть бота</a></div><small id="pairExpires"></small></div>
+<div class="actions"><button type="button" id="telegramReset">Перепривязать аккаунт</button></div>
+<div class="message" id="telegramMessage" role="status"></div>
+</div>
+</div></section>
+
 <nav class="tabs" aria-label="Разделы монитора">
 <button type="button" class="tab active" aria-pressed="true" data-tab="overview">Обзор</button>
 <button type="button" class="tab" aria-pressed="false" data-tab="results">Результаты</button>
@@ -289,8 +330,76 @@ header{margin-bottom:18px}h1{font-size:clamp(23px,3vw,30px);letter-spacing:-.04e
 <footer><span>Локальный монитор · пауза просмотра карты не останавливает обучение.</span><span id="lastupdate">Ожидание данных</span></footer>
 </main>
 <script>
+(function(){
+"use strict";
+const $=id=>document.getElementById(id);
+const set=(id,x)=>$(id).textContent=x;
+let model=null,token=null,loading=false,busy=false,dirty={lan:false,telegram:false,trainer:false};
+function msg(id,text,bad=false){set(id,text);$(id).classList.toggle("bad",bad)}
+function openPanel(show){$("connections").hidden=!show;$("openConnections").setAttribute("aria-expanded",String(show));if(show){load();$("connections").scrollIntoView({block:"nearest"})}}
+$("openConnections").onclick=()=>openPanel($("connections").hidden);$("closeConnections").onclick=()=>openPanel(false);
+async function request(path,body){
+ const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),10000);
+ try{
+  const args={cache:"no-store",signal:ctrl.signal};
+  if(body!==undefined){args.method="POST";args.headers={"Content-Type":"application/json","X-Antiyoy-Token":token||""};args.body=JSON.stringify(body)}
+  const r=await fetch(path,args);if(r.status===401){location.replace("/");throw Error("Требуется вход")}
+  let d;try{d=await r.json()}catch(e){throw Error("HTTP "+r.status)}
+  if(!r.ok)throw Error(d.error||"HTTP "+r.status);return d
+ }finally{clearTimeout(timer)}
+}
+function draw(d){
+ model=d;token=d.control_token;set("connectionSummary",d.error|| (d.admin?"Настройки сохраняются на этом ПК.":"Для изменения доступа и Telegram открой 127.0.0.1 на компьютере с тренировкой."));
+ $("lanCard").hidden=$("telegramCard").hidden=$("trainerAdmin").hidden=!d.admin;
+ const t=d.trainer||{};
+ set("trainerState",t.running?"Обучение запущено":t.starting?"Запускается…":t.exit_code!=null?"Тренер завершился (код "+t.exit_code+")":"Обучение остановлено");
+ $("trainerStart").disabled=busy||t.starting||!t.can_start&&!t.running;
+ if(d.admin){
+  if(!dirty.trainer){$("trainerOptions").value=t.options||"";set("trainerSource",({saved:"Сохранённые настройки запуска",inferred:"Восстановлено из последнего цикла; уточни параметры при необходимости",default:"Стандартные параметры"})[t.source]||"")}
+  const l=d.lan;
+  if(!dirty.lan){$("lanEnable").checked=l.enabled;$("lanPasswordEnable").checked=l.password_enabled;$("lanPassword").placeholder=l.password_enabled?"Пароль сохранён; оставь пустым":"Введи пароль"}
+  $("lanPassword").disabled=!$("lanPasswordEnable").checked;
+  set("lanWarning",$("lanEnable").checked&&!$("lanPasswordEnable").checked?"Без пароля любое устройство твоей локальной сети сможет управлять обучением.":l.secure?"HTTPS включён.":"HTTP не шифрует пароль. Используй доверенную сеть.");
+  const addresses=$("lanAddresses");addresses.replaceChildren();if(l.enabled){for(const ip of l.addresses||[]){const a=document.createElement("a");a.href=(l.secure?"https":"http")+"://"+ip+":"+location.port+"/";a.textContent=a.href;a.target="_blank";a.rel="noopener noreferrer";const row=document.createElement("div");row.append(a);addresses.append(row)}if(!l.addresses?.length)addresses.textContent="Локальный IPv4 пока не обнаружен."}
+  const b=d.telegram;
+  if(!dirty.telegram){$("telegramEnable").checked=b.enabled;$("telegramToken").placeholder=b.has_token?"Токен сохранён; оставь пустым":"Токен нового бота"}
+  set("telegramState",({disabled:"Отключён",connecting:"Подключается…",switching:"Переподключается…",pairing:"Ожидает привязки",connected:"Подключён",retrying:"Повтор соединения",error:"Ошибка подключения"})[b.connection]||"—");
+  if(b.username)$("telegramState").textContent+=" · @"+b.username;
+  if(b.error)$("telegramState").textContent+=" · "+b.error;
+  $("telegramPair").hidden=!b.pairing_code;
+  if(b.pairing_code){$("pairCommand").value="/start "+b.pairing_code;set("pairExpires","Код действует ещё "+b.pairing_seconds+" с");const u=b.username;$("openBot").hidden=!u||!/^[A-Za-z0-9_]+$/.test(u);if(!$("openBot").hidden)$("openBot").href="https://t.me/"+u+"?start="+encodeURIComponent(b.pairing_code)}
+  $("telegramReset").disabled=busy||!b.enabled;
+ }
+}
+async function load(){if(loading||busy||document.hidden)return;loading=true;try{draw(await request("/api/settings"))}catch(e){set("connectionSummary",e.name==="AbortError"?"Монитор не ответил за 10 секунд. Повторяем…":"Не удалось получить настройки: "+e.message)}finally{loading=false}}
+async function save(path,body,id,group){
+ if(busy)return;busy=true;msg(id,"Выполняется…");
+ try{const d=await request(path,body);if(group)dirty[group]=false;if(d.admin!==undefined)draw(d);msg(id,d.message||"Сохранено");if(group==="lan")$("lanPassword").value="";if(group==="telegram")$("telegramToken").value=""}
+ catch(e){msg(id,e.name==="AbortError"?"Монитор не ответил; проверь статус перед повтором.":e.message,true)}
+ finally{busy=false;load()}
+}
+for(const id of ["lanEnable","lanPasswordEnable","lanPassword"]){$(id).addEventListener("input",()=>{dirty.lan=true;$("lanPassword").disabled=!$("lanPasswordEnable").checked;if(model)draw(model)})}
+for(const id of ["telegramEnable","telegramToken"])$(id).addEventListener("input",()=>dirty.telegram=true);
+$("trainerOptions").addEventListener("input",()=>dirty.trainer=true);
+$("showLanPassword").onchange=()=>$("lanPassword").type=$("showLanPassword").checked?"text":"password";
+$("showTelegramToken").onchange=()=>$("telegramToken").type=$("showTelegramToken").checked?"text":"password";
+$("lanSave").onclick=()=>{const d={enabled:$("lanEnable").checked,password_enabled:$("lanPasswordEnable").checked};if(d.password_enabled&&$("lanPassword").value!=="")d.password=$("lanPassword").value;if(d.enabled&&!d.password_enabled&&!confirm("Открыть управление всем устройствам локальной сети без пароля?"))return;save("/api/settings/lan",d,"lanMessage","lan")};
+$("telegramSave").onclick=()=>{const d={enabled:$("telegramEnable").checked};if($("telegramToken").value.trim())d.token=$("telegramToken").value.trim();save("/api/settings/telegram",d,"telegramMessage","telegram")};
+$("telegramClear").onclick=()=>{if(confirm("Отключить бота и удалить сохранённый токен?"))save("/api/settings/telegram",{enabled:false,token:null},"telegramMessage","telegram")};
+$("telegramReset").onclick=()=>{if(confirm("Отвязать старый аккаунт Telegram и привязать новый?"))save("/api/settings/telegram-pair",{},"telegramMessage","telegram")};
+$("copyPair").onclick=async()=>{const input=$("pairCommand");input.select();try{await navigator.clipboard.writeText(input.value);msg("telegramMessage","Команда скопирована")}catch(e){input.select();msg("telegramMessage","Команда выделена — скопируй её вручную.")}};
+$("trainerSave").onclick=()=>save("/api/settings/trainer",{options:$("trainerOptions").value},"trainerMessage","trainer");
+$("trainerStart").onclick=()=>{if(dirty.trainer){msg("trainerMessage","Сначала сохрани изменённые параметры.",true);return}save("/api/trainer/start",{},"trainerMessage")};
+$("trainerLog").onclick=async()=>{try{const d=await request("/api/trainer/log");$("trainerLogText").hidden=false;set("trainerLogText",d.log||"Журнал пока пуст.")}catch(e){msg("trainerMessage",e.message,true)}};
+load();setInterval(()=>{if(!$("connections").hidden)load()},3000);
+})();
+</script>
+
+<script>
 'use strict';
 const $=id=>document.getElementById(id);
+function deadlineSignal(ms){if(typeof AbortSignal!=="undefined"&&typeof AbortSignal.timeout==="function")return AbortSignal.timeout(ms);const c=new AbortController();setTimeout(()=>c.abort(),ms);return c.signal}
+window.addEventListener("error",e=>{if($("statusdetail")){$("statusdetail").textContent="Ошибка интерфейса: "+String(e.message||"неизвестная ошибка").slice(0,200)+". Настройки подключения доступны отдельно."}});
 const fmt=new Intl.NumberFormat('ru-RU');
 const num=n=>Number.isFinite(n)?fmt.format(n):'—';
 const pct=n=>Number.isFinite(n)?(n*100).toLocaleString('ru-RU',{maximumFractionDigits:1})+'%':'—';
@@ -543,7 +652,7 @@ async function setResources(patch){
  const c=resourceSaved||data.resource_control||{},body={workers:c.workers??null,reserve_mib:c.reserve_mib??null,inference_batch:c.inference_batch??null,...patch};
  renderResources(data);
  try{
-  const res=await fetch('/api/resources',{method:'POST',headers:{'Content-Type':'application/json','X-Antiyoy-Token':data.play.control_token},body:JSON.stringify({resources:body}),signal:AbortSignal.timeout(6000)});
+  const res=await fetch('/api/resources',{method:'POST',headers:{'Content-Type':'application/json','X-Antiyoy-Token':data.play.control_token},body:JSON.stringify({resources:body}),signal:deadlineSignal(6000)});
   const result=await res.json();if(!res.ok)throw Error(result.error||'HTTP '+res.status);
   resourceSaved=result.resources;resourceRevision=resourceSaved.revision;resourceSentAt=Date.now();
  }catch(e){resourceFailure='Не удалось изменить ресурсы: '+e.message}
@@ -653,7 +762,7 @@ function render(d){
  const total=d.config?.games||v?.ppo_total,cycleGames=active?currentGames:(p.ppo_games??v?.ppo_games??0);set('cycleprog',num(cycleGames)+' / '+num(total));set('phaseHint',par.phase==='evaluation'?'Пауза PPO: идут контрольные матчи':par.phase==='optimization'?'Обновление весов':Number.isFinite(par.performance?.collected_ppo_games)?'Собрано '+num(par.performance.collected_ppo_games)+' · сохранено '+num(cycleGames):'Сохранено');bar('gamebar',total?100*cycleGames/total:0);
  const hkey=d.history_revision||JSON.stringify(d.history);if(hkey!==historyDrawKey){historyDrawKey=hkey;history(d.history);charts()}const skey=JSON.stringify([hkey,d.benchmark,d.league,d.config?.league,d.active_run,!!d.play?.playing,!!d.play?.launching]);if(skey!==staticDrawKey){staticDrawKey=skey;renderBenchmark(d);renderLeague(d);charts()}renderPlay(d.play||{});renderHuman(d);renderProfile(d);renderDiagnostics(d);
 }
-async function refresh(){if(document.hidden||requesting)return;requesting=true;const wanted=$('workerSelect').value;try{const r=await fetch('/api/status?worker='+encodeURIComponent(wanted)+'&preferred='+encodeURIComponent(data?.selected_worker??-1)+'&observe='+(activeTab==='overview'&&!paused?'1':'0')+'&history_rev='+encodeURIComponent(data?.history_revision||''),{cache:'no-store',signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error('HTTP '+r.status);const next=await r.json();if(wanted===$('workerSelect').value)render(next)}catch(e){$('status').className='status wait';set('statuslabel','Нет связи');set('statusdetail','Локальный монитор недоступен. Последние данные сохранены на экране.');if(data){data.parallel_fresh=false;renderResources(data);set('summaryCPU','—');set('summaryTrainCPU','Нет связи')}$('snapshot').className='snapshot-tag warning';set('snapshot','Нет связи'+(view?.timestamp_ms?' · последний снимок '+time(view.timestamp_ms):''))}finally{requesting=false}}
+async function refresh(){if(document.hidden||requesting)return;requesting=true;const wanted=$('workerSelect').value;try{const r=await fetch('/api/status?worker='+encodeURIComponent(wanted)+'&preferred='+encodeURIComponent(data?.selected_worker??-1)+'&observe='+(activeTab==='overview'&&!paused?'1':'0')+'&history_rev='+encodeURIComponent(data?.history_revision||''),{cache:'no-store',signal:deadlineSignal(6000)});if(r.status===401){location.replace('/');return}if(!r.ok){let detail;try{detail=(await r.json()).error}catch(e){}throw Error(detail||'HTTP '+r.status)}const next=await r.json();if(wanted===$('workerSelect').value)render(next)}catch(e){$('status').className='status wait';set('statuslabel','Нет связи');set('statusdetail',e.name==='AbortError'||e.name==='TimeoutError'?'Монитор не ответил вовремя. Повторяем запрос.':'Ошибка: '+String(e.message||e).slice(0,200)+'. Настройки подключения доступны.');if(data){data.parallel_fresh=false;renderResources(data);set('summaryCPU','—');set('summaryTrainCPU','Нет связи')}$('snapshot').className='snapshot-tag warning';set('snapshot','Нет связи'+(view?.timestamp_ms?' · последний снимок '+time(view.timestamp_ms):''))}finally{requesting=false}}
 $('workerSelect').onchange=()=>refresh();
 for(const [id,mode] of [['exportReport','compact'],['exportFull','full']])$(id).addEventListener('click',()=>{$(id).href='/api/export?mode='+mode+'&worker='+encodeURIComponent($('workerSelect').value)+'&preferred='+encodeURIComponent(data?.selected_worker??-1)});
 $('freeze').onclick=()=>{paused=!paused;$('freeze').textContent=paused?'Продолжить просмотр':'Пауза просмотра';$('freeze').setAttribute('aria-pressed',String(paused));if(data)render(data);if(!paused)refresh()};
@@ -663,7 +772,7 @@ map.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY};map.setPoi
 map.addEventListener('pointermove',e=>{if(drag){pan.x+=e.clientX-drag.x;pan.y+=e.clientY-drag.y;drag={x:e.clientX,y:e.clientY};drawMap();return}if(!geometry||!view)return;const rect=map.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top,{r,ox,oy}=geometry;let found,dist=Infinity;for(const p of view.cells){const dx=x-(ox+1.5*p[1]*r),dy=y-(oy-Math.sqrt(3)*(p[0]+p[1]/2)*r),d=dx*dx+dy*dy;if(d<dist){dist=d;found=p}}const el=$('tileInfo');el.hidden=!found||dist>r*r;if(!el.hidden){const names=['Пустая клетка','Сосна','Пальма','Столица','Башня','Могила','Ферма','Форт'];el.textContent=(found[2]<view.nations.length&&found[2]>=0?'Государство '+(found[2]+1):'Нейтральная земля')+' · '+(found[4]?'Юнит, сила '+found[4]:names[found[3]]||'Объект')}});
 for(const event of ['pointerup','pointercancel','lostpointercapture'])map.addEventListener(event,()=>{drag=null;map.classList.remove('drag')});
 map.addEventListener('pointerleave',()=>{$('tileInfo').hidden=true});
-new ResizeObserver(()=>{drawMap();if(data){charts();renderDiagnostics(data,true)}}).observe($('mapwrap'));
+if(typeof ResizeObserver!=='undefined')new ResizeObserver(()=>{drawMap();if(data){charts();renderDiagnostics(data,true)}}).observe($('mapwrap'));
 window.addEventListener('resize',()=>{drawMap();if(data){charts();renderDiagnostics(data,true)}});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
 
@@ -710,7 +819,7 @@ async function frameTick(){
  if(document.hidden||!playState.playing||!playState.frame||frameBusy)return;
  frameBusy=true;const session=playState.session;
  try{
-  const r=await fetch('/api/play/frame?session='+encodeURIComponent(session),{cache:'no-store',signal:AbortSignal.timeout(3000)});
+  const r=await fetch('/api/play/frame?session='+encodeURIComponent(session),{cache:'no-store',signal:deadlineSignal(3000)});
   if(r.ok&&session===playState.session){const blob=await r.blob();const url=URL.createObjectURL(blob),old=frameURL;frameURL=url;$('gameimage').src=url;if(old)URL.revokeObjectURL(old)}
  }catch(e){}finally{frameBusy=false}
 }

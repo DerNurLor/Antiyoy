@@ -26,7 +26,7 @@ OWNER_FILE=".telegram-owner.json"
 TOKEN_RE=re.compile(r"[0-9]{5,}:[A-Za-z0-9_-]{20,}")
 PHASES={"startup":"Запуск","rollout":"Сбор PPO-партий","optimization":"Обновление PPO","evaluation":"Контрольные матчи","paused":"Пауза","complete":"Цикл завершён"}
 COMMANDS=[
-    ("start","Меню и привязка"),("status","Состояние и прогресс"),("resources","CPU, GPU, RAM, swap"),
+    ("start","Запустить или продолжить обучение"),("menu","Главное меню"),("train","Запустить тренировку"),("status","Состояние и прогресс"),("resources","CPU, GPU, RAM, swap"),
     ("models","Чемпион и лига"),("cycles","Последние циклы"),("human","Твои игры и обучение"),
     ("map","Снимок карты"),("report","Компактный JSON"),("fullreport","Полный архив .json.gz"),
     ("pause","Поставить обучение на паузу"),("resume","Продолжить обучение"),
@@ -38,7 +38,7 @@ MENU={"inline_keyboard":[
     [{"text":"🏆 Модели","callback_data":"models"},{"text":"📈 Циклы","callback_data":"cycles"}],
     [{"text":"🎮 Мой опыт","callback_data":"human"},{"text":"🗺 Карта","callback_data":"map"}],
     [{"text":"📄 JSON","callback_data":"report"},{"text":"📦 Полный архив","callback_data":"fullreport"}],
-    [{"text":"⏸ Пауза","callback_data":"pause"},{"text":"▶ Продолжить","callback_data":"resume"}],
+    [{"text":"⏸ Пауза","callback_data":"pause"},{"text":"▶ Запуск / продолжить","callback_data":"train"}],
     [{"text":"⚙ Ресурсы","callback_data":"settings"},{"text":"🔔 Уведомления","callback_data":"notify"}]]}
 
 class TelegramError(Exception):
@@ -218,13 +218,33 @@ def png_map(live):
     return b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",w,h,8,2,0,0,0))+chunk(b"IDAT",zlib.compress(rows,6))+chunk(b"IEND",b"")
 
 class Bot:
-    def __init__(self,root,token,controller,snapshot,resource_lock,reset=False,api=None,log=print):
+    def __init__(self,root,token,controller,snapshot,resource_lock,reset=False,api=None,log=print,trainer=None):
         self.root=Path(root);self.api=api or TelegramAPI(token);self.ctl=controller;self.snapshot=snapshot
-        self.resource_lock=resource_lock;self.reset=reset;self.log=log
+        self.resource_lock=resource_lock;self.reset=reset;self.log=log;self.trainer=trainer
+        self.connection="connecting";self.username=None;self.last_contact=None;self.last_error=None
         self.done=threading.Event();self.owner=None;self.bot_id=None;self.code=None;self.code_until=0
         self.thread=None;self.last_notify=0;self.previous=None;self.stop_since=None;self.stale_since=None;self.last_pressure=False
-    def start(self):
-        self.thread=threading.Thread(target=self.run,name="antiyoy-telegram",daemon=True);self.thread.start()
+    def start(self,after=None):
+        def target():
+            if after is not None:
+                self.connection="switching"
+                after.join()
+            if self.done.is_set():return
+            self.connection="connecting"
+            if self.reset:
+                try:(self.root/OWNER_FILE).unlink(missing_ok=True)
+                except OSError:
+                    self.connection="error";self.last_error="Не удалось сбросить владельца.";return
+            self.run()
+        self.thread=threading.Thread(target=target,name="antiyoy-telegram",daemon=True);self.thread.start()
+    def public_state(self):
+        return dict(connection=self.connection,username=self.username,paired=self.owner is not None,
+                    pairing_code=self.code if self.code and time.monotonic()<self.code_until else None,
+                    pairing_seconds=max(0,int(self.code_until-time.monotonic())) if self.code else 0,
+                    last_contact=self.last_contact,error=self.last_error)
+    def new_code(self):
+        self.code=secrets.token_urlsafe(16);self.code_until=time.monotonic()+900
+        self.connection="pairing"
     def close(self):
         self.done.set()
         if self.thread:self.thread.join(timeout=1)
@@ -239,10 +259,13 @@ class Bot:
         if chat.get("type")!="private" or type(chat_id) is not int or chat_id<=0 or sender.get("id")!=chat_id:return
         if not self.code or time.monotonic()>self.code_until:return
         text=m.get("text") or ""
+        if text in ("/start","/start@"+str(self.username)):
+            self.api.call("sendMessage",chat_id=chat_id,text="Для первой привязки открой панель Antiyoy на ПК → Подключения и запуск → Telegram. Отправь команду /start с кодом из панели. Код никому больше не передавай.")
+            return
         if isinstance(text,str) and text.startswith("/start ") and hmac.compare_digest(text.split(" ",1)[1].strip().encode(),self.code.encode()):
             owner=dict(bot_id=self.bot_id,chat_id=chat_id,notifications=True);owner_write(self.root,owner)
-            self.owner=owner;self.code=None;self.previous=None
-            self.send("✅ Бот привязан. Доступ есть только у этого аккаунта.",MENU)
+            self.owner=owner;self.code=None;self.previous=None;self.connection="connected"
+            self.send("✅ Бот привязан. Доступ есть только у этого аккаунта. Нажми «Запуск / продолжить» или отправь /start для запуска обучения.",MENU)
             self.log("Telegram: владелец подтверждён.",flush=True)
     def auth(self,chat,sender):
         return bool(self.owner and chat.get("type")=="private" and chat.get("id")==self.owner["chat_id"] and sender.get("id")==self.owner["chat_id"])
@@ -282,7 +305,12 @@ class Bot:
         self.send(f"✅ Настройка сохранена: {key} = {arg}. Фактический лимит зависит от RAM и CPU.",MENU)
     def command(self,cmd,arg):
         try:
-            if cmd in ("start","help"):
+            if cmd in ("start","train","resume") and self.trainer is not None:
+                if self.done.is_set():return
+                # A pairing command never launches a process; later owner-only
+                # /start or the explicit Train button can start/resume.
+                self.send("▶ "+self.trainer.start(),MENU);return
+            if cmd in ("start","menu","help"):
                 self.send("Antiyoy · управление обучением\n"+"\n".join("/"+c+" — "+desc for c,desc in COMMANDS),MENU);return
             if cmd in ("workers","reserve","inference"):self.change_resource(cmd,arg);return
             if cmd=="settings":
@@ -378,16 +406,20 @@ class Bot:
                     # Never execute commands queued before this monitor started.
                     old=self.api.call("getUpdates",offset=-1,timeout=0,limit=1,allowed_updates=["message","callback_query"])
                     offset=old[-1]["update_id"]+1 if old else None
-                    self.bot_id=bot_id
+                    if self.done.is_set():break
+                    self.bot_id=bot_id;self.username=me.get("username");self.last_contact=time.time()
                     self.owner=None if self.reset else owner_read(self.root,self.bot_id)
                     if self.owner:
+                        self.connection="connected"
                         self.log(f"Telegram: @{me.get('username','bot')} подключён.",flush=True)
                     else:
-                        self.code=secrets.token_urlsafe(16);self.code_until=time.monotonic()+900
+                        self.new_code()
                         self.log(f"Telegram: открой @{me.get('username','bot')} и отправь /start {self.code} (код на 15 мин).",flush=True)
                     try:self.api.call("setMyCommands",commands=[dict(command=k,description=v) for k,v in COMMANDS])
                     except TelegramError:pass
+                if not self.owner and (not self.code or time.monotonic()>=self.code_until):self.new_code()
                 updates=self.api.call("getUpdates",offset=offset,timeout=10,limit=20,allowed_updates=["message","callback_query"])
+                self.last_contact=time.time();self.last_error=None;self.connection="connected" if self.owner else "pairing"
                 for u in updates or []:
                     offset=u["update_id"]+1
                     if self.done.is_set():break
@@ -398,10 +430,13 @@ class Bot:
                 self.notify();backoff=2
             except TelegramError as exc:
                 if self.done.is_set():break
+                self.connection="retrying";self.last_error=f"Telegram API: {exc.status or 'ошибка сети'}"
                 if exc.status in (401,403):
+                    self.connection="error"
                     self.log("Telegram: неверный/отозванный токен либо доступ запрещён. Монитор продолжает работу.",flush=True);return
                 if exc.status==409:self.log("Telegram: конфликт polling/webhook. Используй только один экземпляр бота.",flush=True)
                 else:self.log("Telegram: временная ошибка связи; повторяем без остановки обучения.",flush=True)
                 self.done.wait(min(120,max(backoff,exc.retry)));backoff=min(60,backoff*2)
             except (OSError,ValueError,KeyError,TypeError):
+                self.connection="retrying";self.last_error="Временная ошибка данных."
                 self.log("Telegram: временная ошибка данных; монитор продолжает работу.",flush=True);self.done.wait(backoff);backoff=min(60,backoff*2)

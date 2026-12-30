@@ -14,7 +14,9 @@ import human_replay
 import monitor_access
 import gzip
 import os
-import getpass
+from monitor_settings import Settings
+from trainer_control import Trainer
+from telegram_bot import Bot, TOKEN_RE
 import ssl
 import threading
 import shutil
@@ -252,68 +254,120 @@ def observer_query(query):
 def server(root, port, *, lan=False, password=None, tls=None, telegram_token=None, telegram_reset=False):
     root.mkdir(parents=True, exist_ok=True)
     html = (HERE / "training-monitor.html").read_bytes()
-    access=monitor_access.Access(lan,password,secure=tls is not None)
-    if lan and not access.interfaces:
-        raise ValueError("Не найден локальный IPv4-интерфейс. Подключись к LAN/Wi-Fi и проверь команду ip -4 addr.")
+    login_html=(HERE/"monitor-login.html").read_bytes()
+    prefs=Settings(root)
+    if lan or password is not None or telegram_token is not None:
+        d=dict(prefs.value)
+        if lan:d["lan"]=True
+        if password is not None:d["password"]=monitor_access.password_record(password) if password else None
+        if telegram_token is not None:
+            if not TOKEN_RE.fullmatch(telegram_token):raise ValueError("Invalid Telegram token")
+            d.update(telegram_enabled=True,telegram_token=telegram_token)
+        prefs.save(d)
+    access=monitor_access.Access(prefs.value["lan"],secure=tls is not None,record=prefs.value["password"])
     ssl_context=None
     if tls:
         ssl_context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ssl_context.minimum_version=ssl.TLSVersion.TLSv1_2
         ssl_context.load_cert_chain(*tls)
-    ctl = browser_control.Controller(root)
+    ctl=browser_control.Controller(root)
+    trainer=Trainer(root,ctl)
     resource_lock=threading.RLock()
-    bot=None
+    config_lock=threading.RLock()
+    status_lock=threading.Lock()
+    bot=None;previous_bot=None
+    closing=threading.Event()
     def bot_snapshot(observe=False,include_live=False,detailed=False):
-        result=status(root,"auto",observe=observe,detailed=detailed,include_live=include_live)
-        result["play"]=ctl.state()
-        return result
+        if not status_lock.acquire(timeout=3):raise ValueError("Монитор занят сбором статистики. Попробуй позже.")
+        try:
+            result=status(root,"auto",observe=observe,detailed=detailed,include_live=include_live)
+            result["play"]=ctl.state()
+            return result
+        finally:status_lock.release()
+    def configure_bot(reset=False):
+        nonlocal bot,previous_bot
+        with config_lock:
+            if bot:
+                bot.done.set()
+                previous_bot=bot.thread
+                bot=None
+            if prefs.value["telegram_enabled"]:
+                bot=Bot(root,prefs.value["telegram_token"],ctl,bot_snapshot,resource_lock,reset=reset,trainer=trainer)
+                bot.start(after=previous_bot)
+    def refresh_network():
+        while not closing.wait(30):access.refresh_interfaces()
+    def panel_settings(admin):
+        t=trainer.state()
+        if not admin:
+            return dict(admin=False,control_token=ctl.control_token,trainer={k:t[k] for k in ("running","starting","can_start","exit_code")})
+        with config_lock:
+            d=dict(admin=True,control_token=ctl.control_token,trainer=t,
+                   lan=dict(enabled=access.lan,password_enabled=access.record is not None,secure=access.secure,
+                            addresses=[str(i.ip) for i in access.interfaces]),
+                   telegram=dict(enabled=prefs.value["telegram_enabled"],has_token=bool(prefs.value["telegram_token"]),
+                                 **(bot.public_state() if bot else dict(connection="disabled"))),error=prefs.error)
+        return d
     class Handler(BaseHTTPRequestHandler):
-        def authorize(self):
-            peer=self.client_address[0]
-            if not access.allowed(self.headers.get("Host",""),self.headers.get("Origin"),peer,self.server.server_port):
+        def setup(self):
+            super().setup()
+            self.connection.settimeout(15)
+        def admin(self):
+            return access.local_admin(self.headers.get("Host",""),self.client_address[0],self.server.server_port)
+        def admitted(self):
+            if not access.allowed(self.headers.get("Host",""),self.headers.get("Origin"),self.client_address[0],self.server.server_port):
                 self.send_error(403);return False
-            result=access.authenticate(self.headers.get("Authorization"),peer)
-            if result=="ok":return True
-            if result=="limited":
-                self.send_response(429);self.send_header("Retry-After","60")
-            else:
-                self.send_response(401);self.send_header("WWW-Authenticate",'Basic realm="Antiyoy LAN", charset="UTF-8"')
-            self.send_header("Cache-Control","no-store");self.send_header("Content-Length","0");self.end_headers()
-            return False
-
-        def reply_headers(self,size,content_type,code=200,filename=None):
+            return True
+        def authenticated(self):
+            return access.authenticate(self.headers.get("Cookie"),self.headers.get("Host",""),self.client_address[0],self.server.server_port)
+        def authorize(self):
+            if not self.admitted():return False
+            if self.authenticated():return True
+            self.json_reply({"error":"Требуется вход в монитор."},401);return False
+        def reply_headers(self,size,content_type,code=200,filename=None,cookie=None):
             self.send_response(code)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(size))
             if filename:self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            if cookie:self.send_header("Set-Cookie",cookie)
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Referrer-Policy","no-referrer")
-            self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
+            self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
             self.end_headers()
-
-        def reply(self,payload,content_type,code=200):
-            self.reply_headers(len(payload),content_type,code)
+        def reply(self,payload,content_type,code=200,cookie=None):
+            self.reply_headers(len(payload),content_type,code,cookie=cookie)
             try:self.wfile.write(payload)
-            except (BrokenPipeError,ConnectionResetError):pass
-
-        def json_reply(self,data,code=200):
-            self.reply(json.dumps(data,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode(),"application/json; charset=utf-8",code)
-
+            except (BrokenPipeError,ConnectionResetError,TimeoutError):pass
+        def json_reply(self,data,code=200,cookie=None):
+            self.reply(json.dumps(data,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode(),"application/json; charset=utf-8",code,cookie)
         def do_GET(self):
-            if not self.authorize():return
             url=urlsplit(self.path);path=url.path
             if path=="/":
-                self.reply(html,"text/html; charset=utf-8")
+                if self.admitted():self.reply(html if self.authenticated() else login_html,"text/html; charset=utf-8")
+                return
+            if not self.authorize():return
+            if path=="/api/settings":
+                self.json_reply(panel_settings(self.admin()))
+            elif path=="/api/trainer/log":
+                if not self.admin():self.send_error(403);return
+                self.json_reply({"log":trainer.log_tail()})
             elif path=="/api/status":
-                worker,preferred=observer_query(url.query)
-                d=status(root,worker,parse_qs(url.query).get("history_rev",[None])[0],observe=parse_qs(url.query).get("observe",["1"])[0]!="0",preferred=preferred);d["play"]=ctl.state();self.json_reply(d)
+                if not status_lock.acquire(blocking=False):
+                    self.json_reply({"error":"Сбор статистики ещё выполняется. Повторяем запрос."},503);return
+                try:
+                    worker,preferred=observer_query(url.query)
+                    d=status(root,worker,parse_qs(url.query).get("history_rev",[None])[0],observe=parse_qs(url.query).get("observe",["1"])[0]!="0",preferred=preferred)
+                    d["play"]=ctl.state()
+                    self.json_reply(d)
+                except (OSError,ValueError,TypeError,KeyError,AttributeError,RecursionError) as exc:
+                    print("Monitor status error:",type(exc).__name__,flush=True)
+                    self.json_reply({"error":"Ошибка чтения статистики. Настройки доступны; проверь журнал монитора."},500)
+                finally:status_lock.release()
             elif path=="/api/export":
                 worker,preferred=observer_query(url.query)
                 mode=parse_qs(url.query).get("mode",["compact"])[0]
                 if mode not in ("compact","full","full-json"):self.send_error(400);return
-                # One compact export by default; full archive is compressed.
                 with tempfile.SpooledTemporaryFile(max_size=512*1024,mode="w+b") as output:
                     try:
                         snapshot=status(root,worker,observe=False,preferred=preferred,detailed=mode!="compact",include_live=mode!="compact")
@@ -334,18 +388,52 @@ def server(root, port, *, lan=False, password=None, tls=None, telegram_token=Non
                 if frame:self.reply(frame,"image/jpeg")
                 else:self.send_error(404)
             else:self.send_error(404)
-
         def do_POST(self):
-            if not self.authorize():return
-            if self.headers.get("X-Antiyoy-Token")!=ctl.control_token:
-                self.send_error(403);return
+            if not self.admitted():return
+            path=urlsplit(self.path).path
+            if path!="/api/login":
+                if not self.authenticated():self.json_reply({"error":"Требуется вход."},401);return
+                if self.headers.get("X-Antiyoy-Token")!=ctl.control_token:self.send_error(403);return
+                if path.startswith("/api/settings/") and not self.admin():self.send_error(403);return
             try:
                 length=int(self.headers.get("Content-Length","0"))
-                if not 0<=length<=16384 or self.headers.get("Content-Type","").split(";")[0]!="application/json":
+                limit=1024*1024 if path=="/api/login" or path.startswith("/api/settings/") else 16384
+                if not 0<=length<=limit or self.headers.get("Content-Type","").split(";")[0]!="application/json":
                     self.send_error(400);return
-                data=json.loads(self.rfile.read(length) or b"{}")
+                body=self.rfile.read(length)
+                if len(body)!=length:raise ValueError("Неполный запрос")
+                data=json.loads(body or b"{}")
                 if not isinstance(data,dict):raise ValueError("Invalid request")
-                path=urlsplit(self.path).path
+                if path=="/api/login":
+                    if self.admin():self.json_reply({"ok":True});return
+                    result,key=access.login(data.get("password"),self.client_address[0])
+                    if result=="ok":self.json_reply({"ok":True},cookie=access.cookie(key))
+                    elif result=="limited":self.json_reply({"error":"Слишком много попыток. Подожди минуту."},429)
+                    elif result=="disabled":self.json_reply({"ok":True} if self.authenticated() else {"error":"LAN отключена."},200 if self.authenticated() else 403)
+                    else:self.json_reply({"error":"Неверный пароль."},401)
+                    return
+                if path=="/api/settings/lan":
+                    with config_lock:
+                        value=prefs.update_lan(data);access.update(value["lan"],value["password"])
+                    self.json_reply(panel_settings(True));return
+                if path=="/api/settings/telegram":
+                    with config_lock:
+                        old=(prefs.value["telegram_enabled"],prefs.value["telegram_token"])
+                        value=prefs.update_telegram(data)
+                        # Retry even if settings are unchanged and previous attempt failed.
+                        if old!=(value["telegram_enabled"],value["telegram_token"]) or not bot or bot.connection=="error":
+                            configure_bot()
+                    self.json_reply(panel_settings(True));return
+                if path=="/api/settings/telegram-pair":
+                    with config_lock:
+                        if not prefs.value["telegram_enabled"]:raise ValueError("Сначала включи Telegram.")
+                        configure_bot(reset=True)
+                    self.json_reply(panel_settings(True));return
+                if path=="/api/settings/trainer":
+                    trainer.save(data.get("options"))
+                    self.json_reply(panel_settings(True));return
+                if path=="/api/trainer/start":
+                    self.json_reply({"ok":True,"message":trainer.start()});return
                 if path=="/api/profile":profiles.save(root,data.get("profile"))
                 elif path=="/api/resources":
                     with resource_lock:result=resources.save_control(root,data.get("resources"))
@@ -356,23 +444,25 @@ def server(root, port, *, lan=False, password=None, tls=None, telegram_token=Non
                 elif path=="/api/play/input":ctl.input(data.get("events"),data.get("session"))
                 else:self.send_error(404);return
                 self.json_reply({"ok":True})
-            except (ValueError,OSError) as exc:self.json_reply({"error":str(exc)},400)
-        def log_message(self, fmt, *args):
-            pass
+            except (ValueError,OSError) as exc:self.json_reply({"error":str(exc)[:500]},400)
+        def log_message(self, fmt, *args):pass
     class Server(ThreadingHTTPServer):
+        daemon_threads=True
         def server_close(self):
-            if bot:bot.close()
+            closing.set()
+            with config_lock:
+                if bot:bot.done.set()
             ctl.close()
             super().server_close()
     httpd=None
     try:
-        httpd=Server(("0.0.0.0" if lan else "127.0.0.1",port),Handler)
+        # Live LAN toggling needs the same listener. Admission is always checked
+        # first; disabled LAN rejects all non-loopback requests.
+        httpd=Server(("0.0.0.0",port),Handler)
         httpd.lan_interfaces=access.interfaces
         if ssl_context:httpd.socket=ssl_context.wrap_socket(httpd.socket,server_side=True)
-        if telegram_token:
-            from telegram_bot import Bot
-            bot=Bot(root,telegram_token,ctl,bot_snapshot,resource_lock,reset=telegram_reset)
-            bot.start()
+        configure_bot(reset=telegram_reset)
+        threading.Thread(target=refresh_network,name="antiyoy-network-refresh",daemon=True).start()
         return httpd
     except Exception:
         if httpd is not None:httpd.server_close()
@@ -385,31 +475,28 @@ def main():
     parser.add_argument("--data-dir", type=Path, default=Path.home()/".local/share/antiyoy-training")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--open", action="store_true", help="open default browser")
-    parser.add_argument("--lan",action="store_true",help="allow authenticated clients from directly connected private IPv4 networks")
+    parser.add_argument("--lan",action="store_true",help="enable LAN access (settings can also be changed live in the panel)")
     parser.add_argument("--tls-cert",type=Path,help="PEM certificate for HTTPS (optional)")
     parser.add_argument("--tls-key",type=Path,help="PEM private key for HTTPS")
-    parser.add_argument("--telegram",action="store_true",help="enable Telegram bot in this monitor; token from ANTIYOY_TELEGRAM_TOKEN or private prompt")
-    parser.add_argument("--telegram-reset-owner",action="store_true",help="pair a new Telegram owner (requires --telegram)")
+    parser.add_argument("--telegram",action="store_true",help="use ANTIYOY_TELEGRAM_TOKEN if set; otherwise configure Telegram in the panel")
+    parser.add_argument("--telegram-reset-owner",action="store_true",help="reset owner pairing when the saved bot is enabled")
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error("port must be 1024..65535")
     if bool(args.tls_cert)!=bool(args.tls_key):parser.error("Use --tls-cert and --tls-key together")
-    if args.telegram_reset_owner and not args.telegram:parser.error("--telegram-reset-owner requires --telegram")
-    password=None;token=None
-    if args.lan:
-        password=os.environ.get("ANTIYOY_LAN_PASSWORD") or getpass.getpass("Пароль доступа из LAN (минимум 12 символов): ")
-        if len(password)<12:parser.error("LAN password must contain at least 12 characters")
-    if args.telegram:
-        from telegram_bot import TOKEN_RE
-        token=os.environ.get("ANTIYOY_TELEGRAM_TOKEN") or getpass.getpass("Токен Telegram-бота (@BotFather): ")
-        if not TOKEN_RE.fullmatch(token):parser.error("Invalid Telegram bot token")
+    # Legacy flags are optional conveniences; the normal startup never waits
+    # for hidden terminal input. Saved preferences are applied automatically.
+    password=os.environ.get("ANTIYOY_LAN_PASSWORD") if args.lan else None
+    token=os.environ.get("ANTIYOY_TELEGRAM_TOKEN") if args.telegram else None
+    if token and not TOKEN_RE.fullmatch(token):
+        print("Invalid Telegram token in environment; configure a valid token in the panel.",flush=True);token=None
     tls=(args.tls_cert,args.tls_key) if args.tls_cert else None
     with server(args.data_dir.expanduser().resolve(),args.port,lan=args.lan,password=password,tls=tls,telegram_token=token,telegram_reset=args.telegram_reset_owner) as httpd:
         scheme="https" if tls else "http"
         url = f"{scheme}://127.0.0.1:{httpd.server_port}"
         print(f"Antiyoy self-play monitor: {url}\nCtrl+C closes any browser match and resumes training.", flush=True)
         if args.lan:
-            print("LAN: логин antiyoy. Адреса для телефона и других устройств:",flush=True)
+            print("LAN: адреса для телефона и других устройств:",flush=True)
             for iface in httpd.lan_interfaces:print(f"  {scheme}://{iface.ip}:{httpd.server_port}",flush=True)
             if not tls:print("Внимание: HTTP без шифрования, используй только доверенную локальную сеть. Для HTTPS: --tls-cert и --tls-key.",flush=True)
         if args.open:

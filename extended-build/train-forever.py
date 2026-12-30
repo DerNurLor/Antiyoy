@@ -500,6 +500,10 @@ def train(args):
             raise SystemExit("Install xorg-server-xvfb, or use --display with a graphical session.")
         if not (REPO / "assets/splash.png").is_file():
             raise SystemExit("Full Antiyoy repository is required.")
+        # Save only validated runtime options for safe subsequent panel/bot resume.
+        from trainer_control import record_launch
+        try:record_launch(root,args)
+        except (OSError,ValueError) as exc:print("Could not save monitor launch options:",exc,flush=True)
         print(f"Training directory: {root}\nChampion: {root/'champion.bin'}\nCtrl+C stops safely. Cycles: {'unlimited' if args.cycles == 0 else args.cycles}", flush=True)
         completed = 0
         while args.cycles == 0 or completed < args.cycles:
