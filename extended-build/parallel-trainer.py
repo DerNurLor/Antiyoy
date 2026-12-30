@@ -22,6 +22,7 @@ import resource_plan as resources
 import native_bootstrap
 import human_replay
 import checkpoint_commit
+import fixed_evaluation
 from monitor_metrics import CycleMetrics, CPUUsage, system_memory
 
 def save(path, data):
@@ -292,6 +293,7 @@ class Coordinator:
         self.learning_metrics=[]
         self.training_scenarios=collections.Counter();self.training_opponents=collections.Counter();self.training_curriculum=collections.Counter()
         self.eval_history=[]
+        self.fixed_cache=None;self.fixed_fresh=0;self.fixed_reused=0
         self.opt_cls=Optimizer;self.digest=digest
 
     def admission_limit(self,evaluation=False):
@@ -481,7 +483,8 @@ class Coordinator:
              available_ram_mib=memory.get('ram_available_mib'),ram_reserve_mib=self.guard.reserve,hardware=dict(memory,**cpu,disk_free_mib=round(disk.free/1048576),memory_pressure=self.pressure),resource_control=self.resource_status(),
              rollout_target=self.rollout_target,rollout_collected=self.rollout_collected,rollout_mib=round(self.rollout_bytes/1048576,1),rollout_max_mib=self.args.rollout_max_mib,last_packet_mib=self.last_packet_mib,rollout_packets=len(self.rollout_packets),optimized_samples=self.optimized_samples,
              optimization_target=self.optimization_target,optimization_samples=self.optimization_samples,optimization_steps=self.optimization_steps,optimization_samples_per_second=opt_rate,
-             eval_stage=self.eval_stage,eval_target=self.eval_target,eval_collected=self.eval_collected,eval_groups=self.eval_groups,worker_stall_seconds=self.args.worker_stall_seconds,worker_restarts=self.retired_restarts+sum(w.restarts for w in self.workers),
+             eval_stage=self.eval_stage,eval_target=self.eval_target,eval_collected=self.eval_collected,eval_groups=self.eval_groups,
+             fixed_evaluation_cache=dict(enabled=self.fixed_cache is not None,fresh=self.fixed_fresh,reused=self.fixed_reused),worker_stall_seconds=self.args.worker_stall_seconds,worker_restarts=self.retired_restarts+sum(w.restarts for w in self.workers),
              tf32=self.args.tf32 and self.device=="cuda",gpu=gpu,minibatch=self.args.minibatch,epochs=self.args.epochs,amp=self.args.amp and self.device=="cuda",
              loss=self.last_loss,inference=self.inference.stats() if self.inference else {"mode":"local"},architecture=self.architecture,kl=opt.last_kl if opt else None,clip_fraction=opt.last_clip if opt else None,ppo_epochs=opt.last_epochs if opt else 0,optimizer_restored=self.optimizer_restored,policy_version=self.policy_version,prefetch_pending=len(self.prefetch_indices),
              prefetch_used=self.prefetch_used,prefetch_replayed=self.prefetch_replayed,human_learning=self.human_learning,
@@ -532,6 +535,16 @@ class Coordinator:
             raise RuntimeError("Gradle Java toolchain executable is missing: "+java)
         native_dir=native_bootstrap.prepare(cp,self.run/"native-lwjgl")
         print(f"Worker JDK: {java}; LWJGL: {native_dir or 'platform loader'}",flush=True)
+        if self.args.fixed_cache:
+            try:
+                effective_suite=benchmark.suite_id(int(os.environ.get("NEURAL_BENCHMARK_GAMES","48")),
+                                                     int(os.environ.get("NEURAL_BENCHMARK_ROUNDS","120")))
+                if effective_suite!=self.config["benchmark_id"]:raise ValueError("Fixed benchmark environment mismatch")
+                fingerprint=fixed_evaluation.runtime_fingerprint(cp,java,REPO/"assets",HERE,self.device,self.args)
+                self.fixed_cache=fixed_evaluation.Cache(self.root,fingerprint)
+                print("FIXED EVALUATION CACHE",fingerprint[:12],flush=True)
+            except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
+                print("Fixed evaluation cache unavailable; all matches will be played:",exc,file=sys.stderr,flush=True)
         env=os.environ.copy()
         env.pop("NEURAL_INFERENCE_SOCKET",None)
         if self.args.inference=="batched":
@@ -806,17 +819,38 @@ class Coordinator:
         if not tasks:return []
         self.set_phase("evaluation")
         tasks=[(stage,count,actor,frozen or self.frozen) for stage,count,actor,frozen in tasks]
-        model_ids={}
-        for path in dict.fromkeys(p for t in tasks for p in t[2:]):
-            sha=self.digest(path);model_ids[path]=sha
-            if self.inference:self.inference.register(path,sha)
+        model_ids={path:self.digest(path) for path in dict.fromkeys(p for t in tasks for p in t[2:])}
         self.eval_stage=tasks[0][0] if len(tasks)==1 else None
         self.eval_target=sum(t[1] for t in tasks);self.eval_collected=0
-        self.eval_groups=[dict(id=i,stage=stage,target=count,collected=0,sha256=model_ids[actor])
+        self.eval_groups=[dict(id=i,stage=stage,target=count,collected=0,reused=0,sha256=model_ids[actor])
                           for i,(stage,count,actor,_) in enumerate(tasks)]
         results=[{} for _ in tasks];partials={}
-        pending=collections.deque(sorted(((i,k) for i,t in enumerate(tasks) for k in range(t[1])),
+        # Only the historical fixed suite may skip already measured matches.
+        # Fresh held-out games and direct duels are never taken from this cache.
+        cache=getattr(self,"fixed_cache",None)
+        suite=getattr(self,"config",{}).get("benchmark_id")
+        series=[];shared={};sources=[set() for _ in tasks]
+        for group,(stage,count,actor,_) in enumerate(tasks):
+            sha=model_ids[actor]
+            key=(sha,count)
+            entry=None
+            if cache and fixed_evaluation.eligible(stage,count,suite):
+                if key not in shared:shared[key]=cache.series(stage,count,suite,sha)
+                entry=shared[key]
+            series.append(entry)
+            if entry:
+                for index,item in entry.rows.items():
+                    results[group][index]=item["row"]
+                    sources[group].add(item["run"])
+                reused=len(results[group])
+                self.eval_groups[group]["collected"]=self.eval_groups[group]["reused"]=reused
+                self.eval_collected+=reused;self.fixed_reused+=reused
+        pending=collections.deque(sorted(((i,k) for i,t in enumerate(tasks) for k in range(t[1]) if k not in results[i]),
             key=lambda item:(-self.evaluation_cost(tasks[item[0]][0],item[1]),item[0],item[1])))
+        if self.inference:
+            # Cache-only groups require no GPU model allocation.
+            for path in dict.fromkeys(p for i in sorted({i for i,_ in pending}) for p in tasks[i][2:]):
+                self.inference.register(path,model_ids[path])
         # Rollout autotuning is not necessarily optimal for evaluation. Use all already
         # allocated workers here, still obeying the RAM admission guard.
         def persist(group):
@@ -824,13 +858,16 @@ class Coordinator:
             rows=[r for _,r in sorted(results[group].items())]
             if not rows:return
             partial=dict(stage=stage,ppo_games=self.games,sha256=model_ids[actor],target=count,
-                          collected=len(rows),complete=len(rows)==count,metrics=merge_metrics([r["metrics"] for r in rows]),
+                          collected=len(rows),complete=len(rows)==count,reused=self.eval_groups[group]["reused"],
+                          source_runs=sorted(sources[group]),metrics=merge_metrics([r["metrics"] for r in rows]),
                           scenarios=scenario_metrics(rows))
             partials[group]=partial
             save(self.run/"evaluation-current.json",partial)
             # Multiple concurrent stages (even different actors of the same stage)
             # retain independent partial metrics in the export.
-            save(self.run/"evaluation-batches.json",dict(groups=[dict(g,**{"metrics":partials[g["id"]]["metrics"],"scenarios":partials[g["id"]]["scenarios"]}) if g["id"] in partials else dict(g) for g in self.eval_groups]))
+            save(self.run/"evaluation-batches.json",dict(groups=[dict(g,**{k:partials[g["id"]][k] for k in ("metrics","scenarios","source_runs")}) if g["id"] in partials else dict(g) for g in self.eval_groups]))
+        for group,rows in enumerate(results):
+            if rows:persist(group)
         self.telemetry(True)
         while pending or any(w.job is not None for w in self.workers):
             self.pause_if_needed();now=time.monotonic()
@@ -845,6 +882,10 @@ class Coordinator:
                         raise ValueError("Duplicate or unknown evaluation result")
                     if result["stage"]!=tasks[group][0] or result["policy_version"]!=self.policy_version or result["metrics"]["matches"]!=1:
                         raise ValueError("Evaluation identity mismatch")
+                    if fixed_evaluation.eligible(tasks[group][0],tasks[group][1],suite):
+                        self.fixed_fresh+=1
+                    if series[group]:
+                        series[group].store(result,self.run.name)
                     results[group][index]=result;self.n_results+=1;self.completed_evals+=1;self.eval_collected+=1
                     self.eval_groups[group]["collected"]+=1;self.metrics.result(result["stage"])
                     for k in ("decisions","spatial_decisions","executed_actions","invalid_actions","neural_end_turns","safety_stops"):
@@ -864,7 +905,8 @@ class Coordinator:
             if len(results[group])!=count:raise ValueError("Incomplete evaluation")
             rows=[r for _,r in sorted(results[group].items())]
             m=merge_metrics([r["metrics"] for r in rows]);m["scenarios"]=scenario_metrics(rows)
-            self.eval_history.append(dict(stage=stage,ppo_games=self.games,sha256=model_ids[actor],metrics=m));output.append(m)
+            self.eval_history.append(dict(stage=stage,ppo_games=self.games,sha256=model_ids[actor],
+                 reused=self.eval_groups[group]["reused"],source_runs=sorted(sources[group]),metrics=m));output.append(m)
         save(self.run/"evaluations.json",{"rows":self.eval_history})
         self.telemetry(True)
         return output
@@ -975,7 +1017,8 @@ class Coordinator:
             selected_after_ppo_games=selected_at,selected_distance_from_imitation=distance,validation=validations,
             heldout_trained=heldout,heldout_random=random,heldout_imitation=ref,heldout_reference=ref,head_to_head=duel,
             benchmark_id=suite,fixed_candidate=fixed_c,fixed_reference=fixed_r,fixed_archive=archives,
-            evaluation_plan=dict(validation_screen_games=validation_games,validation_requested=self.settings["validation"],random_baseline_evaluated=random_baseline,random_baseline_skipped_matches=0 if random_baseline else test),
+            evaluation_plan=dict(validation_screen_games=validation_games,validation_requested=self.settings["validation"],random_baseline_evaluated=random_baseline,random_baseline_skipped_matches=0 if random_baseline else test,
+                fixed_cache_enabled=self.fixed_cache is not None,fixed_reused_matches=self.fixed_reused,fixed_fresh_matches=self.fixed_fresh),
             seed_override=self.config["seed"],round_limit=self.settings["rounds"],large_maps=self.config["large_maps"])
         report["human_learning"]=self.human_learning
         report["human_replay_schedule"]=self.human_schedule
@@ -1023,6 +1066,7 @@ def main():
     parser.add_argument("--minibatch",type=int,default=512)
     parser.add_argument("--epochs",type=int,default=2)
     parser.add_argument("--inference",choices=("local","batched"),default="local")
+    parser.add_argument("--fixed-cache",action=argparse.BooleanOptionalAction,default=True,help="reuse verified fixed-suite matches; fresh held-out and duels are unchanged")
     parser.add_argument("--inference-batch",type=int,default=0)
     parser.add_argument("--inference-wait-ms",type=float,default=.35)
     parser.add_argument("--tf32",action="store_true")

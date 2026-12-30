@@ -32,7 +32,12 @@ with (root/'.lock').open('w') as f:
         except ValueError:pass
         else:raise AssertionError("Missing state allowed to initialize")
         for n in ("state.json","champion.bin","working-policy.bin"):(root/n).write_text("{}")
-        t.save("--backend cuda --workers 2 --minibatch 2048 --rollout-games 64 --league --tf32")
+        old=tc.parse_options("--backend cuda --workers 2 --minibatch 2048 --rollout-games 64 --league --tf32")
+        old.pop("fixed_cache")
+        (root/tc.RECIPE).write_text(json.dumps(old))
+        migrated,source=tc.previous_options(root)
+        assert source=="saved" and migrated==dict(old,fixed_cache=True)
+        t.save("--backend cuda --workers 2 --minibatch 2048 --rollout-games 64 --league --tf32 --no-fixed-cache")
         try:t.save("--data-dir /tmp/other --fresh-model")
         except ValueError:pass
         else:raise AssertionError("Unsafe options accepted")
@@ -50,9 +55,9 @@ with (root/'.lock').open('w') as f:
             while not (root/"argv.json").exists() and time.monotonic()<deadline:time.sleep(.02)
             args=json.loads((root/"argv.json").read_text())
             assert args[:2]==["--data-dir",str(root)] and "--fresh-model" not in args and "--league" in args
-            assert args[args.index("--minibatch")+1]=="2048"
+            assert args[args.index("--minibatch")+1]=="2048" and "--no-fixed-cache" in args
             assert t.state()["running"]
             original.wait(timeout=5);assert t.state()["exit_code"]==0 and "TRAINER STARTED" in t.log_tail()
-        assert tc.Trainer(root,ctl).options["minibatch"]==2048
+        assert tc.Trainer(root,ctl).options["minibatch"]==2048 and not tc.Trainer(root,ctl).options["fixed_cache"]
     print("REAL DETACHED TRAINER PROCESS / OWNER START / SAFE ARGUMENTS PASS")
 if __name__=="__main__":test_start()

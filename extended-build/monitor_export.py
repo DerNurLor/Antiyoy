@@ -91,7 +91,7 @@ def metric(d,scenarios=True):
     return out
 
 def evaluation_row(d,scenarios=True):
-    out=select(d,("stage","ppo_games","sha256","target","collected","complete","group","id","matches","actor_sha256"))
+    out=select(d,("stage","ppo_games","sha256","target","collected","complete","group","id","matches","actor_sha256","reused","source_runs"))
     if "metrics" in d:out["metrics"]=metric(d["metrics"],scenarios)
     if scenarios and isinstance(d.get("scenarios"),list):
         out["scenarios"]=[select(x,SCENARIO_KEYS) for x in d["scenarios"][:128]]

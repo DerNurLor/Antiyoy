@@ -151,6 +151,8 @@ def status_text(d):
         if type(seconds) in (int,float) and seconds>0 and type(cfg.get("games")) is int:
             lines.append("Ориентировочно до конца (по эффективной скорости): "+duration(max(0,cfg["games"]-prog.get("ppo_games",0))/seconds*3600))
     if p.get("phase")=="evaluation":lines.append("Контроль: "+fmt_counts(p.get("eval_collected"),p.get("eval_target")))
+    cached=p.get("fixed_evaluation_cache") or {}
+    if cached.get("reused"):lines.append("Фиксированные проверки: "+str(cached.get("fresh",0))+" сыграно, "+str(cached["reused"])+" из архива")
     if p.get("phase")=="rollout":lines.append("Пакет: "+fmt_counts(p.get("rollout_collected"),p.get("rollout_target")))
     if p.get("phase")=="optimization":lines.append("PPO: "+fmt_counts(p.get("optimization_samples"),p.get("optimization_target")))
     lines.extend(["Чемпион: "+short_hash(s.get("champion_sha256")),

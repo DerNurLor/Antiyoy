@@ -148,6 +148,15 @@ def integration(root,seed):
                 tele=json.loads((run/"parallel.json").read_text());assert tele["telemetry_version"]==2 and tele["phase"]=="complete" and tele["rollout_mib"]==0
                 assert tele["performance"]["collected_ppo_games"]==8
                 assert r["fixed_candidate"]["matches"]==8 and r["fixed_reference"]["matches"]==8
+                plan=r["evaluation_plan"]
+                assert plan["fixed_cache_enabled"]
+                assert plan["fixed_fresh_matches"]+plan["fixed_reused_matches"]==16
+                # Whether the first candidate is promoted or not, the second
+                # incumbent's exact fixed series has already been measured.
+                assert plan["fixed_reused_matches"]>=(8 if i else 0),plan
+                assert (plan["fixed_reused_matches"]==0)==(i==0),plan
+                measured=json.loads((run/"evaluations.json").read_text())["rows"]
+                assert perf["eval_completed"]+plan["fixed_reused_matches"]==sum(x["metrics"]["matches"] for x in measured)
                 assert sum(x["matches"] for x in r["fixed_candidate"]["scenarios"])==8
                 assert r["ppo_metrics"] and 0<=r["ppo_metrics"][-1]["entropy"]<=1
                 assert (run/"validation.json").is_file() and (run/"evaluations.json").is_file()

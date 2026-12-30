@@ -25,10 +25,10 @@ CHOICES={"backend":("java","auto","cuda","cpu"),"resource_mode":("balanced","int
 INTS={"workers":(0,16),"auto_worker_cap":(0,16),"ram_reserve_mib":(512,16384),"minibatch":(32,16384),"epochs":(1,10),
       "rollout_games":(4,64),"rollout_max_mib":(128,32768),"inference_batch":(0,64),"worker_stall_seconds":(0,3600),
       "shortlist":(1,4),"league_games":(4,48),"nice":(0,19),"benchmark_games":(8,256),"benchmark_rounds":(1,600)}
-BOOLS=("league","tf32","amp","display","async_rollout")
+BOOLS=("league","tf32","amp","display","async_rollout","fixed_cache")
 DEFAULTS=dict(backend="auto",workers=0,worker_heap="768m",worker_stall_seconds=300,async_rollout=True,rollout_games=8,
               rollout_max_mib=4096,resource_mode="balanced",auto_worker_cap=0,ram_reserve_mib=1536,minibatch=512,epochs=2,
-              league=False,shortlist=3,league_games=8,inference="batched",inference_batch=0,inference_wait_ms=.35,
+              league=False,shortlist=3,league_games=8,inference="batched",fixed_cache=True,inference_batch=0,inference_wait_ms=.35,
               tf32=False,amp=False,nice=10,display=False,benchmark_games=48,benchmark_rounds=120)
 def read_json(path,default=None):
     try:
@@ -67,7 +67,7 @@ def argv(d):
     for k,v in d.items():
         name="--"+k.replace("_","-")
         if k in BOOLS:
-            if k=="async_rollout":out.append(name if v else "--no-async-rollout")
+            if k in ("async_rollout","fixed_cache"):out.append(name if v else "--no-"+k.replace("_","-"))
             elif v:out.append(name)
         else:out.extend((name,str(v)))
     return out
@@ -94,6 +94,10 @@ def record_launch(root,args):
 def previous_options(root):
     saved=read_json(root/RECIPE)
     if saved is not None:
+        # Only migrate the known previous recipe schema; retain the user's
+        # exact validated launch flags instead of discarding them.
+        if isinstance(saved,dict) and set(saved)==set(DEFAULTS)-{"fixed_cache"}:
+            saved=dict(saved,fixed_cache=DEFAULTS["fixed_cache"])
         try:return validate(saved),"saved"
         except (ValueError,TypeError):pass
     d=dict(DEFAULTS);state=read_json(root/"state.json",{}) or {}

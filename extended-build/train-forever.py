@@ -556,7 +556,7 @@ def train(args):
                 "league":league_config,"benchmark_id":suite,"benchmark_archive":archives,"experiment":experiment,"experiment_focus":focus,
                 "human_ppo_offset":state["ppo_games"],
                 "human_replay_schedule":human_replay.schedule_for(state,dict(league=league_config,experiment=experiment,experiment_focus=focus)),
-                "architecture":formats.details(run/"start-policy.bin"),"backend":args.backend,"workers":args.workers,"minibatch":args.minibatch,"epochs":args.epochs,"worker_heap":args.worker_heap,"worker_stall_seconds":args.worker_stall_seconds,"rollout_games":args.rollout_games,"async_rollout":args.async_rollout,"rollout_max_mib":args.rollout_max_mib,"resource_mode":args.resource_mode,"auto_worker_cap":args.auto_worker_cap,"ram_reserve_mib":args.ram_reserve_mib,"inference_batch":args.inference_batch,"inference_wait_ms":args.inference_wait_ms,"tf32":args.tf32})
+                "architecture":formats.details(run/"start-policy.bin"),"backend":args.backend,"workers":args.workers,"minibatch":args.minibatch,"epochs":args.epochs,"worker_heap":args.worker_heap,"worker_stall_seconds":args.worker_stall_seconds,"rollout_games":args.rollout_games,"async_rollout":args.async_rollout,"rollout_max_mib":args.rollout_max_mib,"resource_mode":args.resource_mode,"auto_worker_cap":args.auto_worker_cap,"ram_reserve_mib":args.ram_reserve_mib,"inference":args.inference,"inference_batch":args.inference_batch,"inference_wait_ms":args.inference_wait_ms,"fixed_cache":args.fixed_cache,"tf32":args.tf32})
             state["active"] = name
             save_json(statefile, state)
             env = os.environ.copy()
@@ -580,6 +580,7 @@ def train(args):
                      "--rollout-max-mib",str(args.rollout_max_mib),"--inference-batch",str(args.inference_batch),"--inference-wait-ms",str(args.inference_wait_ms),
                      "--minibatch",str(args.minibatch),"--epochs",str(args.epochs),"--gradle",args.gradle,"--max-minutes",str(args.max_minutes)]
                 if not args.async_rollout:cmd.append("--no-async-rollout")
+                if not args.fixed_cache:cmd.append("--no-fixed-cache")
                 if args.amp:cmd.append("--amp")
                 if args.tf32:cmd.append("--tf32")
             if not args.display:
@@ -638,6 +639,7 @@ def main():
     parser.add_argument("--shortlist",type=int,default=3,help="number of validation checkpoints for fixed evaluation")
     parser.add_argument("--league-games",type=int,default=8,help="paired league games per opponent")
     parser.add_argument("--inference",choices=("local","batched"),default="local",help="batched worker inference on PyTorch device (experimental)")
+    parser.add_argument("--fixed-cache",action=argparse.BooleanOptionalAction,default=True,help="reuse verified fixed-suite matches (PyTorch only); --no-fixed-cache plays each one again")
     parser.add_argument("--inference-batch",type=int,default=0,help="maximum batched requests, 0=number of workers")
     parser.add_argument("--inference-wait-ms",type=float,default=.35,help="maximum time collecting extra inference requests")
     parser.add_argument("--tf32",action="store_true",help="opt-in fast FP32 matrix multiplication on Ampere or newer CUDA")

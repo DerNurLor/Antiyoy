@@ -710,7 +710,7 @@ function renderParallel(d){
  set('parallelRate',legacy?'Средняя за цикл: '+num(p.games_per_hour)+' партий/ч':'Сбор (PPO и разогрев): '+num(f.recent_rollout_games_per_hour)+' /ч (окно '+dur(f.rollout_window_seconds)+')');
  set('parallelSamples',legacy?num(p.samples_per_second)+' примеров PPO/с (средняя)':'Сбор примеров: '+num(f.recent_rollout_samples_per_second)+' /с');
  set('parallelEffective',legacy?'':'PPO за время всего цикла: '+num(f.effective_games_per_hour)+' партий/ч');
- set('parallelCollected',legacy?'':'Собрано PPO: '+num(f.collected_ppo_games)+' · сохранено: '+num(p.games)+' · разогрев: '+num(f.collected_warmup_games)+' · проверок: '+num(f.eval_completed));
+ set('parallelCollected',legacy?'':'Собрано PPO: '+num(f.collected_ppo_games)+' · сохранено: '+num(p.games)+' · разогрев: '+num(f.collected_warmup_games)+' · проверок: '+num(f.eval_completed)+(p.fixed_evaluation_cache?.reused?' · из архива: '+num(p.fixed_evaluation_cache.reused):''));
  set('parallelTiming',legacy?'':'Время цикла: '+dur(f.active_seconds)+' · сбор '+dur(f.phase_durations?.rollout??0)+' · PPO '+dur(f.phase_durations?.optimization??0)+' · проверки '+dur(f.phase_durations?.evaluation??0)+' · пауза '+dur(f.phase_durations?.paused??0));
  set('parallelRam','Доступно RAM: '+num(hw.ram_available_mib??p.available_ram_mib)+(hw.ram_total_mib?' / '+num(hw.ram_total_mib):'')+' МиБ'+(p.memory_limit<p.target_workers?' · ограничение RAM: '+num(p.memory_limit):''));
  set('parallelCPU',hw.cpu_percent!=null?'CPU системы: '+loadPct(hw.cpu_percent)+(hw.cpu_training_percent!=null?' · обучение '+loadPct(hw.cpu_training_percent):'')+(!fresh?' · снимок':''):'');set('parallelSwap',hw.swap_total_mib!=null?'Swap: '+num(hw.swap_used_mib)+' / '+num(hw.swap_total_mib)+' МиБ':'');set('parallelFreeDisk',hw.disk_free_mib!=null?'Свободно на диске: '+num(Math.round(hw.disk_free_mib/1024*10)/10)+' ГиБ':'');
@@ -735,12 +735,12 @@ function renderParallel(d){
  set('parallelWork',label);bar('parbar',total?100*cur/total:0);set('parallelAge',Number.isFinite(d.parallel_age_ms)?'Телеметрия: '+dur(Math.max(0,d.parallel_age_ms/1000))+' назад':'Телеметрия ещё не получена');
  const checking=fresh&&p.phase==='evaluation',count=p.eval_collected??0,target=p.eval_target??0;
  set('evalProgress',checking?num(count)+' / '+num(target):'—');bar('evalbar',checking&&target?100*count/target:0);
- set('evalHint',checking?(p.eval_groups?.length>1?'Параллельные проверки':stages[p.eval_stage]||'Контрольная проверка'):'Пройдено в цикле: '+num(p.evaluation_games??0));
+ set('evalHint',checking?(p.eval_groups?.length>1?'Параллельные проверки':stages[p.eval_stage]||'Контрольная проверка'):'Сыграно в цикле: '+num(p.evaluation_games??0)+(p.fixed_evaluation_cache?.reused?' · проверено по архиву: '+num(p.fixed_evaluation_cache.reused):''));
  const groups=$('evalGroups'),rows=checking?p.eval_groups||[]:[];
  groups.hidden=rows.length<2;const groupKey=JSON.stringify(rows);
  if(groupKey!==evalDrawKey){evalDrawKey=groupKey;groups.replaceChildren();
  if(rows.length>1)for(const g of rows){
-   const el=document.createElement('div');el.className='eval-group';const head=document.createElement('div'),label=document.createElement('span'),count=document.createElement('b');label.textContent=(stages[g.stage]||'Проверка')+(rows.filter(x=>x.stage===g.stage).length>1?' · '+(g.sha256||'').slice(0,6):'');count.textContent=num(g.collected)+' / '+num(g.target);head.append(label,count);
+   const el=document.createElement('div');el.className='eval-group';const head=document.createElement('div'),label=document.createElement('span'),count=document.createElement('b');label.textContent=(stages[g.stage]||'Проверка')+(rows.filter(x=>x.stage===g.stage).length>1?' · '+(g.sha256||'').slice(0,6):'');count.textContent=num(g.collected)+' / '+num(g.target)+(g.reused?' · архив '+num(g.reused):'');head.append(label,count);
    const track=document.createElement('div');track.className='progress';const fill=document.createElement('div');fill.style.width=(g.target?Math.min(100,100*g.collected/g.target):0)+'%';track.append(fill);el.append(head,track);groups.append(el);
  }}
  set('recoveryInfo',p.worker_stall_seconds==null?'Watchdog: старый тренер':p.worker_stall_seconds?'Watchdog: '+dur(p.worker_stall_seconds)+' без прогресса; повторов '+num(p.worker_restarts??0):'Watchdog: тайм-аут отключён');
@@ -769,7 +769,7 @@ function render(d){
  const parallel=!!par.backend,currentGames=active?(parallel?(p.ppo_games||0):Math.max(p.ppo_games||0,v?.ppo_games||0)):0,currentSamples=active?(parallel?(p.ppo_samples||0):Math.max(p.ppo_samples||0,v?.ppo_samples||0)):0;
  set('games',num((s.ppo_games||0)+currentGames));set('gamesdetail',active?(d.running?'В текущем цикле (сохранено): ':'Ожидает восстановления: ')+num(currentGames)+(Number.isFinite(par.performance?.collected_ppo_games)?' · собрано '+num(par.performance.collected_ppo_games):''):'За всё время');
  set('samples',num((s.ppo_samples||0)+currentSamples));set('samplesdetail',active?'В текущем цикле: '+num(currentSamples):'Сохранённые обновления');
- set('evalGames',num(par.evaluation_games));set('evalGamesDetail',active?'Завершено в текущем цикле':'Последний цикл');set('cycles',num(s.completed_cycles||0));set('accepted','Принято (последние '+d.history.length+'): '+d.history.filter(x=>x.promoted).length);
+ set('evalGames',num(par.evaluation_games));set('evalGamesDetail',(active?'Сыграно в текущем цикле':'Сыграно в последнем цикле')+(par.fixed_evaluation_cache?.reused?' · ещё '+num(par.fixed_evaluation_cache.reused)+' из архива':''));set('cycles',num(s.completed_cycles||0));set('accepted','Принято (последние '+d.history.length+'): '+d.history.filter(x=>x.promoted).length);
  const loss=parallel?par.loss:v?.loss;set('loss','Потери политики: '+(Number.isFinite(loss)?loss.toFixed(4):'—'));set('lossdetail','Средние потери политики последнего PPO, не оценка силы');
  set('champion','Лучшая модель: '+(s.champion_sha256?s.champion_sha256.slice(0,12)+'…':'—'));set('lastupdate','Обновлено: '+time(d.now_ms));
  if(!paused){
