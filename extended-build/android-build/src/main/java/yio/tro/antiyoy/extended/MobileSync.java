@@ -7,6 +7,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+import org.json.JSONObject;
 import java.io.*;
 import java.net.*;
 import java.security.SecureRandom;
@@ -31,6 +32,13 @@ final class MobileSync {
     private final ScheduledExecutorService executor=Executors.newSingleThreadScheduledExecutor();
     private final java.util.concurrent.atomic.AtomicBoolean queued=new java.util.concurrent.atomic.AtomicBoolean();
     private volatile String status="Не подключено";
+    // Only the single synchronization executor accesses this map.
+    private final Map<String,Long> retryAfter=new HashMap<>();
+    private static final long REJECT_RETRY_MS=10*60*1000L;
+    private static final int MAX_REPLAYS_PER_SYNC=8;
+    private static final class UploadResult{
+        int sent,rejected;
+    }
     private static final String[] FILES={"human-result.json","human-family.bin","human-spatial.bin"};
     MobileSync(AndroidLauncher a,File model){
         activity=a;this.model=model;prefs=a.getSharedPreferences("training_pc",0);
@@ -93,11 +101,19 @@ final class MobileSync {
         if(key.isEmpty())return;
         try{
             // Send committed experience first even while the latest checkpoint is unavailable.
-            int sent=upload(address,key);
+            UploadResult result=upload(address,key,manual);
+            if(!connectionMatches(address,key))return;
             download(address,key);
-            status="Подключено"+(sent>0?" · отправлено партий: "+sent:"")+" · модель актуальна для новой игры";
+            if(!connectionMatches(address,key))return;
+            status="Подключено"+(result.sent>0?" · отправлено партий: "+result.sent:"")+" · модель актуальна для новой игры"
+                +(result.rejected>0?" · отклонено ПК, сохранено для повторной отправки: "+result.rejected:"");
             if(manual)toast(status);
-        }catch(Exception e){status="Нет синхронизации: "+e.getMessage()+". Повтор автоматически.";if(manual)toast(status);}
+        }catch(Exception e){
+            if(connectionMatches(address,key)){status="Нет синхронизации: "+e.getMessage()+". Повтор автоматически.";if(manual)toast(status);}
+        }
+    }
+    private boolean connectionMatches(String address,String key){
+        return address.equals(prefs.getString("url",""))&&key.equals(prefs.getString("token",""));
     }
     private void download(String address,String key)throws Exception{
         HttpURLConnection c=connect(address,"/api/mobile/model",key);
@@ -124,7 +140,7 @@ final class MobileSync {
             if(!expected.contentEquals(hash)||!NeuralPolicy.supportsSize(tmp.length()))throw new IOException("Модель повреждена");
             try(InputStream in=new FileInputStream(tmp)){NeuralPolicy.read(in);}
             // If user changed connections while the transfer ran, keep their selection.
-            if(!address.equals(prefs.getString("url",""))||!key.equals(prefs.getString("token","")))return;
+            if(!connectionMatches(address,key))return;
             synchronized(activity){
                 if(!tmp.renameTo(model))throw new IOException("Не удалось заменить модель");
                 prefs.edit().putString("synced:"+address,expected).putString("installed",expected).putBoolean("known:"+address+":"+expected,true).commit();
@@ -132,11 +148,19 @@ final class MobileSync {
             }
         }finally{c.disconnect();if(tmp!=null)tmp.delete();}
     }
-    private int upload(String address,String key)throws Exception{
-        File[] dirs=outbox(address).listFiles();if(dirs==null)return 0;int sent=0;
-        Arrays.sort(dirs,Comparator.comparingLong(File::lastModified));
+    private UploadResult upload(String address,String key,boolean manual)throws Exception{
+        UploadResult result=new UploadResult();
+        File[] dirs=outbox(address).listFiles();if(dirs==null)return result;
+        int attempted=0;long now=android.os.SystemClock.elapsedRealtime();
+        for(Iterator<Map.Entry<String,Long>> it=retryAfter.entrySet().iterator();it.hasNext();)if(it.next().getValue()<=now)it.remove();
+        Arrays.sort(dirs,(a,b)->Long.compare(a.lastModified(),b.lastModified()));
         for(File dir:dirs){
             if(!dir.getName().matches("[a-f0-9]{20}")||!new File(dir,FILES[0]).isFile())continue;
+            if(!connectionMatches(address,key))break;
+            String retryKey=address+"/"+dir.getName();
+            if(!manual&&retryAfter.containsKey(retryKey)){result.rejected++;continue;}
+            if(attempted>=MAX_REPLAYS_PER_SYNC)continue;
+            attempted++;
             File zip=File.createTempFile("replay-", ".zip",activity.getCacheDir());
             try{
                 try(ZipOutputStream out=new ZipOutputStream(new FileOutputStream(zip))){
@@ -150,16 +174,33 @@ final class MobileSync {
                     c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/zip");c.setFixedLengthStreamingMode(zip.length());
                     try(InputStream in=new FileInputStream(zip);OutputStream out=c.getOutputStream()){byte[] buf=new byte[65536];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);}
                     int response=c.getResponseCode();
-                    if(response==400){status="Некоторые записи отклонены ПК; файлы сохранены";continue;}
+                    if(response==400){
+                        retryAfter.put(retryKey,android.os.SystemClock.elapsedRealtime()+REJECT_RETRY_MS);
+                        result.rejected++;continue;
+                    }
                     if(response!=200)throw new IOException("Запись партии: HTTP "+response);
-                    // Remove only after durable server acknowledgement. A retry is idempotent.
-                    try(InputStream in=c.getInputStream()){while(in.read()!=-1){}}
-                    for(String name:FILES)new File(dir,name).delete();dir.delete();sent++;
+                    // A generic HTTP 200 (proxy, captive portal, stale endpoint)
+                    // is not a durable acknowledgement of this particular session.
+                    ByteArrayOutputStream body=new ByteArrayOutputStream();
+                    try(InputStream in=c.getInputStream()){
+                        byte[] buf=new byte[4096];int n;
+                        while((n=in.read(buf))!=-1){if(body.size()+n>8192)throw new IOException("Слишком большой ответ ПК");body.write(buf,0,n);}
+                    }
+                    JSONObject ack=new JSONObject(body.toString("UTF-8"));
+                    if(!Boolean.TRUE.equals(ack.opt("ok"))||!dir.getName().equals(ack.opt("session")))
+                        throw new IOException("ПК не подтвердил запись этой партии");
+                    // Remove only after confirmed server commit. Remove the manifest
+                    // first so an interruption during local cleanup cannot re-upload
+                    // a partial packet; if removal fails, retain all replay bytes.
+                    if(new File(dir,FILES[0]).delete()){
+                        for(int i=1;i<FILES.length;i++)new File(dir,FILES[i]).delete();
+                        dir.delete();
+                    }
+                    retryAfter.remove(retryKey);result.sent++;
                 }finally{c.disconnect();}
             }finally{zip.delete();}
-            if(sent>=8)break;
         }
-        return sent;
+        return result;
     }
     void localModelChanged(){prefs.edit().remove("installed").apply();NeuralRuntime.requestRefresh();}
 }

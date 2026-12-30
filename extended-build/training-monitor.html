@@ -313,7 +313,7 @@ header{margin-bottom:18px}h1{font-size:clamp(23px,3vw,30px);letter-spacing:-.04e
 <section class="panel"><div class="panelhead"><h2>Твой опыт</h2><small id="humanLearnStatus">—</small></div>
 <div class="meta"><span id="humanWins">—</span><span id="humanLosses">—</span><span id="humanEligible">—</span><span id="humanExamples">—</span></div>
 <p id="humanLearnDetail" class="muted">—</p>
-<div style="overflow:auto"><table><thead><tr><th>Завершение</th><th>Результат</th><th>Карта</th><th>Противники</th><th>Примеров</th><th>В обучении</th></tr></thead><tbody id="humanHistory"></tbody></table></div></section>
+<div style="overflow:auto"><table><thead><tr><th>Завершение</th><th>Результат</th><th>Карта</th><th>Противники</th><th>Примеров</th><th>Группа отбора</th></tr></thead><tbody id="humanHistory"></tbody></table></div></section>
 </div><div class="tab-page" id="tab-settings" hidden>
 <details class="panel profile-panel" open><summary>Настройки обучения</summary>
 <small id="activeProfile">Текущий цикл: —</small>
@@ -824,12 +824,16 @@ async function operation(path,opts={}){
 function renderHuman(d){
  const h=d.human_experience||{}, l=d.parallel?.human_learning||d.progress?.human_learning||{};
  set('humanWins','Побед: '+num(h.wins??0));set('humanLosses','Поражений: '+num(h.losses??0));
- set('humanEligible','Доступно побед для обучения: '+num(h.victories_available??0));
- set('humanExamples','Примеров: '+num(h.rows??0)+' · с телефона: '+num(h.android_matches??0));
- const labels={accepted:'Дообучение принято',rejected:'Обновление отклонено (контроль)',pending:'Ожидание PPO',no_eligible_wins:'Нет подходящих побед',not_enough_ppo_anchors:'Недостаточно контрольных состояний',nonfinite_update:'Обновление отменено',error:'Дообучение пропущено'};
+ set('humanEligible',h.qualified_games!=null?'Подходят по метаданным: '+num(h.qualified_games)+' · обучение: '+num(h.training_pool??0)+' · контроль: '+num(h.holdout_pool??0):'Доступно побед для обучения: '+num(h.victories_available??0));
+ set('humanExamples','Записано примеров: '+num(h.rows??0)+' · с телефона: '+num(h.android_matches??0)+(h.scenario_count!=null?' · сценариев: '+num(h.scenario_count):''));
+ const labels={accepted:'Дообучение принято',rejected:'Обновление отклонено (контроль)',pending:'Ожидание PPO',cooldown:'Ожидание новых партий / повторного отбора',no_eligible_wins:'Нет подходящих побед',no_training_partition:'Нет проверенных обучающих партий',no_validation_examples:'Нет проверенных контрольных примеров',not_enough_ppo_anchors:'Недостаточно контрольных состояний',nonfinite_update:'Обновление отменено',error:'Дообучение пропущено'};
  set('humanLearnStatus',labels[l.status]||'Ожидание обучения');
- set('humanLearnDetail',l.games?'В последнем обновлении: '+num(l.games)+' партий, '+num(l.samples)+' примеров'+(l.ppo_anchor_kl?' · KL: '+l.ppo_anchor_kl.map(x=>Number(x).toFixed(4)).join(' / '):''):'Сыграй и победи модель. Игры с отменой ходов или несовместимыми правилами сохраняются, но не используются для дообучения.');
- const table=$('humanHistory');table.replaceChildren();for(const g of h.recent||[]){const tr=document.createElement('tr');for(const v of [new Date(g.timestamp_ms).toLocaleString()+(g.source==='android'?' · Android':' · Браузер'),({won:'Победа',lost:'Поражение',abandoned:'Прервана'})[g.outcome]||'—',({1:'Small',2:'Medium',4:'Big',9:'Huge',16:'Grand',36:'Vast',64:'World'})[g.size]||'—',num(g.bots),num(g.family_rows+g.spatial_rows),g.eligible?'Доступна':'Нет']){const td=document.createElement('td');td.textContent=v;tr.append(td)}table.append(tr)}
+ const partition=l.holdout_mode==='whole_game'?' · отдельные сценарии':l.holdout_mode==='reserved_tail'?' · отложенный хвост (мало партий)':'';
+ const selected=l.training_games!=null?'Обучение: '+num(l.training_games)+' партий · контроль: '+num(l.holdout_games??0)+partition+' · '+num(l.samples??0)+' примеров':l.games?'В последнем обновлении: '+num(l.games)+' партий, '+num(l.samples)+' примеров':'Сыграй и победи модель. Неполные или несовместимые записи не используются.';
+ const sources=l.training_sources?' · Android: '+num(l.training_sources.android??0)+' / браузер: '+num(l.training_sources.browser??0):'';
+ const cooldown=l.retry_in_ppo_games!=null?' · Повтор без новых побед через '+num(l.retry_in_ppo_games)+' PPO-игр':'';
+ set('humanLearnDetail',selected+(l.ppo_anchor_kl?' · KL: '+l.ppo_anchor_kl.map(x=>Number(x).toFixed(4)).join(' / '):'')+sources+cooldown);
+ const table=$('humanHistory');table.replaceChildren();for(const g of h.recent||[]){const tr=document.createElement('tr');for(const v of [new Date(g.timestamp_ms).toLocaleString()+(g.source==='android'?' · Android':' · Браузер'),({won:'Победа',lost:'Поражение',abandoned:'Прервана'})[g.outcome]||'—',({1:'Small',2:'Medium',4:'Big',9:'Huge',16:'Grand',36:'Vast',64:'World'})[g.size]||'—',num(g.bots),num(g.family_rows+g.spatial_rows),g.partition==='train'?'Обучение':g.partition==='holdout'?'Контроль':g.partition==='excluded'?'Нет':g.eligible?'Доступна':'Нет']){const td=document.createElement('td');td.textContent=v;tr.append(td)}table.append(tr)}
 }
 function renderPlay(p,t=trainerState){
  playState=p;trainerState=t;

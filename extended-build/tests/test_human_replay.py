@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import tempfile
 import sys
@@ -11,17 +12,18 @@ HERE=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(HERE))
 import human_replay as h
 
-def create(root,name,outcome="won",bad=False,deep=False):
+def create(root,name,outcome="won",bad=False,deep=False,*,seed=12,size=2,bots=1,stamp=1000,tag=None,source="browser"):
     p=root/"play-sessions"/name;p.mkdir(parents=True)
     model=(b"AYN5" if deep else b"AYN4")+b"fixture"
     (p/"model.bin").write_bytes(model)
     m=dict(schema=1,outcome=outcome,winner=0 if outcome=="won" else 1,compatible=True,eligible=True,
-           invalid="",skipped=0,actions=64,turns=6,family_rows=32,spatial_rows=32,timestamp_ms=1000,
-           model_sha256=hashlib.sha256(model).hexdigest(),size=2,bots=1,seed=12)
+           invalid="",skipped=0,actions=64,turns=6,family_rows=32,spatial_rows=32,timestamp_ms=stamp,
+           model_sha256=hashlib.sha256(model).hexdigest(),size=size,bots=bots,seed=seed,source=source)
     for k,w in enumerate(h.WIDTHS):
         a=np.zeros((32,w),dtype="<f4")
         a[:,0]=1;a[:,h.INPUTS]=7;a[:,h.INPUTS+1]=1
         if k:a[:,h.INPUTS+2+60]=1
+        if tag is not None:a[:,1]=np.arange(len(a));a[:,2]=tag
         if bad:a[:,h.INPUTS+1]=5  # outside the allowed mask
         a.tofile(p/h.NAMES[k])
     (p/"human-result.json").write_text(json.dumps(m))
@@ -48,14 +50,148 @@ def sampling():
             a[0,h.INPUTS+1]=1;a[0,0]=np.nan;assert not h.valid_rows(a,kind)
     print("HUMAN REPLAY: outcome, mask, format, integrity and partial game exclusions PASS")
 
-def optimizer_test():
-    import torch
-    from torch_policy import Policy
-    torch.manual_seed(4);torch.set_num_threads(1)
+def archive_rotation():
+    with tempfile.TemporaryDirectory() as t:
+        root=Path(t)
+        # 72 actual, independently seeded matches; many sit outside the
+        # old 36-record candidate window. Rows encode test-visible positions.
+        for i in range(72):
+            path,d=create(root,f"{i+1:020x}",seed=1000+i,size=(1,2,4,9)[i%4],bots=1+i%5,
+                stamp=1000+i,tag=i,source="android" if i%2 else "browser")
+            os.utime(path/"human-result.json",ns=(10**12+i,10**12+i))
+        games=h.manifests(root);by_id={p.name:d for p,d in games}
+        train_pool={p.name for p,d in games if not h.is_holdout(d)}
+        hold_pool={p.name for p,d in games if h.is_holdout(d)}
+        assert len(train_pool)>h.MAX_GAMES and hold_pool
+        recent={p.name for p,d in games[:36]}
+        all_train=set();all_hold=set()
+        for rotation in range(1+(len(train_pool)+h.MAX_GAMES-1)//h.MAX_GAMES+len(hold_pool)//h.MAX_HOLDOUT_GAMES):
+            info={}
+            tr,te,ids=h.load_samples(root,False,np.random.default_rng(42+rotation),
+                rows=games,details=info,rotation=rotation,prefer_newest=False)
+            selected_train=set(info["training_ids"]);selected_hold=set(info["holdout_ids"])
+            assert 0<len(selected_train)<=h.MAX_GAMES and 0<len(selected_hold)<=h.MAX_HOLDOUT_GAMES
+            assert selected_train<=train_pool and selected_hold<=hold_pool
+            assert not ({h.scenario(by_id[x]) for x in selected_train}&{h.scenario(by_id[x]) for x in selected_hold})
+            assert info["holdout_mode"]=="whole_game" and info["checked_games"]<=(h.MAX_GAMES+h.MAX_HOLDOUT_GAMES)*h.VERIFY_FACTOR
+            assert all(len(a)<=768 and (a[:,1]<24).all() for a in tr)
+            assert all(len(a)<=256 for a in te)
+            assert set(ids)==selected_train|selected_hold
+            assert info["training_sources"].keys()<= {"android","browser"}
+            all_train.update(selected_train);all_hold.update(selected_hold)
+        assert all_train==train_pool,(len(all_train),len(train_pool))
+        assert all_hold==hold_pool
+        assert all_train-recent
+        # An old match delivered offline only now is treated as a fresh arrival.
+        delayed_id=next(x for x in sorted(train_pool) if x not in recent)
+        os.utime(root/"play-sessions"/delayed_id/"human-result.json",ns=(10**15,10**15))
+        info={}
+        h.load_samples(root,False,np.random.default_rng(42),details=info,rotation=8,prefer_newest=True)
+        assert delayed_id in info["training_ids"]
+        # Repeated seed/size/bots goes into the same split even on a different device.
+        row=by_id[delayed_id]
+        _,dup=create(root,"e"*20,seed=row["seed"],size=row["size"],bots=row["bots"],source="android")
+        assert h.is_holdout(row)==h.is_holdout(dup)
+        totals=h.summary(root)
+        assert totals["qualified_games"]==73 and totals["training_pool"]+totals["holdout_pool"]==73
+    with tempfile.TemporaryDirectory() as t:
+        root=Path(t)
+        p,d=create(root,"1"*20,tag=1)
+        assert not h.is_holdout(d)
+        info={}
+        tr,te,_=h.load_samples(root,False,np.random.default_rng(19),details=info)
+        assert info["holdout_mode"]=="reserved_tail"
+        assert all((a[:,1]<24).all() for a in tr)
+        assert all((a[:,1]>=24).all() for a in te)
+        seed=next(i for i in range(1,100) if h.is_holdout(dict(seed=i,size=2,bots=1)))
+        create(root,"2"*20,seed=seed,tag=2)
+        info={}
+        tr,te,_=h.load_samples(root,False,np.random.default_rng(20),details=info)
+        assert info["holdout_mode"]=="whole_game" and info["training_ids"]==["1"*20]
+        assert all((a[:,1]<24).all() and (a[:,2]==1).all() for a in tr)
+        assert all((a[:,2]==2).all() for a in te)
+    with tempfile.TemporaryDirectory() as t:
+        root=Path(t)
+        seed=next(i for i in range(1,100) if h.is_holdout(dict(seed=i,size=2,bots=1)))
+        create(root,"1"*20,seed=seed)
+        info={}
+        assert h.load_samples(root,False,np.random.default_rng(42),details=info)==([],[],[])
+        assert info["training_games"]==0 and info["holdout_pool"]==1
+    print("HUMAN REPLAY: FULL ARCHIVE ROTATION / STABLE SCENARIO SPLIT / NEW ARRIVAL PRIORITY PASS")
+
+
+def scheduling():
+    from unittest.mock import patch
+    import importlib.util
+    first="a"*64;second="b"*64
+    marker=h.attempted(None,first,100)
+    assert h.due(None,first,100) and not h.due(marker,first,611)
+    assert h.due(marker,first,612) and h.due(marker,second,101)
+    assert h.next_due(marker)==612
+    cfg=dict(human_ppo_offset=80,league=dict(branch="overall"))
+    state=dict(ppo_games=110)
+    progress=dict(ppo_games=30,human_replay_schedule=marker)
+    h.commit_schedule(state,cfg,progress)
+    assert h.schedule_for(state,cfg)==marker
+    assert h.schedule_for(state,dict(league=dict(branch="war"))) is None
+    assert h.schedule_for(state,{}) is None
+    # Reapplying a checkpoint is idempotent and a cursor from another run is rejected.
+    saved=json.dumps(state,sort_keys=True)
+    h.commit_schedule(state,cfg,progress)
+    h.commit_schedule(state,dict(cfg,human_ppo_offset=70),progress)
+    h.commit_schedule(state,cfg,dict(progress,human_replay_schedule=dict(marker,at_ppo_games=120)))
+    assert json.dumps(state,sort_keys=True)==saved
+
+    spec=importlib.util.spec_from_file_location("parallel_replay_test",HERE/"parallel-trainer.py")
+    parallel=importlib.util.module_from_spec(spec);spec.loader.exec_module(parallel)
     with tempfile.TemporaryDirectory() as t:
         root=Path(t);create(root,"1"*20)
-        model=Policy()
-        opt=SimpleNamespace(model=model,device=torch.device("cpu"),deep=False)
+        coord=SimpleNamespace(root=root,human_ppo_offset=80,human_schedule=None,
+            human_learning={},human_history=[],optimizer=None,config={"seed":4},policy_version=0,pause_if_needed=lambda:None)
+        def run(start,actual):parallel.Coordinator.update_human_replay(coord,None,start,actual)
+        with patch.object(h,"improve",return_value=dict(status="accepted",accepted=True,games=1,samples=12)) as improve:
+            run(0,20);assert improve.call_count==1 and coord.human_schedule["at_ppo_games"]==100
+            run(20,20);assert improve.call_count==1 and coord.human_learning["retry_in_ppo_games"]==492
+            # A new phone upload changes the fingerprint and bypasses cooldown.
+            create(root,"2"*20,seed=13)
+            run(40,20);assert improve.call_count==2 and coord.human_schedule["at_ppo_games"]==140
+            # Simulate another cycle with the persisted schedule; not reset by restart.
+            coord.human_ppo_offset=200;coord.human_learning={}
+            run(0,20);assert improve.call_count==2 and coord.human_learning["status"]=="cooldown"
+            run(432,20);assert improve.call_count==3 and improve.call_args.kwargs["prefer_newest"] is False
+        with patch.object(h,"improve",return_value=dict(status="not_enough_ppo_anchors",accepted=False,games=0,samples=0)) as improve:
+            old=dict(coord.human_schedule)
+            create(root,"3"*20,seed=16)
+            run(452,20);assert improve.call_count==1 and coord.human_schedule==old
+        # Commit scheduler only when the associated checkpoint is verified.
+        spec2=importlib.util.spec_from_file_location("continuous_replay_test",HERE/"train-forever.py")
+        trainer=importlib.util.module_from_spec(spec2);spec2.loader.exec_module(trainer)
+        run_dir=root/"runs"/"replay";run_dir.mkdir(parents=True)
+        source=HERE.parent/"assets"/"ai"/"neural-policy.bin"
+        raw=source.read_bytes();sha=hashlib.sha256(raw).hexdigest()
+        (root/"champion.bin").write_bytes(raw);(root/"working-policy.bin").write_bytes(raw)
+        (run_dir/"progress-policy.bin").write_bytes(raw)
+        (run_dir/"progress-optimizer.pt").write_bytes(b"fixture Adam")
+        state=dict(active="replay",ppo_games=1000,ppo_samples=0,champion_sha256=sha)
+        journal=dict(checkpoint_schema=1,model_sha256=sha,optimizer_sha256=hashlib.sha256(b"fixture Adam").hexdigest(),
+                     ppo_games=16,ppo_samples=40,human_replay_schedule=h.attempted(None,first,1016))
+        (run_dir/"progress.json").write_text(json.dumps(journal))
+        (run_dir/"config.json").write_text(json.dumps(dict(human_ppo_offset=1000)))
+        trainer.recover(root,state)
+        assert state["ppo_games"]==1016 and state["active"] is None
+        assert h.schedule_for(state,{})==journal["human_replay_schedule"]
+    print("HUMAN REPLAY: COOLDOWN / NEW CORPUS / RESTART / VERIFIED CHECKPOINT RECOVERY PASS")
+
+
+def optimizer_test(deep=False):
+    import torch
+    from torch_policy import Policy,DeepPolicy
+    torch.manual_seed(4);torch.set_num_threads(1)
+    with tempfile.TemporaryDirectory() as t:
+        root=Path(t);create(root,"1"*20,deep=deep)
+        model=DeepPolicy(1536) if deep else Policy()
+        if deep:assert sum(p.numel() for p in model.parameters())==5316373
+        opt=SimpleNamespace(model=model,device=torch.device("cpu"),deep=deep)
         groups=[[],[]]
         for kind,w in enumerate(h.WIDTHS):
             # Real PPO metadata layout (six floats) followed by padded candidates.
@@ -69,16 +205,23 @@ def optimizer_test():
         assert r["accepted"],r
         assert max(r["ppo_anchor_kl"])<=.015 and max(r["critic_shift"])<=.15 and sum(r["heldout_nll_after"])<sum(r["heldout_nll_before"]),r
         assert any(not torch.equal(v,before[k]) for k,v in model.state_dict().items())
-        snapshot={k:v.clone() for k,v in model.state_dict().items()};calls=[0]
+        snapshot={k:v.clone() for k,v in model.state_dict().items()};changed=[False]
         def stop():
-            calls[0]+=1
-            if calls[0]==3:raise KeyboardInterrupt
+            # Sampling can now poll the watchdog as well. Interrupt only
+            # after a genuine gradient update, not during dataset selection.
+            if any(not torch.equal(v,snapshot[k]) for k,v in model.state_dict().items()):
+                changed[0]=True
+                raise KeyboardInterrupt
         try:h.improve(opt,root,rollouts,43,stop)
         except KeyboardInterrupt:pass
         else:raise AssertionError("Interrupt swallowed")
-        assert all(torch.equal(v,snapshot[k]) for k,v in model.state_dict().items())
-    print("HUMAN REPLAY: supervised two-head update, trust region and rollback PASS")
+        assert changed[0] and all(torch.equal(v,snapshot[k]) for k,v in model.state_dict().items())
+    print("HUMAN REPLAY: "+("AYN5 ULTRA" if deep else "AYN4")+" supervised two-head update, trust region and rollback PASS")
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("--torch",action="store_true");a=p.parse_args()
     sampling()
-    if a.torch:optimizer_test()
+    archive_rotation()
+    scheduling()
+    if a.torch:
+        optimizer_test()
+        optimizer_test(deep=True)

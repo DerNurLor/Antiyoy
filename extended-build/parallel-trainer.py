@@ -268,7 +268,10 @@ class Coordinator:
         self.totals=collections.Counter();self.events=collections.Counter()
         self.optimizer=None
         self.human_learning={"status":"pending","accepted":False,"games":0,"samples":0}
-        self.human_seen=None;self.human_history=[]
+        self.human_schedule=human_replay.valid_schedule(self.config.get("human_replay_schedule"))
+        offset=self.config.get("human_ppo_offset",0)
+        self.human_ppo_offset=offset if type(offset) is int and offset>=0 else 0
+        self.human_history=[]
         self.rollout_target=0;self.rollout_collected=0;self.rollout_bytes=0;self.rollout_packets=[];self.optimized_samples=0
         self.inference=None
         self.architecture=self.config.get("architecture") or formats.details(self.last_model)
@@ -569,7 +572,7 @@ class Coordinator:
 
     def progress(self):
         checkpoint_commit.publish(self.run,self.optimizer,dict(teacher_games=self.warmup,ppo_games=self.games,teacher_samples=0,
-                 ppo_samples=self.total_samples,optimized_samples=self.optimized_samples,rollout_packets=len(self.rollout_packets),seed=self.config["seed"],backend=self.device,policy_version=self.policy_version,human_learning=self.human_learning,training_scenarios=dict(self.training_scenarios),training_opponents=dict(self.training_opponents),training_curriculum=dict(self.training_curriculum)),save)
+                 ppo_samples=self.total_samples,optimized_samples=self.optimized_samples,rollout_packets=len(self.rollout_packets),seed=self.config["seed"],backend=self.device,policy_version=self.policy_version,human_learning=self.human_learning,human_replay_schedule=self.human_schedule,training_scenarios=dict(self.training_scenarios),training_opponents=dict(self.training_opponents),training_curriculum=dict(self.training_curriculum)),save)
         self.last_model=self.run/"progress-policy.bin"
 
     def matches(self,stage,indices,actor,frozen,frozen_by_index=None,next_indices=(),next_mapping=None):
@@ -687,6 +690,42 @@ class Coordinator:
                     mapping[k]=path
         return mapping,opponents
 
+    def update_human_replay(self,data,start,actual):
+        games,fingerprint=human_replay.corpus(human_replay.manifests(self.root))
+        at=self.human_ppo_offset+start+actual
+        next_at=human_replay.next_due(self.human_schedule)
+        if not games:
+            self.human_learning=dict(status="no_eligible_wins",accepted=False,games=0,samples=0)
+            return
+        if not human_replay.due(self.human_schedule,fingerprint,at):
+            # Keep the actual last attempt's metrics in a running cycle;
+            # a restarted cycle reports the persisted cooling-down state.
+            if self.human_learning.get("attempted_at_ppo_games")!=self.human_schedule["at_ppo_games"]:
+                self.human_learning=dict(status="cooldown",accepted=False,games=0,samples=0)
+            self.human_learning.update(eligible_games=len(games),next_attempt_after_ppo_games=next_at,
+                                      retry_in_ppo_games=max(0,next_at-at))
+            return
+        try:
+            self.human_learning=human_replay.improve(self.optimizer,self.root,data,self.config["seed"]+start,
+                                                     self.pause_if_needed,rows=games,
+                                                     rotation=self.human_schedule["attempts"] if self.human_schedule else 0,
+                                                     prefer_newest=not self.human_schedule or self.human_schedule["fingerprint"]!=fingerprint)
+        except (OSError,ValueError,RuntimeError) as exc:
+            self.human_learning=dict(status="error",accepted=False,games=0,samples=0)
+            print("Human replay skipped safely:",exc,flush=True)
+        if self.human_learning["status"]=="not_enough_ppo_anchors":
+            # No adaptation was attempted. Retry once a real PPO packet has
+            # enough examples; do not burn the cross-cycle cooldown.
+            return
+        self.human_schedule=human_replay.attempted(self.human_schedule,fingerprint,at)
+        self.human_learning.update(attempted_at_ppo_games=at,attempts=self.human_schedule["attempts"],
+                                  next_attempt_after_ppo_games=human_replay.next_due(self.human_schedule),
+                                  retry_in_ppo_games=human_replay.REUSE_INTERVAL_PPO_GAMES)
+        self.human_history.append(dict(self.human_learning,after_ppo_games=start+actual,policy_version=self.policy_version+1))
+        # Metrics and the scheduler become authoritative only when the
+        # corresponding PPO packet is published.
+        print("HUMAN REPLAY",json.dumps(self.human_learning),flush=True)
+
     def update(self,stage,start,count):
         from torch_policy import Rollouts
         tune=stage==1 and bool(self.tune_levels) and count>=self.max_workers
@@ -724,17 +763,7 @@ class Coordinator:
         try:
             samples=self.optimizer.train(data,self.pause_if_needed)
             if stage==1 and self.settings["rules"]=="classic" and not self.settings["fog"] and not self.settings["diplomacy"]:
-                fingerprint=tuple((p.name,d["timestamp_ms"]) for p,d in human_replay.manifests(self.root) if d.get("eligible") is True)
-                if self.human_seen!=fingerprint:
-                    self.human_seen=fingerprint
-                    try:
-                        self.human_learning=human_replay.improve(self.optimizer,self.root,data,self.config["seed"]+start,self.pause_if_needed)
-                    except (OSError,ValueError,RuntimeError) as exc:
-                        self.human_learning={"status":"error","accepted":False,"games":0,"samples":0}
-                        print("Human replay skipped safely:",exc,flush=True)
-                    self.human_history.append(dict(self.human_learning,after_ppo_games=start+actual,policy_version=self.policy_version+1))
-                    # Metrics become authoritative only when the corresponding model is committed.
-                    print("HUMAN REPLAY",json.dumps(self.human_learning),flush=True)
+                self.update_human_replay(data,start,actual)
         finally:
             data.close()
         if stage==0:self.warmup+=actual
@@ -949,6 +978,7 @@ class Coordinator:
             evaluation_plan=dict(validation_screen_games=validation_games,validation_requested=self.settings["validation"],random_baseline_evaluated=random_baseline,random_baseline_skipped_matches=0 if random_baseline else test),
             seed_override=self.config["seed"],round_limit=self.settings["rounds"],large_maps=self.config["large_maps"])
         report["human_learning"]=self.human_learning
+        report["human_replay_schedule"]=self.human_schedule
         report["inference"]=self.inference.stats() if self.inference else {"mode":"local"}
         report.update(resource_control=self.resource_status(),worker_restarts=self.retired_restarts+sum(w.restarts for w in self.workers),training_scenarios=dict(self.training_scenarios),training_opponents=dict(self.training_opponents),training_curriculum=dict(self.training_curriculum),ppo_metrics=self.learning_metrics,prefetch_used=self.prefetch_used,prefetch_replayed=self.prefetch_replayed,rollout_packets=self.rollout_packets,optimized_samples=self.optimized_samples,resource_mode=self.args.resource_mode,tf32=self.args.tf32 and self.device=="cuda",performance=self.metrics.snapshot(),minibatch=self.args.minibatch,epochs=self.args.epochs,rollout_games=self.args.rollout_games)
         if self.league:report.update(league_shortlist=shortlist,league_matches=league_matches,league_rollout_opponents=dict(self.opponent_rollouts),league_war_opponent=self.league.get("war_opponent"))

@@ -187,9 +187,20 @@ def models_text(d):
 
 def human_text(d):
     h=d.get("human_experience") or {};p=d.get("parallel") or {};l=p.get("human_learning") or (d.get("progress") or {}).get("human_learning") or {}
-    return "\n".join(["🎮 Человеческий опыт",f"Побед {num(h.get('wins',0))} · поражений {num(h.get('losses',0))} · прервано {num(h.get('abandoned',0))}",
-         f"Подходящих побед: {num(h.get('victories_available',0))} · примеров: {num(h.get('rows',0))}",
-         f"Последнее обновление: {l.get('status','ожидание')} · использовано {num(l.get('samples',0))} примеров"])
+    lines=["🎮 Человеческий опыт",f"Побед {num(h.get('wins',0))} · поражений {num(h.get('losses',0))} · прервано {num(h.get('abandoned',0))}",
+         f"Подходящих побед: {num(h.get('qualified_games',h.get('victories_available',0)))} · примеров: {num(h.get('rows',0))}",
+         f"Последнее обновление: {l.get('status','ожидание')} · использовано {num(l.get('samples',0))} примеров"]
+    if "training_pool" in h:
+        lines.append(f"Архив: обучение {num(h['training_pool'])} · контроль {num(h.get('holdout_pool',0))} · сценариев {num(h.get('scenario_count',0))}")
+    if "training_games" in l:
+        mode={"whole_game":"отдельные сценарии","reserved_tail":"отложенный хвост"}.get(l.get("holdout_mode"),"нет")
+        lines.append(f"Выбрано: обучение {num(l['training_games'])} · контроль {num(l.get('holdout_games',0))} ({mode})")
+    if isinstance(l.get("training_sources"),dict):
+        src=l["training_sources"]
+        lines.append(f"Источники: Android {num(src.get('android',0))} · браузер {num(src.get('browser',0))}")
+    if "retry_in_ppo_games" in l:
+        lines.append(f"Повтор без новых побед через {num(l['retry_in_ppo_games'])} PPO-игр")
+    return "\n".join(lines)
 
 def png_map(live):
     """Dependency-free, bounded flat-top hex raster. Unit/building markers only;

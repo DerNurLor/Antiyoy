@@ -15,6 +15,28 @@ NAMES=(RESULT,*human_replay.NAMES)
 
 def sha(data):return hashlib.sha256(data).hexdigest()
 
+def identity(st):
+    return st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns
+
+def verified_file(path,digest):
+    if path.is_symlink() or not path.is_file() or path.stat().st_size>64*1024*1024:return False
+    with path.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()==digest
+
+def same_packet(first,second):
+    """Retries must match every committed replay byte, not only the manifest."""
+    for name in human_replay.NAMES:
+        a,b=first/name,second/name
+        if a.is_symlink() or b.is_symlink():return False
+        if a.exists()!=b.exists():return False
+        if not a.exists():continue
+        if not a.is_file() or not b.is_file() or a.stat().st_size!=b.stat().st_size:return False
+        with a.open("rb") as left,b.open("rb") as right:
+            while True:
+                block=left.read(65536)
+                if block!=right.read(65536):return False
+                if not block:break
+    return True
+
 class MobileLink:
     def __init__(self,root):
         self.root=Path(root);self.lock=threading.RLock();self.cache=None
@@ -22,7 +44,7 @@ class MobileLink:
     def state(self):
         try:
             d=json.loads(self.config.read_text())
-            if d.get("source") in ("champion","current") and HEX.fullmatch(d.get("digest","")):
+            if isinstance(d,dict) and d.get("source") in ("champion","current") and isinstance(d.get("digest"),str) and (not d["digest"] or HEX.fullmatch(d["digest"])):
                 return d
         except (OSError,ValueError,TypeError):pass
         return {"source":"champion","digest":""}
@@ -52,20 +74,24 @@ class MobileLink:
             d=self.state();path=self.root/("champion.bin" if d["source"]=="champion" else "working-policy.bin")
             # open once: trainer replaces the pathname atomically.
             with path.open("rb") as f:
-                st=os.fstat(f.fileno());key=(st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns)
-                if self.cache and self.cache[0]==key and self.cache[2].is_file():return self.cache[1:]
+                st=os.fstat(f.fileno());key=identity(st)
+                if self.cache and self.cache[0]==key:
+                    _,digest,dest,archived=self.cache
+                    if not dest.is_symlink() and dest.is_file() and identity(dest.stat())==archived:return digest,dest
                 if st.st_size>64*1024*1024:raise ValueError("Model too large")
                 data=f.read(64*1024*1024+1)
             model_format.inspect(data);digest=sha(data)
             folder=self.root/"mobile-models";folder.mkdir(exist_ok=True)
+            if folder.is_symlink():raise ValueError("Unsafe model archive")
             dest=folder/(digest+".bin")
-            if not dest.exists():
+            # A damaged existing archive must not be sent with a valid-looking ETag.
+            if not verified_file(dest,digest):
                 fd,name=tempfile.mkstemp(prefix=".model-",dir=folder)
                 try:
                     with os.fdopen(fd,"wb") as f:f.write(data);f.flush();os.fsync(f.fileno())
                     os.replace(name,dest);syncdir(folder)
                 finally:Path(name).unlink(missing_ok=True)
-            self.cache=(key,digest,dest)
+            self.cache=(key,digest,dest,identity(dest.stat()))
             return digest,dest
     def accept(self,session,stream,length):
         if not SESSION.fullmatch(session) or not 1<=length<=MAX_UPLOAD:raise ValueError("Invalid upload")
@@ -97,7 +123,7 @@ class MobileLink:
                 if type(d.get("compatible")) is not bool or type(d.get("eligible")) is not bool:raise ValueError("Invalid eligibility")
                 if d["eligible"] and (not d["compatible"] or d["outcome"]!="won" or d["winner"]!=0 or d["invalid"] or d["skipped"]*20>d["actions"] or min(d["family_rows"],d["spatial_rows"])<4):raise ValueError("Invalid eligible replay")
                 source=self.root/"mobile-models"/(sha256+".bin")
-                if not source.is_file() or source.is_symlink():raise ValueError("Unknown phone checkpoint; sync model first")
+                if source.parent.is_symlink() or not verified_file(source,sha256):raise ValueError("Unknown or damaged phone checkpoint; sync model first")
                 sizes=[d[k]*w*4 for k,w in zip(("family_rows","spatial_rows"),human_replay.WIDTHS)]
                 if sum(sizes)>human_replay.MAX_BYTES:raise ValueError("Replay too large")
                 for name,size in zip(human_replay.NAMES,sizes):
@@ -108,13 +134,19 @@ class MobileLink:
                     with z.open(name) as inp,(packet/name).open("wb") as out:
                         shutil.copyfileobj(inp,out,65536);out.flush();os.fsync(out.fileno())
                 link(source,packet/"model.bin")
+                # Verify the exact archived bytes in the committed packet.
+                if not verified_file(packet/"model.bin",sha256):raise ValueError("Phone checkpoint changed during upload")
                 d["source"]="android"
                 with (packet/RESULT).open("w") as out:json.dump(d,out,separators=(",",":"));out.flush();os.fsync(out.fileno())
             syncdir(packet)
             with self.lock:
                 target=base/session
                 if target.exists():
-                    if target.is_symlink() or not (target/RESULT).is_file() or json.loads((target/RESULT).read_text())!=d:raise ValueError("Conflicting session")
-                    return {"ok":True,"duplicate":True,"session":session}
+                    manifest=target/RESULT
+                    if (target.is_symlink() or manifest.is_symlink() or not manifest.is_file()
+                        or manifest.stat().st_size>8192 or json.loads(manifest.read_text())!=d
+                        or not same_packet(target,packet) or not verified_file(target/"model.bin",sha256)):
+                        raise ValueError("Conflicting session")
+                    return {"ok":True,"duplicate":True,"eligible":d["eligible"],"session":session}
                 os.rename(packet,target);syncdir(base)
             return {"ok":True,"duplicate":False,"eligible":d["eligible"],"session":session}

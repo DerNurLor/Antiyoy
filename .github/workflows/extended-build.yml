@@ -149,6 +149,7 @@ jobs:
         run: |
           python3 extended-build/tests/test_continuous.py assets/ai/neural-policy.bin
           python3 extended-build/tests/test_audit_fixes.py
+          python3 extended-build/tests/test_post_090.py
           python3 extended-build/tests/test_profile.py
           python3 extended-build/tests/test_native_bootstrap.py
           python3 extended-build/tests/test_neural_league.py

@@ -43,10 +43,12 @@ with tempfile.TemporaryDirectory() as d:
     except ValueError:pass
     else:raise AssertionError('Accepted malformed model')
     assert t.model_hash(root/'champion.bin')==original_hash
-    state['active']='test';t.save_json(run/'config.json',dict(seed=321,games=8,champion_sha256=original_hash))
+    state['active']='test';t.save_json(run/'config.json',dict(seed=321,games=8,champion_sha256=original_hash,human_ppo_offset=4))
     t.copy_model(source,run/'neural-policy.bin')
-    t.save_json(run/'neural-training-report.json',dict(report,head_to_head=metric(2,6,.35,.65)))
+    cursor=t.human_replay.attempted(None,"f"*64,12)
+    t.save_json(run/'neural-training-report.json',dict(report,head_to_head=metric(2,6,.35,.65),human_replay_schedule=cursor))
     t.finish_cycle(root,state,run);assert state['completed_cycles']==1 and state['rejections']==1 and state['ppo_games']==12
+    assert t.human_replay.schedule_for(state,{})==cursor
     assert t.model_hash(root/'champion.bin')==original_hash
 print('CONTINUOUS RECOVERY AND PROMOTION TEST PASS')
 

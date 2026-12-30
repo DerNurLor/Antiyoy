@@ -23,6 +23,7 @@ import model_format as formats
 import resource_plan as resources
 import training_storage as storage
 import checkpoint_commit
+import human_replay
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -290,6 +291,7 @@ def finish_cycle(root, state, run):
     state["completed_cycles"] += 1
     state["ppo_games"] += report["ppo_games"]
     state["ppo_samples"] += report["ppo_samples"]
+    human_replay.commit_schedule(state,meta,report)
     state["active"] = None
     state["champion_sha256"] = model_hash(root / "champion.bin")
     save_json(root / "state.json", state)
@@ -340,6 +342,7 @@ def recover(root, state):
         # Count only verified completed batches from interrupted runs.
         state["ppo_games"] += int(partial.get("ppo_games", 0))
         state["ppo_samples"] += int(partial.get("ppo_samples", 0))
+        if partial.get("checkpoint_schema")==1:human_replay.commit_schedule(state,config,partial)
     state["active"] = None
     save_json(root / "state.json", state)
     record(root, {"event": "recovered", "run": active, "restored_weights": recovered, "progress": partial})
@@ -551,6 +554,8 @@ def train(args):
                 "rounds": settings["rounds"], "validation_games": settings["validation"], "test_games": settings["test"],
                 "large_maps": any(x>=9 for x in settings["maps"]), "profile": settings,"base_profile":base_profile,
                 "league":league_config,"benchmark_id":suite,"benchmark_archive":archives,"experiment":experiment,"experiment_focus":focus,
+                "human_ppo_offset":state["ppo_games"],
+                "human_replay_schedule":human_replay.schedule_for(state,dict(league=league_config,experiment=experiment,experiment_focus=focus)),
                 "architecture":formats.details(run/"start-policy.bin"),"backend":args.backend,"workers":args.workers,"minibatch":args.minibatch,"epochs":args.epochs,"worker_heap":args.worker_heap,"worker_stall_seconds":args.worker_stall_seconds,"rollout_games":args.rollout_games,"async_rollout":args.async_rollout,"rollout_max_mib":args.rollout_max_mib,"resource_mode":args.resource_mode,"auto_worker_cap":args.auto_worker_cap,"ram_reserve_mib":args.ram_reserve_mib,"inference_batch":args.inference_batch,"inference_wait_ms":args.inference_wait_ms,"tf32":args.tf32})
             state["active"] = name
             save_json(statefile, state)

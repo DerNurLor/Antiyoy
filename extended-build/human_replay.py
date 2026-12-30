@@ -3,9 +3,11 @@ No human move is assigned an artificial old policy likelihood or a critic target
 A small supervised update is accepted only if it improves held-aside examples
 without excessive policy drift on real PPO states (both decision heads).
 """
+from collections import Counter, defaultdict, deque
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import re
 
@@ -13,7 +15,107 @@ INPUTS, ACTIONS, CANDIDATES, FEATURES = 896, 19, 16, 60
 WIDTHS = (INPUTS+2, INPUTS+2+CANDIDATES*FEATURES)
 NAMES = ("human-family.bin", "human-spatial.bin")
 MAX_BYTES = 96*1024*1024
-MAX_GAMES = 12
+MAX_GAMES = 12  # training games per update, not a limit on the archive
+MAX_HOLDOUT_GAMES = 4
+VERIFY_FACTOR = 4
+REUSE_INTERVAL_PPO_GAMES = 512
+SCHEDULE_VERSION = 2
+
+
+def scenario(d):
+    return d["seed"],d["size"],d["bots"]
+
+
+def source_kind(d):
+    return "android" if d.get("source")=="android" else "browser"
+
+
+def is_holdout(d):
+    # Stable across sessions, dataset growth, restart and map-source changes:
+    # replays of the same (seed, size, bots) never cross the split.
+    key="human-split-v2:%d:%d:%d"%scenario(d)
+    return int.from_bytes(hashlib.sha256(key.encode()).digest()[:8],"big")%5==0
+
+
+def qualified(d):
+    return (d.get("eligible") is True and d.get("compatible") is True
+            and d.get("outcome")=="won" and d.get("winner")==0
+            and d.get("invalid")=="" and d["skipped"]*20<=d["actions"]
+            and d["size"] in (1,2,4,9,16,36,64) and 1<=d["bots"]<=5
+            and min(d["family_rows"],d["spatial_rows"])>=4
+            and sum(d[k]*w*4 for k,w in zip(("family_rows","spatial_rows"),WIDTHS))<=MAX_BYTES)
+
+
+def corpus(rows):
+    # Only metadata is scanned here. File hashes are checked on selected
+    # games, not on every PPO boundary. Ordering/timestamps alone do not
+    # determine the partition or the rotation.
+    games=[(p,d) for p,d in rows if qualified(d)]
+    checksum=hashlib.sha256()
+    for path,d in sorted(games,key=lambda item:item[0].name):
+        checksum.update(path.name.encode("ascii"))
+        checksum.update(json.dumps(d,sort_keys=True,separators=(",",":")).encode())
+        checksum.update(b"\n")
+    return games,checksum.hexdigest()
+
+
+def schedule_key(config):
+    league=config.get("league")
+    if isinstance(league,dict) and league.get("branch") in ("overall","economy","defense","war"):
+        return "league:"+league["branch"]
+    if config.get("experiment"):
+        focus=config.get("experiment_focus")
+        return "experiment:"+(focus if focus in ("economy","defense","war") else "balanced")
+    return "main"
+
+
+def valid_schedule(marker):
+    if (isinstance(marker,dict) and type(marker.get("schema")) is int and marker["schema"]==SCHEDULE_VERSION
+            and isinstance(marker.get("fingerprint"),str) and re.fullmatch(r"[a-f0-9]{64}",marker["fingerprint"])
+            and type(marker.get("at_ppo_games")) is int and marker["at_ppo_games"]>=0
+            and type(marker.get("attempts")) is int and marker["attempts"]>=1):
+        return {k:marker[k] for k in ("schema","fingerprint","at_ppo_games","attempts")}
+    return None
+
+
+def schedule_for(state,config):
+    ledger=state.get("human_replay_schedule",{})
+    marker=valid_schedule(ledger.get(schedule_key(config))) if isinstance(ledger,dict) else None
+    total=state.get("ppo_games",0)
+    return marker if marker and type(total) is int and marker["at_ppo_games"]<=total else None
+
+
+def due(marker,fingerprint,at):
+    marker=valid_schedule(marker)
+    return (not marker or marker["fingerprint"]!=fingerprint
+            or at-marker["at_ppo_games"]>=REUSE_INTERVAL_PPO_GAMES)
+
+
+def attempted(marker,fingerprint,at):
+    prior=valid_schedule(marker)
+    return dict(schema=SCHEDULE_VERSION,fingerprint=fingerprint,at_ppo_games=at,
+                attempts=1+(prior["attempts"] if prior else 0))
+
+
+def next_due(marker):
+    marker=valid_schedule(marker)
+    return marker["at_ppo_games"]+REUSE_INTERVAL_PPO_GAMES if marker else None
+
+
+def commit_schedule(state,config,progress):
+    # Called only by the continuous trainer after a completed or recovered
+    # checkpoint. Do not write a separate ahead-of-checkpoint usage ledger.
+    marker=valid_schedule(progress.get("human_replay_schedule"))
+    base=config.get("human_ppo_offset")
+    games=progress.get("ppo_games")
+    if not marker or type(base) is not int or type(games) is not int or base<0 or games<0:
+        return
+    total=state.get("ppo_games",0)
+    if type(total) is not int or base+games!=total or not base<marker["at_ppo_games"]<=total:return
+    old=schedule_for(state,config)
+    if old and marker["at_ppo_games"]<=old["at_ppo_games"]:return
+    if not isinstance(state.get("human_replay_schedule"),dict):state["human_replay_schedule"]={}
+    state.setdefault("human_replay_schedule",{})[schedule_key(config)]=marker
 
 def manifests(root):
     """Only final manifests are included; do not trust incomplete files or symlinks."""
@@ -31,9 +133,9 @@ def manifests(root):
             if file.is_symlink() or not file.is_file() or file.stat().st_size>8192:
                 continue
             d = json.loads(file.read_text())
-            if not isinstance(d,dict) or d.get("schema")!=1 or d.get("outcome") not in ("won","lost","abandoned"):
+            if not isinstance(d,dict) or type(d.get("schema")) is not int or d["schema"]!=1 or d.get("outcome") not in ("won","lost","abandoned"):
                 continue
-            if type(d.get("timestamp_ms")) is not int or not re.fullmatch(r"[a-f0-9]{64}",str(d.get("model_sha256",""))):
+            if type(d.get("timestamp_ms")) is not int or not isinstance(d.get("model_sha256"),str) or not re.fullmatch(r"[a-f0-9]{64}",d["model_sha256"]):
                 continue
             if any(type(d.get(k)) is not int or d[k]<0 for k in ("actions","turns","skipped","family_rows","spatial_rows")):
                 continue
@@ -48,17 +150,20 @@ def manifests(root):
 
 def summary(root):
     rows = manifests(root)
+    eligible=[(p,d) for p,d in rows if qualified(d)]
+    heldout=sum(is_holdout(d) for _,d in eligible)
     return dict(matches=len(rows),android_matches=sum(d.get("source")=="android" for _,d in rows),wins=sum(d["outcome"]=="won" for _,d in rows),
                 losses=sum(d["outcome"]=="lost" for _,d in rows),
                 abandoned=sum(d["outcome"]=="abandoned" for _,d in rows),
                 victories_available=sum(d.get("eligible") is True for _,d in rows),
+                qualified_games=len(eligible),training_pool=len(eligible)-heldout,holdout_pool=heldout,
+                scenario_count=len({scenario(d) for _,d in eligible}),
                 rows=sum(d["family_rows"]+d["spatial_rows"] for _,d in rows if d.get("eligible") is True),
-                recent=[d for _,d in rows[:8]])
+                recent=[dict(d,partition=("holdout" if is_holdout(d) else "train") if qualified(d) else "excluded") for _,d in rows[:8]])
 
-def verified(path,d,deep):
+def verified(path,d,deep,hash_cache=None):
     """Pin source policy and ensure the capture layout matches current observation semantics."""
-    if d.get("eligible") is not True or d.get("compatible") is not True or d["outcome"]!="won" or d.get("winner")!=0 or d["skipped"]*20>d["actions"] or d.get("invalid")!="":
-        return False
+    if not qualified(d):return False
     lengths=[d["family_rows"]*WIDTHS[0]*4,d["spatial_rows"]*WIDTHS[1]*4]
     if min(lengths)<=0 or sum(lengths)>MAX_BYTES:return False
     try:
@@ -67,12 +172,19 @@ def verified(path,d,deep):
             if f.is_symlink() or not f.is_file() or f.stat().st_size!=lengths[i]:return False
         source=path/"model.bin"
         if source.is_symlink() or not source.is_file() or source.stat().st_size>64*1024*1024:return False
-        sha=hashlib.sha256()
         with source.open("rb") as f:
+            stat=os.fstat(f.fileno())
+            if stat.st_size>64*1024*1024:return False
+            key=(stat.st_dev,stat.st_ino,stat.st_size,stat.st_mtime_ns,stat.st_ctime_ns,deep)
+            if hash_cache is not None and key in hash_cache:
+                return hash_cache[key]==d["model_sha256"]
             if f.read(4)!=(b"AYN5" if deep else b"AYN4"):return False
+            sha=hashlib.sha256()
             f.seek(0)
             for block in iter(lambda:f.read(1024*1024),b""):sha.update(block)
-        return sha.hexdigest()==d["model_sha256"]
+            digest=sha.hexdigest()
+            if hash_cache is not None:hash_cache[key]=digest
+        return digest==d["model_sha256"]
     except OSError:return False
 
 def valid_rows(a,kind):
@@ -85,46 +197,148 @@ def valid_rows(a,kind):
         return False
     return bool(np.all(mask.astype(np.int64)&(1<<action.astype(np.int64))))
 
-def load_samples(root,deep,rng,per_head=768):
-    import numpy as np
-    games=[(p,d) for p,d in manifests(root) if d.get("eligible") is True]
-    # Search a bounded recent pool, then balance equally across games and heads.
-    games=[(p,d) for p,d in games[:MAX_GAMES*3] if verified(p,d,deep)][:MAX_GAMES]
-    train=[[],[]];test=[[],[]];accepted=[]
-    per_game=max(8,per_head//max(1,len(games)))
-    separate=len(games)>=3
-    holdout_ids={p.name for p,d in games[::4]} if separate else set()
+def replay_order(games,rng,rotation=None,prefer_newest=True,stride=1):
+    """Newest arrivals first, then rotate scenarios/sources over the whole archive.
+
+    Only inexpensive metadata is ordered; verification is capped by the caller.
+    Use server-side manifest mtime for newly arrived offline Android games.
+    """
+    if not games:return []
+    def arrived(item):
+        try:return (item[0].joinpath("human-result.json").stat().st_mtime_ns,item[0].name)
+        except OSError:return (0,item[0].name)
+    # A few newly arrived, different scenarios get priority; most slots
+    # remain available for the long-term rotating archive.
+    newest=[];seen=set()
+    if prefer_newest:
+        for path,d in sorted(games,key=arrived,reverse=True):
+            if scenario(d) in seen:continue
+            newest.append((path,d));seen.add(scenario(d))
+            if len(newest)>=3:break
+    recent_paths={p for p,d in newest}
+    buckets=defaultdict(list)
     for path,d in games:
-        pairs=[]
-        try:
-            for kind,key in enumerate(("family_rows","spatial_rows")):
-                n=d[key]
-                if n<4:break
-                data=np.memmap(path/NAMES[kind],dtype="<f4",mode="r",shape=(n,WIDTHS[kind]))
-                # Split before training: disjoint samples, even if a small game.
-                # Rare action families (e.g. defensive builds) should not disappear
-                # beneath thousands of moves. Temper frequency compensation and
-                # keep at most a 3x weight difference; actual labels stay unchanged.
-                weights=None
-                if kind==0:
-                    labels=np.array(data[:,INPUTS+1],dtype=np.float32)
-                    if not np.isfinite(labels).all() or np.any(labels<0) or np.any(labels>=ACTIONS) or np.any(labels!=np.floor(labels)):break
-                    labels=labels.astype(np.int64)
-                    counts=np.bincount(labels,minlength=ACTIONS)
-                    weights=np.sqrt(counts.max()/counts[labels]).clip(1,3)
-                    weights=weights/weights.sum()
-                indices=rng.choice(n,min(n,per_game),replace=False,p=weights)
-                a=np.array(data[indices],dtype=np.float32);del data
-                if not valid_rows(a,kind):break
-                if separate:pairs.append((a[:0],a) if path.name in holdout_ids else (a,a[:0]))
-                else:
-                    # Keep contiguous examples together where only one or two games exist.
-                    a=a[np.argsort(indices)];sep=max(1,len(a)//4);pairs.append((a[:-sep],a[-sep:]))
-            if len(pairs)!=2:continue
-            for kind,(a,b) in enumerate(pairs):train[kind].append(a);test[kind].append(b)
-            accepted.append(path.name)
-        except (OSError,ValueError):continue
-    return ([np.concatenate(x) for x in train],[np.concatenate(x) for x in test],accepted) if accepted and all(sum(len(a) for a in x)>0 for x in train+test) else ([],[],[])
+        if path not in recent_paths:buckets[(d["size"],d["bots"],source_kind(d))].append((path,d))
+    keys=sorted(buckets)
+    if rotation is None:rng.shuffle(keys)
+    for key in keys:
+        items=buckets[key]
+        if rotation is None:rng.shuffle(items)
+        else:items.sort(key=lambda g:hashlib.sha256(g[0].name.encode("ascii")).digest())
+        buckets[key]=deque(items)
+    archive=[]
+    while keys:
+        next_keys=[]
+        for key in keys:
+            archive.append(buckets[key].popleft())
+            if buckets[key]:next_keys.append(key)
+        keys=next_keys
+    if rotation is not None and archive:
+        # In a static archive, non-overlapping windows eventually visit every
+        # scenario instead of repeatedly selecting the same recent games.
+        offset=(rotation*max(1,stride))%len(archive)
+        archive=archive[offset:]+archive[:offset]
+    return newest+archive
+
+
+def reserve_tail(n):
+    return n-max(1,n//4)
+
+
+def sample_game(path,d,mode,limit,rng):
+    import numpy as np
+    pairs=[]
+    for kind,key in enumerate(("family_rows","spatial_rows")):
+        n=d[key]
+        lo,hi=(0,reserve_tail(n)) if mode=="train" else (reserve_tail(n),n) if mode=="tail" else (0,n)
+        length=hi-lo
+        if n<4 or length<1:return None
+        data=np.memmap(path/NAMES[kind],dtype="<f4",mode="r",shape=(n,WIDTHS[kind]))
+        # Action balancing is estimated only on the training partition.
+        # The reserved tail is never used for weighting or sampling gradients.
+        weights=None
+        if kind==0 and mode=="train":
+            labels=np.array(data[lo:hi,INPUTS+1],dtype=np.float32)
+            if not np.isfinite(labels).all() or np.any(labels<0) or np.any(labels>=ACTIONS) or np.any(labels!=np.floor(labels)):
+                return None
+            labels=labels.astype(np.int64)
+            counts=np.bincount(labels,minlength=ACTIONS)
+            weights=np.sqrt(counts.max()/counts[labels]).clip(1,3)
+            weights=weights/weights.sum()
+        # Stable uniform heldout sample; independent of the run's RNG.
+        choice=rng if mode=="train" else np.random.default_rng(int.from_bytes(
+            hashlib.sha256(f"human-heldout-v2:{path.name}:{mode}:{kind}".encode()).digest()[:8],"big"))
+        indices=choice.choice(length,min(length,limit),replace=False,p=weights)+lo
+        a=np.array(data[indices],dtype=np.float32);del data
+        if not valid_rows(a,kind):return None
+        pairs.append(a)
+    return pairs
+
+
+def load_samples(root,deep,rng,per_head=768,*,rows=None,details=None,rotation=None,prefer_newest=True,interrupt=lambda:None):
+    """Bounded balanced updates; a rotating archive and a permanent split.
+
+    Whole heldout scenarios are preferred. With a sparse archive, the final
+    quarter of every training game's chronology is permanently excluded from
+    gradients and can serve as a weaker fallback evaluation.
+    """
+    import numpy as np
+    if type(per_head) is not int or per_head<8:raise ValueError("Invalid human replay sample budget")
+    games=[(p,d) for p,d in (manifests(root) if rows is None else rows) if qualified(d)]
+    training=[g for g in games if not is_holdout(g[1])]
+    heldout=[g for g in games if is_holdout(g[1])]
+    train=[[],[]];test=[[],[]];chosen_train=[];chosen_hold=[];cache={}
+    train_count=min(MAX_GAMES,len(training),max(1,per_head//8))
+    test_budget=max(8,per_head//3)
+    hold_count=min(MAX_HOLDOUT_GAMES,len(heldout),max(1,test_budget//4))
+    checked=0
+
+    def collect(candidates,count,budget,mode,out,selected):
+        nonlocal checked
+        if not count:return
+        ordered=replay_order(candidates,rng,rotation,prefer_newest,count)
+        # One sample of each scenario before considering duplicate seeds.
+        unique=[];duplicates=[];seen=set()
+        for item in ordered:
+            k=scenario(item[1])
+            (duplicates if k in seen else unique).append(item)
+            seen.add(k)
+        for path,d in (unique+duplicates)[:count*VERIFY_FACTOR]:
+            if len(selected)>=count:break
+            checked+=1
+            interrupt()
+            if not verified(path,d,deep,cache):continue
+            try:pairs=sample_game(path,d,mode,max(1,budget//count),rng)
+            except (OSError,ValueError):continue
+            if pairs is None:continue
+            for kind,a in enumerate(pairs):out[kind].append(a)
+            selected.append((path,d))
+
+    collect(training,train_count,per_head,"train",train,chosen_train)
+    collect(heldout,hold_count,test_budget,"whole",test,chosen_hold)
+    mode="whole_game" if chosen_hold else "reserved_tail"
+    if not chosen_hold and chosen_train:
+        # Fixed chronological tail: unlike a shuffled row split, a sample can
+        # never be validation today and training tomorrow.
+        for path,d in chosen_train:
+            interrupt()
+            try:pairs=sample_game(path,d,"tail",max(1,test_budget//len(chosen_train)),rng)
+            except (OSError,ValueError):continue
+            if pairs is None:continue
+            for kind,a in enumerate(pairs):test[kind].append(a)
+            chosen_hold.append((path,d))
+    if details is not None:
+        details.update(eligible_games=len(games),training_pool=len(training),holdout_pool=len(heldout),
+            training_games=len(chosen_train),holdout_games=len(chosen_hold),holdout_mode=mode if chosen_hold else "none",
+            checked_games=checked,training_ids=[p.name for p,d in chosen_train],
+            holdout_ids=[p.name for p,d in chosen_hold],
+            scenario_count=len({scenario(d) for _,d in chosen_train}),
+            training_sources=dict(Counter(source_kind(d) for _,d in chosen_train)),
+            training_map_sizes=dict(Counter(str(d["size"]) for _,d in chosen_train)),
+            training_bot_counts=dict(Counter(str(d["bots"]) for _,d in chosen_train)))
+    if not all(train+test):return [],[],[]
+    ids=list(dict.fromkeys(p.name for p,d in chosen_train+chosen_hold))
+    return [np.concatenate(a) for a in train],[np.concatenate(a) for a in test],ids
 
 def ppo_anchors(rollouts,rng,limit=192):
     """Bounded uniform real self-play sample, without iterating or allocating a permutation of all rows."""
@@ -144,7 +358,7 @@ def ppo_anchors(rollouts,rng,limit=192):
         result.append(np.concatenate(pieces))
     return result
 
-def improve(optimizer,root,rollouts,seed,interrupt=lambda:None):
+def improve(optimizer,root,rollouts,seed,interrupt=lambda:None,*,rows=None,rotation=None,prefer_newest=True):
     """Conservative behaviour cloning with a PPO-state trust region.
     Uses separate stateless SGD; the PPO Adam state is not overwritten.
     All CPU weights are restored if acceptance fails or the update is interrupted.
@@ -153,9 +367,17 @@ def improve(optimizer,root,rollouts,seed,interrupt=lambda:None):
     import torch
     from torch.nn import functional as F
     rng=np.random.default_rng(seed)
-    train,test,games=load_samples(root,optimizer.deep,rng)
-    result=dict(games=len(games),samples=0,accepted=False,status="no_eligible_wins")
-    if not games:return result
+    result=dict(games=0,samples=0,accepted=False,status="no_eligible_wins")
+    if any(n<8 for n in rollouts.counts):
+        return dict(result,status="not_enough_ppo_anchors")
+    train,test,games=load_samples(root,optimizer.deep,rng,rows=rows,details=result,rotation=rotation,prefer_newest=prefer_newest,interrupt=interrupt)
+    result["games"]=len(games)
+    if not games:
+        if result.get("eligible_games") and not result.get("training_games"):
+            result["status"]="no_training_partition"
+        elif result.get("training_games"):
+            result["status"]="no_validation_examples"
+        return result
     anchors=ppo_anchors(rollouts,rng)
     if any(len(a)<8 for a in anchors):
         return dict(result,status="not_enough_ppo_anchors")

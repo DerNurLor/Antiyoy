@@ -26,7 +26,8 @@ def verify(directory,legacy=True):
         if d.get("model_sha256") not in (sha,None):return None
         if d.get("model_sha256") is None and (not legacy or d.get("backend") in ("cuda","cpu")):return None
         if any(type(d.get(k)) is not int or d[k]<0 for k in ("ppo_games","ppo_samples")):return None
-        if d.get("checkpoint_schema")==1:
+        if "checkpoint_schema" in d:
+            if type(d["checkpoint_schema"]) is not int or d["checkpoint_schema"]!=1:return None
             if d.get("model_sha256")!=sha or digest(o)!=d.get("optimizer_sha256"):return None
         elif not legacy:return None
         return d

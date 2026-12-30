@@ -8,6 +8,7 @@ import secrets
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 import benchmark
@@ -56,6 +57,8 @@ class Controller:
         self.process = None
         self.session = None
         self.launching = False
+        self.launch_owned_pause = False
+        self.startup_deadline = None
         self.error = None
         self.model = None
         self.model_hash = None
@@ -68,6 +71,7 @@ class Controller:
     def renew(self):
         while not self.done.wait(1):
             with self.lock:
+                self.observe_process()
                 if self.token:
                     try:
                         if self.request.read_text().strip() == self.token:
@@ -77,6 +81,34 @@ class Controller:
                 if self.session and self.process and self.process.poll() is None:
                     try:(self.session/"lease").touch()
                     except OSError:pass
+
+    def release_launch_pause(self):
+        # Only release the lease acquired by this launch, never a user's
+        # explicit pause. A failed unlink stops renewal so the lease expires.
+        if not self.launch_owned_pause:return
+        self.launch_owned_pause=False
+        if not self.token:return
+        try:
+            if self.request.read_text().strip()==self.token:self.request.unlink()
+        except FileNotFoundError:pass
+        except OSError as exc:
+            self.error=(self.error or "")+f" Не удалось удалить паузу; она истечёт автоматически: {exc}"
+        self.token=None
+
+    def observe_process(self):
+        """Check startup even with no browser/status requests."""
+        if self.process is None:return
+        if self.process.poll() is not None:
+            code=self.process.returncode
+            self.stop_game()
+            self.error=self.error or f"Игра завершилась (код {code}). Можно начать новую партию."
+            self.release_launch_pause()
+        elif self.startup_deadline is not None:
+            if self.verified_game():self.startup_deadline=None
+            elif self.process is not None and time.monotonic()>=self.startup_deadline:
+                self.error="Игровой движок не подтвердил запуск вовремя."
+                self.stop_game()
+                self.release_launch_pause()
 
     def request_pause(self):
         if not self.token:
@@ -145,16 +177,13 @@ class Controller:
                 or game["invalid_actions"] != 0):
             self.error = "Движок не подтвердил точную модель. Партия остановлена; обнови и перезапусти тренер и монитор."
             self.stop_game()
+            self.release_launch_pause()
             return None
         return game
 
     def state(self):
         with self.lock:
-            if self.process is not None and self.process.poll() is not None:
-                if not self.error:
-                    code=self.process.returncode
-                    self.error=f"Игра завершилась (код {code}). Можно продолжить обучение или начать новую партию."
-                self.process=None
+            self.observe_process()
             game=self.verified_game()
             return {"requested":bool(self.token),"paused":self.paused(),"launching":self.launching,
                     "playing":bool(self.process),"session":self.session.name if self.session else None,
@@ -166,6 +195,7 @@ class Controller:
     def pause(self):
         with self.lock:
             self.request_pause()
+            self.launch_owned_pause=False
 
     def start(self, options):
         source=options.get("model","champion")
@@ -176,6 +206,7 @@ class Controller:
         if (source not in ("champion","current",*benchmark.KINDS) and not (isinstance(source,str) and source.startswith("league:"))) or type(size) is not int or size not in (1,2,4,9,16) or type(bots) is not int or not 1<=bots<=5:
             raise ValueError("Invalid match options")
         with self.lock:
+            self.observe_process()
             if self.launching or (self.process and self.process.poll() is None):
                 raise ValueError("A browser match is already active")
             self.launch_owned_pause=not self.token
@@ -240,18 +271,15 @@ class Controller:
                 env=os.environ.copy();env.setdefault("LIBGL_ALWAYS_SOFTWARE","1");env["ALSOFT_DRIVERS"]="null"
                 env["ANTIYOY_PLAY_MODEL_SHA256"]=self.model_hash
                 with (session/"game.log").open("wb") as out:
-                    self.process=subprocess.Popen(["xvfb-run","-a"]+cmd,cwd=REPO/"assets",env=env,stdout=out,stderr=subprocess.STDOUT,start_new_session=True)
+                    wrapped=[sys.executable,str(HERE/"process_guard.py"),str(os.getpid()),"xvfb-run","-a",*cmd]
+                    self.process=subprocess.Popen(wrapped,cwd=REPO/"assets",env=env,stdout=out,stderr=subprocess.STDOUT,start_new_session=True)
+                self.startup_deadline=time.monotonic()+120
                 self.launching=False
         except Exception as exc:
             with self.lock:
                 if generation==self.generation:
                     self.error=str(exc);self.launching=False
-                    # A failed automatic launch must not renew an orphaned pause.
-                    if getattr(self,"launch_owned_pause",False) and self.token:
-                        try:
-                            if self.request.read_text().strip()==self.token:self.request.unlink()
-                        except FileNotFoundError:pass
-                        self.token=None
+                    self.release_launch_pause()
 
     def input(self, events, session=None):
         if not isinstance(events,list) or len(events)>64:
@@ -278,7 +306,7 @@ class Controller:
             except OSError:return None
 
     def stop_game(self):
-        self.generation+=1;self.launching=False
+        self.generation+=1;self.launching=False;self.startup_deadline=None
         p=self.process;self.process=None
         if p and p.poll() is None:
             try:
@@ -306,7 +334,7 @@ class Controller:
                 except FileNotFoundError:pass
                 # Preserve the token on an unexpected I/O error, so the caller
                 # can retry rather than falsely reporting a released pause.
-            self.token=None;self.error=None;self.session=None;self.model=None;self.model_hash=None;self.model_source=None
+            self.token=None;self.launch_owned_pause=False;self.error=None;self.session=None;self.model=None;self.model_hash=None;self.model_source=None
 
     def close(self):
         self.done.set()
