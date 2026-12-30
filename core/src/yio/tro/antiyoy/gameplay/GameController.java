@@ -1059,7 +1059,6 @@ public class GameController {
         boolean success = snapshotManager.undoAction();
 
         if (success) {
-            HumanExperience.invalidate(this,"undo");
             resetCurrentTouchCount();
         }
     }

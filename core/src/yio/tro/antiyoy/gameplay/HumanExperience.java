@@ -9,7 +9,7 @@ import yio.tro.antiyoy.gameplay.rules.GameRules;
 
 /** Browser and connected Android, outcome-labelled demonstrations. Never changes the rules or acting policy.
  * A row is committed AFTER its real engine action succeeds. No PPO probabilities or invented returns.
- * An atomic result manifest is the commit marker; partial/abandoned/undone games are not trainable.
+ * An atomic result manifest is the commit marker; undone branches are truncated before publication.
  */
 public final class HumanExperience {
     private static HumanExperience active;
@@ -35,6 +35,7 @@ public final class HumanExperience {
     private FileOutputStream familyFile,spatialFile;
     private int familyRows,spatialRows,actions,skipped,turns;
     private long bytes;
+    private long undoCount,discardedActions;
     private boolean newTurn=true,done;
     private String invalid="",outcome="playing";
 
@@ -53,6 +54,51 @@ public final class HumanExperience {
     private static HumanExperience forGame(GameController gc){
         HumanExperience h=active;
         return h!=null&&h.gc==gc&&!h.done?h:null;
+    }
+    /** One checkpoint per actual engine undo snapshot, including grouped moves. */
+    public static final class Checkpoint {
+        private final HumanExperience owner;
+        private final int familyRows,spatialRows,actions,skipped,turns;
+        private final long bytes;
+        private final boolean newTurn;
+        private final AiNeural.DemonstrationState observer;
+        private Checkpoint(HumanExperience h){
+            owner=h;familyRows=h.familyRows;spatialRows=h.spatialRows;
+            actions=h.actions;skipped=h.skipped;turns=h.turns;bytes=h.bytes;newTurn=h.newTurn;
+            observer=h.observer.snapshotDemonstration();
+        }
+    }
+    public static Checkpoint checkpoint(GameController gc){
+        HumanExperience h=forGame(gc);
+        if(h==null||gc.turn!=0||!gc.isPlayerTurn()||!h.invalid.isEmpty())return null;
+        return new Checkpoint(h);
+    }
+    private static long rowBytes(boolean spatial){
+        return 4L*(NeuralPolicy.INPUTS+2+(spatial?NeuralPolicy.POINTER_WIDTH*NeuralPolicy.CANDIDATE_FEATURES:0));
+    }
+    private static void rewind(FileOutputStream file,long expected,long target)throws IOException{
+        java.nio.channels.FileChannel channel=file.getChannel();
+        if(target<0||target>expected||channel.size()!=expected||channel.position()!=expected)
+            throw new IOException("Human replay offset mismatch");
+        channel.truncate(target);
+        channel.position(target);
+    }
+    public static void restore(GameController gc,Checkpoint checkpoint){
+        HumanExperience h=forGame(gc);
+        if(h==null||gc.turn!=0||!gc.isPlayerTurn()||!h.invalid.isEmpty())return;
+        if(checkpoint==null||checkpoint.owner!=h||checkpoint.actions>h.actions||
+                checkpoint.familyRows>h.familyRows||checkpoint.spatialRows>h.spatialRows||
+                checkpoint.bytes!=checkpoint.familyRows*rowBytes(false)+checkpoint.spatialRows*rowBytes(true)){
+            h.invalid="undo_untracked";h.closeStreams();return;
+        }
+        try{
+            rewind(h.familyFile,h.familyRows*rowBytes(false),checkpoint.familyRows*rowBytes(false));
+            rewind(h.spatialFile,h.spatialRows*rowBytes(true),checkpoint.spatialRows*rowBytes(true));
+            h.observer.restoreDemonstration(checkpoint.observer);
+            h.undoCount++;h.discardedActions+=h.actions-checkpoint.actions;
+            h.familyRows=checkpoint.familyRows;h.spatialRows=checkpoint.spatialRows;h.actions=checkpoint.actions;
+            h.skipped=checkpoint.skipped;h.turns=checkpoint.turns;h.bytes=checkpoint.bytes;h.newTurn=checkpoint.newTurn;
+        }catch(IOException|RuntimeException e){h.invalid="recording_error";h.closeStreams();}
     }
     public static Pending before(GameController gc,int type,Province province,Unit unit,Hex target){
         HumanExperience h=forGame(gc);
@@ -107,7 +153,7 @@ public final class HumanExperience {
         if(done)return;done=true;outcome=result;closeStreams();
         File tmp=new File(dir,"human-result.tmp");
         try(FileOutputStream out=new FileOutputStream(tmp)){
-            String json="{\"schema\":1,\"outcome\":\""+outcome+"\",\"winner\":"+winner+",\"model_sha256\":\""+hash+"\",\"size\":"+size+",\"bots\":"+bots+",\"seed\":"+seed+",\"compatible\":"+compatible+",\"eligible\":"+eligible()+",\"invalid\":\""+invalid+"\",\"actions\":"+actions+",\"turns\":"+turns+",\"skipped\":"+skipped+",\"family_rows\":"+familyRows+",\"spatial_rows\":"+spatialRows+",\"timestamp_ms\":"+System.currentTimeMillis()+"}";
+            String json="{\"schema\":1,\"outcome\":\""+outcome+"\",\"winner\":"+winner+",\"model_sha256\":\""+hash+"\",\"size\":"+size+",\"bots\":"+bots+",\"seed\":"+seed+",\"compatible\":"+compatible+",\"eligible\":"+eligible()+",\"invalid\":\""+invalid+"\",\"actions\":"+actions+",\"turns\":"+turns+",\"skipped\":"+skipped+",\"family_rows\":"+familyRows+",\"spatial_rows\":"+spatialRows+",\"recording_revision\":2,\"undo_count\":"+undoCount+",\"discarded_actions\":"+discardedActions+",\"timestamp_ms\":"+System.currentTimeMillis()+"}";
             out.write(json.getBytes("UTF-8"));out.getFD().sync();
         }catch(IOException e){System.err.println("Human result not saved: "+e);return;}
         if(!tmp.renameTo(new File(dir,"human-result.json")))System.err.println("Human result not committed");
@@ -116,6 +162,6 @@ public final class HumanExperience {
     public static void close(){if(active!=null){active.finish("abandoned",-1);active=null;}}
     public static String status(){
         HumanExperience h=active;
-        return h==null?"":",\"human_result\":\""+h.outcome+"\",\"human_actions\":"+h.actions+",\"human_examples\":"+(h.familyRows+h.spatialRows)+",\"human_skipped\":"+h.skipped+",\"human_eligible\":"+h.eligible();
+        return h==null?"":",\"human_result\":\""+h.outcome+"\",\"human_actions\":"+h.actions+",\"human_examples\":"+(h.familyRows+h.spatialRows)+",\"human_skipped\":"+h.skipped+",\"human_undo_count\":"+h.undoCount+",\"human_discarded_actions\":"+h.discardedActions+",\"human_eligible\":"+h.eligible();
     }
 }

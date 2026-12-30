@@ -30,6 +30,7 @@ public class LevelSnapshot {
     private String countryLedger;
     private boolean sparse;
     boolean used;
+    HumanExperience.Checkpoint humanCheckpoint;
 
 
     public LevelSnapshot(GameController gameController) {
@@ -50,6 +51,7 @@ public class LevelSnapshot {
 
 
     void defaultValues() {
+        humanCheckpoint = null;
         if (fieldCopy != null) {
             for (int i = 0; i < fieldCopy.length; i++) java.util.Arrays.fill(fieldCopy[i], null);
         }

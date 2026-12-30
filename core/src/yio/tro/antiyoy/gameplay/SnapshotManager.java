@@ -62,6 +62,7 @@ public class SnapshotManager {
 
         LevelSnapshot snapshot = getNextSnapshot();
         snapshot.take();
+        snapshot.humanCheckpoint = HumanExperience.checkpoint(gameController);
 
         levelSnapshots.add(snapshot);
     }
@@ -93,11 +94,15 @@ public class SnapshotManager {
 
 
     public boolean undoAction() {
+        // A committed turn or finished match cannot be reopened by a delayed UI event.
+        if (!gameController.isPlayerTurn() || gameController.finishGameManager.isFinished()) return false;
         int lastIndex = levelSnapshots.size() - 1;
         if (lastIndex < 0) return false;
 
         LevelSnapshot lastSnapshot = levelSnapshots.get(lastIndex);
         lastSnapshot.recreate();
+        HumanExperience.restore(gameController, lastSnapshot.humanCheckpoint);
+        lastSnapshot.humanCheckpoint = null;
 
         levelSnapshots.remove(lastSnapshot);
         addFreeSnapshot(lastSnapshot);

@@ -15,7 +15,7 @@ fi
 export ANDROID_HOME="$sdk"
 mkdir -p "$here/dist"
 # Remove only the previous output of this script, not user source files.
-rm -f "$here/dist/Antiyoy-Extended-v0.9.0-debug.apk"
+rm -f "$here/dist/Antiyoy-Extended-v0.9.1-debug.apk"
 gradle --no-daemon --project-dir "$here/android-build" "-PantiyoyRoot=$repo" assembleDebug
 apk="$here/android-build/build/outputs/apk/debug/android-build-debug.apk"
 if [ ! -f "$apk" ]; then
@@ -26,5 +26,5 @@ fi
 "$sdk/build-tools/34.0.0/apksigner" verify --verbose "$apk"
 "$sdk/build-tools/34.0.0/aapt" dump badging "$apk" | tee "$here/dist/apk-badging.txt"
 grep -q "name='yio.tro.antiyoy.extended.living'" "$here/dist/apk-badging.txt"
-cp "$apk" "$here/dist/Antiyoy-Extended-v0.9.0-debug.apk"
-sha256sum "$here/dist/Antiyoy-Extended-v0.9.0-debug.apk" | tee "$here/dist/apk-sha256.txt"
+cp "$apk" "$here/dist/Antiyoy-Extended-v0.9.1-debug.apk"
+sha256sum "$here/dist/Antiyoy-Extended-v0.9.1-debug.apk" | tee "$here/dist/apk-sha256.txt"

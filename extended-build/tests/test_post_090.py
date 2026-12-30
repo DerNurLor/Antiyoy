@@ -83,6 +83,17 @@ with tempfile.TemporaryDirectory() as temp:
     assert (original/human_replay.NAMES[0]).read_bytes()[:4]==b"\x00"*4
     rows=human_replay.manifests(root)
     assert len(rows)==1 and human_replay.verified(*rows[0],False)
+    # Revision 2 packets preserve diagnostic metadata and accept clean post-undo wins.
+    result.update(recording_revision=2,undo_count=2,discarded_actions=5)
+    new_session="b"*20
+    assert accept(packet(),new_session)==dict(ok=True,duplicate=False,eligible=True,session=new_session)
+    rows=human_replay.manifests(root)
+    assert len(rows)==2 and all(human_replay.verified(*row,False) for row in rows)
+    assert next(d for p,d in rows if p.name==new_session)["discarded_actions"]==5
+    result.update(undo_count=0)
+    rejects(lambda:accept(packet(),"c"*20))
+    assert not (root/"play-sessions"/("c"*20)).exists()
+
     # Malformed config, revocation and no authorization bypass.
     link.configure({"action":"disable"})
     assert not link.authorize("Bearer "+token)

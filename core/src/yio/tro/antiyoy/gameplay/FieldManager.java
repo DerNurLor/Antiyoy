@@ -899,8 +899,8 @@ public class FieldManager implements EncodeableYio{
         // check for unmergeable situation
         if (isUnmergeableSituationDetected(province, hex, strength)) return false;
 
-        HumanExperience.Pending human = HumanExperience.before(gameController,strength,province,null,hex);
         gameController.takeSnapshot();
+        HumanExperience.Pending human = HumanExperience.before(gameController,strength,province,null,hex);
         province.money -= GameRules.PRICE_UNIT * strength;
         gameController.getMatchStatistics().onMoneySpent(gameController.turn, GameRules.PRICE_UNIT * strength);
         gameController.replayManager.onUnitBuilt(province, hex, strength);
@@ -960,8 +960,8 @@ public class FieldManager implements EncodeableYio{
     public boolean buildTower(Province province, Hex hex) {
         if (province == null) return false;
         if (province.hasMoneyForTower()) {
-            HumanExperience.Pending human = HumanExperience.before(gameController,NeuralLegalActions.TOWER,province,null,hex);
             gameController.takeSnapshot();
+            HumanExperience.Pending human = HumanExperience.before(gameController,NeuralLegalActions.TOWER,province,null,hex);
             gameController.replayManager.onTowerBuilt(hex, false);
             int old=hex.objectInside;
             addSolidObject(hex, Obj.TOWER);
@@ -984,8 +984,8 @@ public class FieldManager implements EncodeableYio{
         if (province == null) return false;
 
         if (province.hasMoneyForStrongTower()) {
-            HumanExperience.Pending human = HumanExperience.before(gameController,NeuralLegalActions.FORT,province,null,hex);
             gameController.takeSnapshot();
+            HumanExperience.Pending human = HumanExperience.before(gameController,NeuralLegalActions.FORT,province,null,hex);
             gameController.replayManager.onTowerBuilt(hex, true);
             int old=hex.objectInside;
             addSolidObject(hex, Obj.STRONG_TOWER);
@@ -1012,8 +1012,8 @@ public class FieldManager implements EncodeableYio{
         }
 
         if (province.hasMoneyForFarm()) {
-            HumanExperience.Pending human = HumanExperience.before(gameController,NeuralLegalActions.FARM,province,null,hex);
             gameController.takeSnapshot();
+            HumanExperience.Pending human = HumanExperience.before(gameController,NeuralLegalActions.FARM,province,null,hex);
             gameController.replayManager.onFarmBuilt(hex);
             province.money -= province.getCurrentFarmPrice();
             gameController.getMatchStatistics().onMoneySpent(gameController.turn, province.getCurrentFarmPrice());
@@ -1035,8 +1035,8 @@ public class FieldManager implements EncodeableYio{
     public boolean buildTree(Province province, Hex hex) {
         if (province == null) return false;
         if (province.hasMoneyForTree()) {
-            HumanExperience.Pending human = HumanExperience.before(gameController,NeuralLegalActions.TREE,province,null,hex);
             gameController.takeSnapshot();
+            HumanExperience.Pending human = HumanExperience.before(gameController,NeuralLegalActions.TREE,province,null,hex);
             spawnTree(hex);
             addAnimHex(hex);
             province.money -= GameRules.PRICE_TREE;

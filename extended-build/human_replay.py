@@ -37,8 +37,19 @@ def is_holdout(d):
     return int.from_bytes(hashlib.sha256(key.encode()).digest()[:8],"big")%5==0
 
 
+def recording_metadata_valid(d):
+    # v1 legacy records have no journal metadata. A legacy undo was permanently
+    # invalidated and its missing observations cannot be recovered from counters.
+    keys=("recording_revision","undo_count","discarded_actions")
+    if not any(k in d for k in keys):
+        return True
+    return (type(d.get("recording_revision")) is int and d["recording_revision"]==2
+            and all(type(d.get(k)) is int and 0<=d[k]<=10**15 for k in keys[1:])
+            and (d["undo_count"]>0 or d["discarded_actions"]==0))
+
+
 def qualified(d):
-    return (d.get("eligible") is True and d.get("compatible") is True
+    return (recording_metadata_valid(d) and d.get("eligible") is True and d.get("compatible") is True
             and d.get("outcome")=="won" and d.get("winner")==0
             and d.get("invalid")=="" and d["skipped"]*20<=d["actions"]
             and d["size"] in (1,2,4,9,16,36,64) and 1<=d["bots"]<=5
@@ -143,7 +154,8 @@ def manifests(root):
                 continue
             if type(d.get("eligible")) is not bool or type(d.get("compatible")) is not bool or not isinstance(d.get("invalid"),str):
                 continue
-            output.append((path,{k:d[k] for k in ("schema","outcome","winner","model_sha256","size","bots","seed","compatible","eligible","invalid","actions","turns","skipped","family_rows","spatial_rows","timestamp_ms","source") if k in d}))
+            if not recording_metadata_valid(d):continue
+            output.append((path,{k:d[k] for k in ("schema","outcome","winner","model_sha256","size","bots","seed","compatible","eligible","invalid","actions","turns","skipped","family_rows","spatial_rows","timestamp_ms","source","recording_revision","undo_count","discarded_actions") if k in d}))
         except (OSError,ValueError,TypeError):
             continue
     return sorted(output,key=lambda item:(item[1]["timestamp_ms"],item[0].name),reverse=True)
@@ -155,10 +167,13 @@ def summary(root):
     return dict(matches=len(rows),android_matches=sum(d.get("source")=="android" for _,d in rows),wins=sum(d["outcome"]=="won" for _,d in rows),
                 losses=sum(d["outcome"]=="lost" for _,d in rows),
                 abandoned=sum(d["outcome"]=="abandoned" for _,d in rows),
-                victories_available=sum(d.get("eligible") is True for _,d in rows),
+                victories_available=len(eligible),
+                legacy_undo_matches=sum(d["invalid"]=="undo" for _,d in rows),
+                cleaned_undo_matches=sum(d.get("undo_count",0)>0 and d["invalid"]=="" for _,d in rows),
+                discarded_actions=sum(d.get("discarded_actions",0) for _,d in rows),
                 qualified_games=len(eligible),training_pool=len(eligible)-heldout,holdout_pool=heldout,
                 scenario_count=len({scenario(d) for _,d in eligible}),
-                rows=sum(d["family_rows"]+d["spatial_rows"] for _,d in rows if d.get("eligible") is True),
+                rows=sum(d["family_rows"]+d["spatial_rows"] for _,d in eligible),
                 recent=[dict(d,partition=("holdout" if is_holdout(d) else "train") if qualified(d) else "excluded") for _,d in rows[:8]])
 
 def verified(path,d,deep,hash_cache=None):

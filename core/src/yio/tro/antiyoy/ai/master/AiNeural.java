@@ -132,6 +132,25 @@ public final class AiNeural extends AiStrategic {
         return legal.get(start);
     }
     /** Same observations, mask and pointer hierarchy as the policy. Never invokes inference. */
+    /** The observation cache and its temporal deltas are part of a demonstration's history. */
+    public static final class DemonstrationState {
+        private final int ownTurns,selected;
+        private final float[] nationFeatures,graphFeatures;
+        private final NationObservation.Checkpoint intelligence;
+        private DemonstrationState(AiNeural actor){
+            ownTurns=actor.ownTurns;selected=actor.selected;
+            nationFeatures=actor.nationFeatures==null?null:actor.nationFeatures.clone();
+            graphFeatures=actor.graphFeatures==null?null:actor.graphFeatures.clone();
+            intelligence=actor.intelligence.checkpoint();
+        }
+    }
+    public DemonstrationState snapshotDemonstration(){return new DemonstrationState(this);}
+    public void restoreDemonstration(DemonstrationState state){
+        ownTurns=state.ownTurns;selected=state.selected;
+        nationFeatures=state.nationFeatures==null?null:state.nationFeatures.clone();
+        graphFeatures=state.graphFeatures==null?null:state.graphFeatures.clone();
+        intelligence.restore(state.intelligence);
+    }
     public void beginDemonstrationTurn(){
         ownTurns++;selected=0;nationFeatures=intelligence.collect(gameController,fraction);
         NeuralPolicy actor=NeuralRuntime.session==null?NeuralRuntime.packaged():NeuralRuntime.session.actor(fraction);

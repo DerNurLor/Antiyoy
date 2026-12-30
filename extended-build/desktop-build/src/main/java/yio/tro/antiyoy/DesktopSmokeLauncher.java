@@ -57,6 +57,12 @@ public final class DesktopSmokeLauncher {
         }
 
         /** Exercise the exact capture hooks and a real engine finish, in an isolated test directory. */
+        private yio.tro.antiyoy.gameplay.NeuralLegalActions.Action humanRecruit(){
+            var candidates=yio.tro.antiyoy.gameplay.NeuralLegalActions.enumerate(gameController,0,false,false).byType[1];
+            if(candidates.size()<2)throw new AssertionError("Expected multiple real target choices");
+            return candidates.stream().filter(a->a.target.fraction==0&&a.target.isFree()).findFirst().orElse(candidates.get(0));
+        }
+
         private void verifyHumanReplay(){
             try{
                 var root=java.nio.file.Files.createTempDirectory("human-replay-smoke-");
@@ -74,18 +80,41 @@ public final class DesktopSmokeLauncher {
                 gameController.turn=0;
                 for(var province:gameController.fieldManager.provinces)if(province.getFraction()==0)province.money=1000;
                 yio.tro.antiyoy.gameplay.HumanExperience.start(root.toFile(),gameController,sha,1,1,53,true);
-                for(int i=0;i<6;i++){
-                    var legal=yio.tro.antiyoy.gameplay.NeuralLegalActions.enumerate(gameController,0,false,false);
-                    var candidates=legal.byType[1];
-                    if(candidates.size()<2)throw new AssertionError("Expected multiple real target choices");
-                    var action=candidates.stream().filter(a->a.target.fraction==0&&a.target.isFree()).findFirst().orElse(candidates.get(0));
-                    if(!yio.tro.antiyoy.gameplay.NeuralLegalActions.execute(gameController,0,action))throw new AssertionError("Capture fixture action failed");
+                var family=root.resolve("human-family.bin");
+                var spatial=root.resolve("human-spatial.bin");
+                // An unsuccessful undo does not change anything. Undo the first real
+                // action, including the first observation of the turn, then repeat it.
+                gameController.snapshotManager.clear();
+                gameController.undoAction();
+                var first=humanRecruit();
+                String firstChoice=first.description();
+                if(!yio.tro.antiyoy.gameplay.NeuralLegalActions.execute(gameController,0,first))throw new AssertionError("First action failed");
+                byte[] originalFamily=java.nio.file.Files.readAllBytes(family);
+                byte[] originalSpatial=java.nio.file.Files.readAllBytes(spatial);
+                gameController.undoAction();
+                if(java.nio.file.Files.size(family)!=0||java.nio.file.Files.size(spatial)!=0)throw new AssertionError("Undo left first-action examples");
+                gameController.undoAction();
+                var repeated=yio.tro.antiyoy.gameplay.NeuralLegalActions.enumerate(gameController,0,false,false).byType[1].stream()
+                    .filter(a->a.description().equals(firstChoice)).findFirst().orElseThrow();
+                if(!yio.tro.antiyoy.gameplay.NeuralLegalActions.execute(gameController,0,repeated))throw new AssertionError("Repeated action failed");
+                if(!java.util.Arrays.equals(originalFamily,java.nio.file.Files.readAllBytes(family))||
+                    !java.util.Arrays.equals(originalSpatial,java.nio.file.Files.readAllBytes(spatial)))throw new AssertionError("Observation differs after undo");
+                for(int i=1;i<4;i++)if(!yio.tro.antiyoy.gameplay.NeuralLegalActions.execute(gameController,0,humanRecruit()))throw new AssertionError("Capture fixture action failed");
+                byte[] keptFamily=java.nio.file.Files.readAllBytes(family);
+                byte[] keptSpatial=java.nio.file.Files.readAllBytes(spatial);
+                for(int i=0;i<2;i++)if(!yio.tro.antiyoy.gameplay.NeuralLegalActions.execute(gameController,0,humanRecruit()))throw new AssertionError("Discard fixture action failed");
+                gameController.undoAction();gameController.undoAction();
+                if(!java.util.Arrays.equals(keptFamily,java.nio.file.Files.readAllBytes(family))||
+                    !java.util.Arrays.equals(keptSpatial,java.nio.file.Files.readAllBytes(spatial)))throw new AssertionError("Undo did not preserve exact preceding prefix");
+                for(int i=0;i<2;i++){
+                    var choices=yio.tro.antiyoy.gameplay.NeuralLegalActions.enumerate(gameController,0,false,false).byType[1];
+                    if(choices.size()<2||!yio.tro.antiyoy.gameplay.NeuralLegalActions.execute(gameController,0,choices.get(choices.size()-1)))throw new AssertionError("Replacement action failed");
                 }
                 // Test-only winner fixture; actual confirmation goes through FinishGameManager.
                 gameController.fieldManager.provinces.removeIf(province->province.getFraction()!=0);
                 gameController.finishGameManager.perform();
                 String result=java.nio.file.Files.readString(root.resolve("human-result.json"));
-                if(!result.contains("\"outcome\":\"won\"")||!result.contains("\"eligible\":true")||!result.contains("\"actions\":6"))throw new AssertionError(result);
+                if(!result.contains("\"outcome\":\"won\"")||!result.contains("\"eligible\":true")||!result.contains("\"actions\":6")||!result.contains("\"turns\":1")||!result.contains("\"undo_count\":3")||!result.contains("\"discarded_actions\":3"))throw new AssertionError(result);
                 for(int kind=0;kind<2;kind++){
                     var file=root.resolve(kind==0?"human-family.bin":"human-spatial.bin");
                     var data=java.nio.ByteBuffer.wrap(java.nio.file.Files.readAllBytes(file)).order(java.nio.ByteOrder.LITTLE_ENDIAN);

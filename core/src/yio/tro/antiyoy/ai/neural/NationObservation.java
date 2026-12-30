@@ -20,6 +20,15 @@ public final class NationObservation {
         "lowest_profit","farm_price","land_change","profit_change","army_change","farm_change","tower_change","friends","enemies","exposed_buildings"
     };
     private final Stats[] previous=new Stats[GameRules.MAX_FRACTIONS_QUANTITY];
+    /** collect() publishes new Stats objects; previously published objects are never mutated. */
+    public static final class Checkpoint {
+        private final Stats[] previous;
+        private Checkpoint(Stats[] previous){this.previous=previous.clone();}
+    }
+    public Checkpoint checkpoint(){return new Checkpoint(previous);}
+    public void restore(Checkpoint checkpoint){
+        System.arraycopy(checkpoint.previous,0,previous,0,previous.length);
+    }
     private static final class Stats {
         int f,land,provinces,largest,farms,towers,forts,capitals,trees,graves,empty,ready,army,border,shared,neutralBorder,protectedBorder,fortifiedBorder,exposed,insolvent,friends,enemies,relation;
         final int[] units=new int[4];

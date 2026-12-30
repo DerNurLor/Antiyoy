@@ -121,6 +121,7 @@ class MobileLink:
                     if type(d.get(k)) is not int:raise ValueError("Invalid replay metadata")
                 if d["size"] not in (1,2,4,9,16,36,64) or not 1<=d["bots"]<=15 or not isinstance(d.get("invalid"),str) or len(d["invalid"])>120:raise ValueError("Invalid match")
                 if type(d.get("compatible")) is not bool or type(d.get("eligible")) is not bool:raise ValueError("Invalid eligibility")
+                if not human_replay.recording_metadata_valid(d):raise ValueError("Invalid undo journal metadata")
                 if d["eligible"] and (not d["compatible"] or d["outcome"]!="won" or d["winner"]!=0 or d["invalid"] or d["skipped"]*20>d["actions"] or min(d["family_rows"],d["spatial_rows"])<4):raise ValueError("Invalid eligible replay")
                 source=self.root/"mobile-models"/(sha256+".bin")
                 if source.parent.is_symlink() or not verified_file(source,sha256):raise ValueError("Unknown or damaged phone checkpoint; sync model first")

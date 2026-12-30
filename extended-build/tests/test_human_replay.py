@@ -50,6 +50,38 @@ def sampling():
             a[0,h.INPUTS+1]=1;a[0,0]=np.nan;assert not h.valid_rows(a,kind)
     print("HUMAN REPLAY: outcome, mask, format, integrity and partial game exclusions PASS")
 
+def undo_journal_archive():
+    with tempfile.TemporaryDirectory() as t:
+        root=Path(t)
+        clean,old=create(root,"1"*20,source="browser")
+        invalid,d=create(root,"2"*20,source="browser")
+        d.update(invalid="undo",eligible=False)
+        (invalid/"human-result.json").write_text(json.dumps(d))
+        android,d=create(root,"3"*20,source="android")
+        d.update(invalid="undo",eligible=False)
+        (android/"human-result.json").write_text(json.dumps(d))
+        fixed,d=create(root,"4"*20,source="android")
+        d.update(recording_revision=2,undo_count=3,discarded_actions=18)
+        (fixed/"human-result.json").write_text(json.dumps(d))
+        extra,d=create(root,"5"*20)
+        d.update(recording_revision=2,undo_count=1,discarded_actions=1)
+        (extra/"human-result.json").write_text(json.dumps(d))
+        # A manifest cannot hide leftover data from an abandoned branch.
+        with (extra/h.NAMES[1]).open("ab") as f:f.write(bytes(h.WIDTHS[1]*4))
+        malformed,d=create(root,"6"*20)
+        d.update(recording_revision=2,undo_count=0,discarded_actions=10)
+        (malformed/"human-result.json").write_text(json.dumps(d))
+        assert not h.qualified(d)
+        rows=h.manifests(root)
+        assert [p.name for p,d in rows if h.qualified(d) and h.verified(p,d,False)]==["4"*20,"1"*20]
+        summary=h.summary(root)
+        assert summary["legacy_undo_matches"]==2
+        assert summary["cleaned_undo_matches"]==2 and summary["discarded_actions"]==19
+        assert {p.name for p,d in rows}=={str(i)*20 for i in range(1,6)}
+        assert set(h.load_samples(root,False,np.random.default_rng(42))[2])=={"4"*20,"1"*20}
+    print("HUMAN REPLAY: legacy undo quarantine, revised journal and stale tail rejection PASS")
+
+
 def archive_rotation():
     with tempfile.TemporaryDirectory() as t:
         root=Path(t)
@@ -220,6 +252,7 @@ def optimizer_test(deep=False):
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("--torch",action="store_true");a=p.parse_args()
     sampling()
+    undo_journal_archive()
     archive_rotation()
     scheduling()
     if a.torch:

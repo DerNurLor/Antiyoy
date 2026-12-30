@@ -313,7 +313,7 @@ header{margin-bottom:18px}h1{font-size:clamp(23px,3vw,30px);letter-spacing:-.04e
 <section class="panel"><div class="panelhead"><h2>Твой опыт</h2><small id="humanLearnStatus">—</small></div>
 <div class="meta"><span id="humanWins">—</span><span id="humanLosses">—</span><span id="humanEligible">—</span><span id="humanExamples">—</span></div>
 <p id="humanLearnDetail" class="muted">—</p>
-<div style="overflow:auto"><table><thead><tr><th>Завершение</th><th>Результат</th><th>Карта</th><th>Противники</th><th>Примеров</th><th>Группа отбора</th></tr></thead><tbody id="humanHistory"></tbody></table></div></section>
+<div style="overflow:auto"><table><thead><tr><th>Завершение</th><th>Результат</th><th>Карта</th><th>Противники</th><th>Примеров</th><th>Группа отбора</th><th>Отмены</th></tr></thead><tbody id="humanHistory"></tbody></table></div></section>
 </div><div class="tab-page" id="tab-settings" hidden>
 <details class="panel profile-panel" open><summary>Настройки обучения</summary>
 <small id="activeProfile">Текущий цикл: —</small>
@@ -833,7 +833,7 @@ function renderHuman(d){
  const sources=l.training_sources?' · Android: '+num(l.training_sources.android??0)+' / браузер: '+num(l.training_sources.browser??0):'';
  const cooldown=l.retry_in_ppo_games!=null?' · Повтор без новых побед через '+num(l.retry_in_ppo_games)+' PPO-игр':'';
  set('humanLearnDetail',selected+(l.ppo_anchor_kl?' · KL: '+l.ppo_anchor_kl.map(x=>Number(x).toFixed(4)).join(' / '):'')+sources+cooldown);
- const table=$('humanHistory');table.replaceChildren();for(const g of h.recent||[]){const tr=document.createElement('tr');for(const v of [new Date(g.timestamp_ms).toLocaleString()+(g.source==='android'?' · Android':' · Браузер'),({won:'Победа',lost:'Поражение',abandoned:'Прервана'})[g.outcome]||'—',({1:'Small',2:'Medium',4:'Big',9:'Huge',16:'Grand',36:'Vast',64:'World'})[g.size]||'—',num(g.bots),num(g.family_rows+g.spatial_rows),g.partition==='train'?'Обучение':g.partition==='holdout'?'Контроль':g.partition==='excluded'?'Нет':g.eligible?'Доступна':'Нет']){const td=document.createElement('td');td.textContent=v;tr.append(td)}table.append(tr)}
+ const table=$('humanHistory');table.replaceChildren();for(const g of h.recent||[]){const tr=document.createElement('tr');for(const v of [new Date(g.timestamp_ms).toLocaleString()+(g.source==='android'?' · Android':' · Браузер'),({won:'Победа',lost:'Поражение',abandoned:'Прервана'})[g.outcome]||'—',({1:'Small',2:'Medium',4:'Big',9:'Huge',16:'Grand',36:'Vast',64:'World'})[g.size]||'—',num(g.bots),num(g.family_rows+g.spatial_rows),g.partition==='train'?'Обучение':g.partition==='holdout'?'Контроль':g.partition==='excluded'?'Нет':g.eligible?'Доступна':'Нет',g.invalid==='undo'?'Старая неполная запись':g.invalid==='undo_untracked'||g.invalid==='recording_error'?'Ошибка записи':g.recording_revision===2?num(g.undo_count)+' · удалено действий: '+num(g.discarded_actions):'—']){const td=document.createElement('td');td.textContent=v;tr.append(td)}table.append(tr)}
 }
 function renderPlay(p,t=trainerState){
  playState=p;trainerState=t;

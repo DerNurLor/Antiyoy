@@ -194,6 +194,8 @@ def human_text(d):
          f"Последнее обновление: {l.get('status','ожидание')} · использовано {num(l.get('samples',0))} примеров"]
     if "training_pool" in h:
         lines.append(f"Архив: обучение {num(h['training_pool'])} · контроль {num(h.get('holdout_pool',0))} · сценариев {num(h.get('scenario_count',0))}")
+    if "legacy_undo_matches" in h:
+        lines.append(f"Откаты: очищенных партий {num(h.get('cleaned_undo_matches',0))} · удалено действий {num(h.get('discarded_actions',0))} · старых неполных {num(h['legacy_undo_matches'])}")
     if "training_games" in l:
         mode={"whole_game":"отдельные сценарии","reserved_tail":"отложенный хвост"}.get(l.get("holdout_mode"),"нет")
         lines.append(f"Выбрано: обучение {num(l['training_games'])} · контроль {num(l.get('holdout_games',0))} ({mode})")
