@@ -282,6 +282,7 @@ def server(root, port, *, lan=False, password=None, tls=None, telegram_token=Non
         try:
             result=status(root,"auto",observe=observe,detailed=detailed,include_live=include_live)
             result["play"]=ctl.state()
+            result["trainer"]=trainer.runtime_state()
             return result
         finally:status_lock.release()
     def configure_bot(reset=False):
@@ -299,7 +300,7 @@ def server(root, port, *, lan=False, password=None, tls=None, telegram_token=Non
     def panel_settings(admin):
         t=trainer.state()
         if not admin:
-            return dict(admin=False,control_token=ctl.control_token,trainer={k:t[k] for k in ("running","starting","can_start","exit_code")})
+            return dict(admin=False,control_token=ctl.control_token,trainer={k:t[k] for k in ("running","starting","can_start","exit_code","error")})
         with config_lock:
             d=dict(admin=True,control_token=ctl.control_token,trainer=t,
                    lan=dict(enabled=access.lan,password_enabled=access.record is not None,secure=access.secure,
@@ -359,6 +360,7 @@ def server(root, port, *, lan=False, password=None, tls=None, telegram_token=Non
                     worker,preferred=observer_query(url.query)
                     d=status(root,worker,parse_qs(url.query).get("history_rev",[None])[0],observe=parse_qs(url.query).get("observe",["1"])[0]!="0",preferred=preferred)
                     d["play"]=ctl.state()
+                    d["trainer"]=trainer.runtime_state()
                     self.json_reply(d)
                 except (OSError,ValueError,TypeError,KeyError,AttributeError,RecursionError) as exc:
                     print("Monitor status error:",type(exc).__name__,flush=True)
@@ -372,6 +374,7 @@ def server(root, port, *, lan=False, password=None, tls=None, telegram_token=Non
                     try:
                         snapshot=status(root,worker,observe=False,preferred=preferred,detailed=mode!="compact",include_live=mode!="compact")
                         play=ctl.state()
+                        snapshot["trainer"]=trainer.runtime_state()
                         if mode=="full":
                             with gzip.GzipFile(fileobj=output,mode="wb",mtime=0) as compressed:
                                 monitor_export.write_report(compressed,root,snapshot,play,mode="full")
@@ -433,14 +436,21 @@ def server(root, port, *, lan=False, password=None, tls=None, telegram_token=Non
                     trainer.save(data.get("options"))
                     self.json_reply(panel_settings(True));return
                 if path=="/api/trainer/start":
-                    self.json_reply({"ok":True,"message":trainer.start()});return
+                    message=trainer.start()
+                    self.json_reply({"ok":True,"message":message,"trainer":trainer.runtime_state()});return
                 if path=="/api/profile":profiles.save(root,data.get("profile"))
                 elif path=="/api/resources":
                     with resource_lock:result=resources.save_control(root,data.get("resources"))
                     self.json_reply({"ok":True,"resources":result});return
                 elif path=="/api/play/pause":ctl.pause()
                 elif path=="/api/play/start":ctl.start(data)
-                elif path=="/api/play/resume":ctl.resume()
+                elif path=="/api/play/resume":
+                    message=trainer.start(finish_play=True)
+                    self.json_reply({"ok":True,"message":message,"trainer":trainer.runtime_state(),"play":ctl.state()});return
+                elif path=="/api/play/close":
+                    # Close a match and release its lease, but do not launch a
+                    # trainer that was intentionally stopped (e.g. inspection).
+                    ctl.resume()
                 elif path=="/api/play/input":ctl.input(data.get("events"),data.get("session"))
                 else:self.send_error(404);return
                 self.json_reply({"ok":True})

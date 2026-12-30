@@ -56,7 +56,8 @@ select{font:inherit;background:#24323a;border:1px solid #3c5159;border-radius:7p
 button.primary{background:#a7e6ac;color:#13271a;border-color:#a7e6ac}
 button.primary:hover{background:#c2f2c5}button:disabled,select:disabled{opacity:.5;cursor:default}
 #playmessage{margin-top:10px;color:var(--muted)}
-#playmessage.error{color:#ed9d8b}
+#playmessage.error,#playoperation.error{color:#ed9d8b}
+#playoperation{margin-top:8px;overflow-wrap:anywhere}
 #playarea{display:grid;grid-template-columns:minmax(0,540px) 1fr;gap:16px;margin-top:16px;align-items:start}
 #playarea[hidden]{display:none}
 #playframe{position:relative;max-width:540px;aspect-ratio:3/5;background:#0a1519;border:1px solid #3c5159;border-radius:10px;overflow:hidden}
@@ -289,8 +290,8 @@ header{margin-bottom:18px}h1{font-size:clamp(23px,3vw,30px);letter-spacing:-.04e
 </section>
 </div><div class="tab-page" id="tab-play" hidden>
 <section class="panel play-panel" aria-label="Игра против нейросети">
-<div class="play-head"><div><h2>Сыграть против модели</h2><small id="playstatus">Обучение продолжает работать</small></div>
-<div><button id="pauseTraining" type="button">Приостановить обучение</button> <button id="resumeTraining" type="button" disabled>Продолжить обучение</button></div></div>
+<div class="play-head"><div><h2>Сыграть против модели</h2><small id="playstatus">Проверяем состояние тренера…</small></div>
+<div><button id="pauseTraining" type="button" disabled>Приостановить обучение</button> <button id="resumeTraining" type="button" disabled>Продолжить обучение</button></div></div>
 <div class="play-form">
 <label>Противник <select id="playmodel"><option value="champion">Лучшая проверенная модель</option><option value="current">Текущая обучаемая модель</option><option value="overall" disabled>Рекорд фиксированного теста</option><option value="economy" disabled>Лучшая экономика</option><option value="defense" disabled>Лучшая оборона</option><option value="war" disabled>Лучшая военная эффективность</option></select></label>
 <label>Карта <select id="playsize"><option value="1">Small</option><option value="2" selected>Medium</option><option value="4">Big</option><option value="9">Huge</option><option value="16">Grand</option></select></label>
@@ -298,7 +299,7 @@ header{margin-bottom:18px}h1{font-size:clamp(23px,3vw,30px);letter-spacing:-.04e
 <label>Экономика <select id="playrules"><option value="classic">Обычная</option><option value="extended">Расширенная</option></select></label>
 <label><span>Дипломатия (пока недоступна)</span><input disabled type="checkbox" id="playdip"></label><label><span>Туман войны</span><input type="checkbox" id="playfog"></label>
 <button class="primary" type="button" id="startPlay">Играть в браузере</button></div>
-<p id="playmessage">Обучение автоматически встанет на паузу. Чтобы возобновить его, нажми «Продолжить обучение» или закрой процесс монитора.</p>
+<p id="playmessage" role="status">Проверяем состояние тренера и сохранённых весов…</p><p id="playoperation" role="status" class="muted" hidden></p>
 <div id="playarea" hidden><div id="playframe"><img id="gameimage" alt="Игровой экран Antiyoy" draggable="false"><div id="gameempty">Запуск игры…</div></div>
 <div class="play-side"><h2>Управление</h2><p id="gameinfo">Ожидание запуска</p><p id="modelproof" style="overflow-wrap:anywhere;font-size:12px;color:var(--muted)">Проверка модели…</p><p>Нажимай на клетки и кнопки игры. Перетаскивание двигает карту, колёсико мыши меняет масштаб. На сенсорном экране доступен жест двумя пальцами.</p><button id="gameback" type="button">Назад в меню (Esc)</button> <button id="endTurn" type="button">Закончить ход (Space)</button><p id="humanLive">Ожидание записи человеческого опыта</p><p>Победы в обычных правилах без тумана используются при следующем безопасном обновлении PPO.</p><button class="primary" id="finishPlay" type="button">Закончить игру и продолжить обучение</button></div></div>
 </section>
@@ -740,9 +741,11 @@ function renderStorage(d){
 }
 function render(d){
  if(!d.history)d.history=data?.history||[];data=d;renderParallel(d);renderStorage(d);const s=d.state||{},v=d.live,p=d.progress||{},active=!!d.active_run,par=d.parallel||{};
- const live=d.live_fresh&&active&&!d.play?.paused, phaseName={startup:'Инициализация',rollout:'Сбор партий',optimization:'Обновление PPO',evaluation:'Проверка',paused:'Обучение на паузе',complete:'Сохранение результатов'},status=d.play?.paused&&d.running?'Обучение на паузе':d.running?(d.parallel_fresh?(phaseName[par.phase]||'Обучение'):live?'Обучение':'Ожидание телеметрии'):'Обучение не запущено';
- $('status').className='status '+(d.parallel_fresh&&par.phase!=='paused'||live?'live':d.running?'wait':'');set('statuslabel',status);
- set('statusdetail',d.running?(d.active_run?'Цикл '+(Number(s.completed_cycles||0)+1)+(d.config?.league?.branch?' · '+(benchNames[d.config.league.branch]||d.config.league.branch):''):'Пауза между циклами'):'Последние сохранённые результаты');
+ const t=d.trainer||{},running=t.running??d.running,live=running&&d.live_fresh&&active&&!d.play?.paused,phaseName={startup:'Инициализация',rollout:'Сбор партий',optimization:'Обновление PPO',evaluation:'Проверка',paused:'Обучение на паузе',complete:'Сохранение результатов'};
+ const resuming=running&&!d.play?.requested&&d.parallel_fresh&&par.phase==='paused';
+ const status=t.starting?'Запуск тренера…':running?(d.play?.paused?'Обучение на паузе':d.play?.requested?'Ожидание безопасной паузы':resuming?'Возобновление…':d.parallel_fresh?(phaseName[par.phase]||'Обучение'):live?'Обучение':'Ожидание телеметрии'):t.exit_code!=null?'Тренер завершился (код '+t.exit_code+')':'Обучение не запущено';
+ $('status').className='status '+(running&&!d.play?.requested&&((d.parallel_fresh&&par.phase!=='paused')||live)?'live':running||t.starting||t.exit_code!=null||t.error?'wait':'');set('statuslabel',status);
+ set('statusdetail',t.starting?'Запуск с сохранённых весов. Ожидаем подтверждения процесса.':resuming?'Пауза снята, ждём возобновления рабочих процессов.':running?(d.active_run?'Цикл '+(Number(s.completed_cycles||0)+1)+(d.config?.league?.branch?' · '+(benchNames[d.config.league.branch]||d.config.league.branch):''):'Подготовка следующего цикла'):t.error|| (t.exit_code!=null?'Проверь журнал запуска в разделе «Подключения и запуск».':'Последние сохранённые результаты. Запуск доступен во вкладке «Играть».'));
  const parallel=!!par.backend,currentGames=active?(parallel?(p.ppo_games||0):Math.max(p.ppo_games||0,v?.ppo_games||0)):0,currentSamples=active?(parallel?(p.ppo_samples||0):Math.max(p.ppo_samples||0,v?.ppo_samples||0)):0;
  set('games',num((s.ppo_games||0)+currentGames));set('gamesdetail',active?(d.running?'В текущем цикле (сохранено): ':'Ожидает восстановления: ')+num(currentGames)+(Number.isFinite(par.performance?.collected_ppo_games)?' · собрано '+num(par.performance.collected_ppo_games):''):'За всё время');
  set('samples',num((s.ppo_samples||0)+currentSamples));set('samplesdetail',active?'В текущем цикле: '+num(currentSamples):'Сохранённые обновления');
@@ -760,7 +763,7 @@ function render(d){
  }
  renderSnapshot(d,view,paused);
  const total=d.config?.games||v?.ppo_total,cycleGames=active?currentGames:(p.ppo_games??v?.ppo_games??0);set('cycleprog',num(cycleGames)+' / '+num(total));set('phaseHint',par.phase==='evaluation'?'Пауза PPO: идут контрольные матчи':par.phase==='optimization'?'Обновление весов':Number.isFinite(par.performance?.collected_ppo_games)?'Собрано '+num(par.performance.collected_ppo_games)+' · сохранено '+num(cycleGames):'Сохранено');bar('gamebar',total?100*cycleGames/total:0);
- const hkey=d.history_revision||JSON.stringify(d.history);if(hkey!==historyDrawKey){historyDrawKey=hkey;history(d.history);charts()}const skey=JSON.stringify([hkey,d.benchmark,d.league,d.config?.league,d.active_run,!!d.play?.playing,!!d.play?.launching]);if(skey!==staticDrawKey){staticDrawKey=skey;renderBenchmark(d);renderLeague(d);charts()}renderPlay(d.play||{});renderHuman(d);renderProfile(d);renderDiagnostics(d);
+ const hkey=d.history_revision||JSON.stringify(d.history);if(hkey!==historyDrawKey){historyDrawKey=hkey;history(d.history);charts()}const skey=JSON.stringify([hkey,d.benchmark,d.league,d.config?.league,d.active_run,!!d.play?.playing,!!d.play?.launching]);if(skey!==staticDrawKey){staticDrawKey=skey;renderBenchmark(d);renderLeague(d);charts()}renderPlay(d.play||{},d.trainer||{running:d.running});renderHuman(d);renderProfile(d);renderDiagnostics(d);
 }
 async function refresh(){if(document.hidden||requesting)return;requesting=true;const wanted=$('workerSelect').value;try{const r=await fetch('/api/status?worker='+encodeURIComponent(wanted)+'&preferred='+encodeURIComponent(data?.selected_worker??-1)+'&observe='+(activeTab==='overview'&&!paused?'1':'0')+'&history_rev='+encodeURIComponent(data?.history_revision||''),{cache:'no-store',signal:deadlineSignal(6000)});if(r.status===401){location.replace('/');return}if(!r.ok){let detail;try{detail=(await r.json()).error}catch(e){}throw Error(detail||'HTTP '+r.status)}const next=await r.json();if(wanted===$('workerSelect').value)render(next)}catch(e){$('status').className='status wait';set('statuslabel','Нет связи');set('statusdetail',e.name==='AbortError'||e.name==='TimeoutError'?'Монитор не ответил вовремя. Повторяем запрос.':'Ошибка: '+String(e.message||e).slice(0,200)+'. Настройки подключения доступны.');if(data){data.parallel_fresh=false;renderResources(data);set('summaryCPU','—');set('summaryTrainCPU','Нет связи')}$('snapshot').className='snapshot-tag warning';set('snapshot','Нет связи'+(view?.timestamp_ms?' · последний снимок '+time(view.timestamp_ms):''))}finally{requesting=false}}
 $('workerSelect').onchange=()=>refresh();
@@ -776,17 +779,27 @@ if(typeof ResizeObserver!=='undefined')new ResizeObserver(()=>{drawMap();if(data
 window.addEventListener('resize',()=>{drawMap();if(data){charts();renderDiagnostics(data,true)}});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
 
-let controlToken=null,playState={},acting=false,frameBusy=false,frameURL=null,frameSession=null,inputBusy=false,events=[];
+let controlToken=null,playState={},trainerState={},acting=false,frameBusy=false,frameURL=null,frameSession=null,inputBusy=false,events=[];
 const pointerSlots=new Map();
 async function action(path,body={}){
  if(!controlToken)throw Error('Монитор не подключён');
- const r=await fetch('/api/play/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Antiyoy-Token':controlToken},body:JSON.stringify(body)});
+ const r=await fetch('/api/play/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Antiyoy-Token':controlToken},body:JSON.stringify(body),signal:deadlineSignal(path==='resume'?30000:path==='input'?8000:15000)});
+ if(r.status===401){location.replace('/');throw Error('Требуется новый вход.')}
  if(!r.ok){let detail;try{detail=(await r.json()).error}catch(e){}throw Error(detail||'HTTP '+r.status)}
+ return await r.json()
 }
-function error(msg){$('playmessage').className='error';set('playmessage',msg)}
+function operationMessage(msg,bad=false){const el=$('playoperation');el.hidden=!msg;el.classList.toggle('error',bad);el.textContent=msg||''}
+function error(msg){operationMessage(msg,true)}
 async function operation(path,opts={}){
  if(acting)return;acting=true;
- try{await action(path,opts);await refresh()}catch(e){error(e.message)}finally{acting=false}
+ operationMessage(path==='resume'?'Завершаем партию и проверяем запуск тренера…':'Выполняем запрос…');
+ renderPlay(playState,trainerState);
+ try{
+  const result=await action(path,opts);
+  if(result.play)playState=result.play;if(result.trainer)trainerState=result.trainer;
+  operationMessage(result.message||'Запрос принят.');
+ }catch(e){error(e.name==='AbortError'||e.name==='TimeoutError'?'Монитор не успел ответить. Проверь статус перед повторным запуском.':e.message)}
+ finally{acting=false;renderPlay(playState,trainerState);await refresh()}
 }
 function renderHuman(d){
  const h=d.human_experience||{}, l=d.parallel?.human_learning||d.progress?.human_learning||{};
@@ -798,15 +811,21 @@ function renderHuman(d){
  set('humanLearnDetail',l.games?'В последнем обновлении: '+num(l.games)+' партий, '+num(l.samples)+' примеров'+(l.ppo_anchor_kl?' · KL: '+l.ppo_anchor_kl.map(x=>Number(x).toFixed(4)).join(' / '):''):'Сыграй и победи модель. Игры с отменой ходов или несовместимыми правилами сохраняются, но не используются для дообучения.');
  const table=$('humanHistory');table.replaceChildren();for(const g of h.recent||[]){const tr=document.createElement('tr');for(const v of [new Date(g.timestamp_ms).toLocaleString(),({won:'Победа',lost:'Поражение',abandoned:'Прервана'})[g.outcome]||'—',({1:'Small',2:'Medium',4:'Big',9:'Huge',16:'Grand'})[g.size]||'—',num(g.bots),num(g.family_rows+g.spatial_rows),g.eligible?'Доступна':'Нет']){const td=document.createElement('td');td.textContent=v;tr.append(td)}table.append(tr)}
 }
-function renderPlay(p){
- playState=p;controlToken=p.control_token;
- const active=p.playing||p.launching,waiting=p.requested&&!p.paused;
- $('pauseTraining').disabled=!!p.requested||acting;$('resumeTraining').disabled=!p.requested||acting;
- $('startPlay').disabled=!!active||acting;for(const id of ['playmodel','playsize','playbots','playrules','playfog'])$(id).disabled=!!active;
+function renderPlay(p,t=trainerState){
+ playState=p;trainerState=t;
+ if(p.control_token)controlToken=p.control_token;
+ const active=p.playing||p.launching,waiting=p.requested&&!p.paused,running=!!t.running,starting=!!t.starting;
+ $('pauseTraining').disabled=acting||!running||starting||!!p.requested||!!active;
+ $('resumeTraining').disabled=acting||starting||(!active&&!p.requested&&(running||!t.can_start));
+ set('resumeTraining',!running&&!p.requested&&!active?'Запустить обучение':'Продолжить обучение');
+ $('startPlay').disabled=!!active||acting||starting;for(const id of ['playmodel','playsize','playbots','playrules','playfog'])$(id).disabled=!!active||acting;
+ $('finishPlay').disabled=acting||starting;
  $('playarea').hidden=!active;$('gameempty').hidden=!!p.frame;
- $('playmessage').className=p.error?'error':'';
- set('playstatus',p.playing?'Игровая партия':p.launching?'Подготовка партии':p.paused?'Обучение приостановлено':waiting?'Ожидание безопасной паузы':'Обучение может продолжаться');
- set('playmessage',p.error|| (p.playing?(p.model_verified?'Модель подтверждена игровым движком: '+(p.model==='current'?'текущая':p.model==='champion'?'чемпион':benchNames[p.model]||p.model)+'.':'Ожидание подтверждения весов игровым движком…'):p.launching?'Ожидание паузы и запуска движка…':p.paused?'Можно начать партию или продолжить обучение.':waiting?'Тренер ждёт безопасной точки остановки…':'Обучение автоматически встанет на паузу перед началом партии.'));
+ const exit=t.exit_code!=null&&!running&&!starting,launchError=!active&&!running&&!starting&&(t.error||exit);
+ $('playmessage').className=p.error||launchError?'error':'';
+ set('playstatus',p.playing?'Игровая партия':p.launching?'Подготовка партии':starting?'Тренер запускается…':running?(p.paused?'Обучение приостановлено':waiting?'Ожидание безопасной паузы':'Тренер запущен'):exit?'Тренер завершился (код '+t.exit_code+')':'Обучение остановлено');
+ const stopped=t.error|| (exit?'Тренер завершился (код '+t.exit_code+'). Проверь журнал в разделе «Подключения и запуск».':t.can_start?'Нажми «Запустить обучение», чтобы продолжить с сохранённых весов.':'Сохранённые веса или состояние не найдены. Сначала создай обучение.');
+ set('playmessage',p.error|| (p.playing?(p.model_verified?'Модель подтверждена игровым движком: '+(p.model==='current'?'текущая':p.model==='champion'?'чемпион':benchNames[p.model]||p.model)+'.':'Ожидание подтверждения весов игровым движком…'):p.launching?'Ожидание паузы и запуска движка…':starting?'Запускается тренер с сохранённых весов. Ожидаем подтверждения процесса.':!running?stopped:p.paused?'Можно начать партию или продолжить обучение.':waiting?'Тренер ждёт безопасной точки остановки…':'Обучение автоматически встанет на паузу перед началом партии.'));
  if(p.game)set('gameinfo','Клеток: '+num(p.game.tiles)+' · Ход государства '+(p.game.turn+1)+' · Seed '+p.game.seed);
  else set('gameinfo','Ожидание запуска');
  if(p.game&&p.model_verified){const g=p.game;

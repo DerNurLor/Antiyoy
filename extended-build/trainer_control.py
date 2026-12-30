@@ -136,42 +136,57 @@ class Trainer:
         d=parse_options(s)
         with self.lock:
             private_json(self.root/RECIPE,d);self.options=d;self.source="saved";self.recipe_stamp=self.stamp()
+    def _runtime_locked(self):
+        if self.process is not None:
+            code=self.process.poll()
+            if code is not None:self.exit_code=code;self.process=None
+        running=active(self.root)
+        starting=bool(self.process and not running)
+        return dict(running=running,starting=starting,exit_code=None if running or starting else self.exit_code,
+                    error=None if running or starting else self.error,
+                    can_start=all((self.root/n).is_file() for n in ("state.json","champion.bin","working-policy.bin")))
+    def runtime_state(self):
+        with self.lock:return self._runtime_locked()
     def state(self):
         with self.lock:
             self.reload()
-            if self.process is not None:
-                code=self.process.poll()
-                if code is not None:self.exit_code=code;self.process=None
-            running=active(self.root)
-            starting=bool(self.process and not running)
-            return dict(running=running,starting=starting,exit_code=self.exit_code,error=self.error,
-                        source=self.source,options=shlex.join(argv(self.options)),
-                        can_start=all((self.root/n).is_file() for n in ("state.json","champion.bin","working-policy.bin")))
-    def start(self):
-        # Coordinate all launch sources and browser-game transitions.
+            return dict(self._runtime_locked(),source=self.source,options=shlex.join(argv(self.options)))
+    def start(self,*,finish_play=False):
+        # Coordinate all launch sources and browser-game transitions. Only the
+        # explicit finish-and-resume action is allowed to close a running game.
         with self.lock,self.ctl.lock:
             self.reload()
             p=self.ctl.state()
-            if p.get("playing") or p.get("launching"):raise ValueError("Сначала заверши браузерную партию.")
+            if not finish_play and (p.get("playing") or p.get("launching")):
+                raise ValueError("Сначала заверши браузерную партию.")
+            released=bool(p.get("requested"))
+            if finish_play or released:
+                # The engine is allowed to flush the result before we release
+                # the pause lease. A stopped trainer must be checked AFTER this.
+                self.ctl.resume()
             if active(self.root):
-                if p.get("requested"):self.ctl.resume();return "Пауза снята, обучение продолжается."
-                return "Обучение уже запущено."
-            if self.process is not None and self.process.poll() is None:return "Тренер уже запускается."
+                self.error=None
+                return "Пауза снята. Ожидаем продолжения игровых задач." if released else "Обучение уже запущено."
+            if self.process is not None and self.process.poll() is None:
+                return "Тренер уже запускается."
             if not all((self.root/n).is_file() for n in ("state.json","champion.bin","working-policy.bin")):
-                raise ValueError("Не найдены сохранённые веса и state.json. Сначала создай обучение на ПК.")
+                self.error="Не найдены сохранённые веса и state.json. Сначала создай обучение на ПК."
+                raise ValueError(self.error)
             flags=argv(self.options)
             # Do not let a monitor launch into another data directory, recreate
             # weights or run arbitrary executables. No shell is ever involved.
             cmd=[sys.executable,str(HERE/"train-forever.py"),"--data-dir",str(self.root),*flags]
-            self.ctl.resume()
             self.error=None;self.exit_code=None
             env=os.environ.copy()
             for k in ("ANTIYOY_TELEGRAM_TOKEN","ANTIYOY_LAN_PASSWORD"):env.pop(k,None)
             log=self.root/"monitor-trainer.log"
-            fd=os.open(log,os.O_WRONLY|os.O_CREAT|os.O_TRUNC|os.O_NOFOLLOW,0o600)
-            with os.fdopen(fd,"wb") as file:
-                try:self.process=subprocess.Popen(cmd,cwd=HERE.parent,stdout=file,stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL,start_new_session=True,env=env)
-                except OSError:self.error="Не удалось запустить Python-тренер.";raise
+            try:
+                fd=os.open(log,os.O_WRONLY|os.O_CREAT|os.O_TRUNC|os.O_NOFOLLOW,0o600)
+                with os.fdopen(fd,"wb") as file:
+                    self.process=subprocess.Popen(cmd,cwd=HERE.parent,stdout=file,stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL,start_new_session=True,env=env)
+            except OSError:
+                self.error="Не удалось запустить Python-тренер. Проверь журнал запуска."
+                raise
             self.started=time.monotonic()
             return "Запуск тренера запрошен. Статус покажет фактический запуск; при ошибке см. журнал в настройках."
     def log_tail(self):

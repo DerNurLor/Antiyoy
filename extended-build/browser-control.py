@@ -290,7 +290,9 @@ class Controller:
             if self.token:
                 try:
                     if self.request.read_text().strip()==self.token:self.request.unlink()
-                except OSError:pass
+                except FileNotFoundError:pass
+                # Preserve the token on an unexpected I/O error, so the caller
+                # can retry rather than falsely reporting a released pause.
             self.token=None;self.error=None;self.session=None;self.model=None;self.model_hash=None;self.model_source=None
 
     def close(self):

@@ -128,7 +128,13 @@ def status_text(d):
     p=d.get("parallel") or {};s=d.get("state") or {};prog=d.get("progress") or {};cfg=d.get("config") or {};play=d.get("play") or {}
     fresh=d.get("parallel_fresh")
     phase=PHASES.get(p.get("phase"),str(p.get("phase") or "подготовка"))
-    if not d.get("running"):phase="Обучение не запущено"
+    trainer=d.get("trainer") or {}
+    if trainer.get("starting"):phase="Тренер запускается"
+    elif not d.get("running"):
+        phase="Обучение не запущено"
+        if trainer.get("exit_code") is not None:phase+=f" (код {trainer['exit_code']}; см. журнал в панели)"
+        elif trainer.get("error"):phase+=" · "+str(trainer["error"])
+    elif fresh and p.get("phase")=="paused" and not play.get("requested"):phase="Возобновление: ждём игровые процессы"
     elif play.get("paused"):phase="⏸ Пауза подтверждена"
     elif play.get("requested"):phase="Ожидание безопасной паузы"
     elif not fresh and p:phase+=" (телеметрия устарела)"

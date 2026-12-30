@@ -73,8 +73,13 @@ def unit():
             else:raise AssertionError("Unprotected control")
             post(base,"pause",token)
             assert request(base)["play"]["paused"] and (root/".play-pause").exists()
-            post(base,"resume",token)
+            try:post(base,"resume",token)
+            except HTTPError as exc:
+                assert exc.code==400 and "state.json" in json.load(exc)["error"]
+            else:raise AssertionError("Training resume without weights incorrectly reported success")
             assert not (root/".play-pause").exists()
+            stopped=request(base)
+            assert not stopped["play"]["requested"] and not stopped["trainer"]["running"] and not stopped["trainer"]["can_start"]
             for source in ("champion","current"):
                 post(base,"start",token,{"model":source,"size":1,"bots":1})
                 deadline=time.monotonic()+5
@@ -84,7 +89,7 @@ def unit():
                     time.sleep(.05)
                 else:raise AssertionError("Missing selected model did not fail")
                 assert "Автоматическая подмена отключена" in missing["error"] and not missing["playing"] and not missing["model_verified"]
-                post(base,"resume",token)
+                post(base,"close",token)
             (root/"working-policy.bin").write_bytes(b"corrupted")
             post(base,"start",token,{"model":"current","size":1,"bots":1})
             deadline=time.monotonic()+5
@@ -94,7 +99,7 @@ def unit():
                 time.sleep(.05)
             else:raise AssertionError("Corrupt selected model did not fail")
             assert "Incorrect AYN" in rejected["error"] and not rejected["playing"] and not rejected["model_verified"]
-            post(base,"resume",token)
+            post(base,"close",token)
             (root/"working-policy.bin").unlink()
             with (root/".lock").open("w") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -191,7 +196,7 @@ def integration(root):
                         with urlopen(req,timeout=5) as response:assert json.load(response)["ok"]
                         post(base,"resume",token)
                         after=request(base)
-                        assert after["running"] and not after["play"]["requested"] and after["active_run"]==run
+                        assert after["running"] and after["trainer"]["running"] and not after["play"]["requested"] and after["active_run"]==run
                         print("TRAINING RESUME PASS",flush=True)
 
                 time.sleep(.1)
@@ -297,7 +302,7 @@ def behavioral_proof(root):
                     assert game["policy_decisions"]==game["ai_decisions"]+game["spatial_decisions"]>0
                     assert game["invalid_actions"]==0 and game["neural_bots"]==1
                     results[source]=game
-                    post(base,"resume",token)
+                    post(base,"close",token)
                 assert results["champion"]["tiles"]==results["current"]["tiles"]
                 assert results["champion"]["executed_actions"]==0
                 assert results["current"]["executed_actions"]>0
