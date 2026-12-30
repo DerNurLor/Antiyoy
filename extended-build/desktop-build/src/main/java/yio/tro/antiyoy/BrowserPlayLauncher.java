@@ -25,7 +25,7 @@ import javax.imageio.ImageIO;
 
 /** Real desktop Antiyoy, rendered to a private browser session. No separate game simulation. */
 public final class BrowserPlayLauncher {
-    public static final int WIDTH=540,HEIGHT=900,PLAY_PROTOCOL=4;
+    public static final int WIDTH=540,HEIGHT=900,PLAY_PROTOCOL=5;
     public static void main(String[] args){
         if(args.length!=5&&args.length!=8)throw new IllegalArgumentException("session, model, map size, opponents, seed");
         if(args.length==8&&Boolean.parseBoolean(args[6]))throw new IllegalArgumentException("Neural diplomacy is not implemented");

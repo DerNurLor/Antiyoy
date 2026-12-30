@@ -165,6 +165,10 @@ def training_diagnostics(root, active):
     return out
 
 
+@lru_cache(maxsize=4)
+def human_summary(root,bucket):
+    return human_replay.summary(root)
+
 def status(root, worker=0, history_rev=None, observe=True, preferred=None, detailed=True, include_live=True):
     now = int(time.time() * 1000)
     state = read_json(root / "state.json", {})
@@ -239,7 +243,7 @@ def status(root, worker=0, history_rev=None, observe=True, preferred=None, detai
     league_data=read_json(root/"leagues"/league_suite/"index.json",{},limit=16*1024*1024) if benchmark.valid_id(league_suite) else {}
     try:resource_control=resources.load_control(root);resource_error=None
     except (OSError,ValueError) as exc:resource_control=dict(resources.CONTROL_DEFAULT);resource_error=str(exc)
-    d=dict(human_experience=human_replay.summary(root),resource_control=resource_control,resource_error=resource_error,diagnostics_runs=training_diagnostics(root,name) if detailed else [],storage=storage_status(root),league=league_data,parallel=parallel,parallel_fresh=parallel_fresh,parallel_age_ms=parallel_age,selected_worker=selected_worker,worker_auto=worker_auto,selected_job=job,snapshot_status=snapshot_status,snapshot_age_ms=snapshot_age,snapshot_job_matches=job_matches,benchmark=bench,profile=profile,profile_error=profile_error,presets={name:profiles.preset(name) for name in profiles.WEIGHTS} if detailed else {},now_ms=now, running=running, live_fresh=actual_live, state=state,
+    d=dict(human_experience=human_replay.summary(root) if detailed else human_summary(root,int(time.monotonic()//2)),resource_control=resource_control,resource_error=resource_error,diagnostics_runs=training_diagnostics(root,name) if detailed else [],storage=storage_status(root),league=league_data,parallel=parallel,parallel_fresh=parallel_fresh,parallel_age_ms=parallel_age,selected_worker=selected_worker,worker_auto=worker_auto,selected_job=job,snapshot_status=snapshot_status,snapshot_age_ms=snapshot_age,snapshot_job_matches=job_matches,benchmark=bench,profile=profile,profile_error=profile_error,presets={name:profiles.preset(name) for name in profiles.WEIGHTS} if detailed else {},now_ms=now, running=running, live_fresh=actual_live, state=state,
                 active_run=active, viewed_run=name, config=config, progress=progress,live=live,history_revision=rev)
     if history_rev!=rev:d['history']=history
     return d

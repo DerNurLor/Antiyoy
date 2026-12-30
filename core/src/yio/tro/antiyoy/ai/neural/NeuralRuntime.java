@@ -32,7 +32,7 @@ public final class NeuralRuntime {
         StringBuilder s=new StringBuilder();for(byte v:digest)s.append(String.format(java.util.Locale.ROOT,"%02x",v&255));return s.toString();
     }
     public static synchronized void configureImport(File file,Runnable open,Runnable reset){
-        importedFile=file;importAction=open;resetAction=reset;packaged=null;tried=false;source=SOURCE_UNAVAILABLE;
+        importedFile=file;importAction=open;resetAction=reset;packaged=null;tried=false;source=SOURCE_UNAVAILABLE;importedHash=null;
     }
     public static boolean canImport(){return importAction!=null;}
     public static void requestImport(){if(importAction!=null)importAction.run();}

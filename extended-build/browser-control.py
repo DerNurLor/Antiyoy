@@ -15,7 +15,7 @@ import native_bootstrap
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
-PLAY_PROTOCOL = 4
+PLAY_PROTOCOL = 5
 spec = importlib.util.spec_from_file_location("training_weights", HERE/"train-forever.py")
 weights = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(weights)
@@ -201,7 +201,7 @@ class Controller:
                     try:
                         import resource_plan
                         available=int(next(x.split()[1] for x in Path("/proc/meminfo").read_text().splitlines() if x.startswith("MemAvailable:")))//1024
-                        if available<1536:raise RuntimeError("Недостаточно RAM для отдельной игры. Уменьши число воркеров или останови обучение.")
+                        if resource_plan.effective_available_mib(available)<1536:raise RuntimeError("Недостаточно RAM для отдельной игры. Уменьши число воркеров или останови обучение.")
                     except (OSError,StopIteration,ValueError):pass
                 path=self.selected_path(source)
                 expected=weights.model_hash(path)

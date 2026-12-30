@@ -244,11 +244,20 @@ class Compactor:
         keep,important=protected(root) # Fail closed on damaged index or unsafe reference.
         recent=set(list(rows)[-self.config['keep_recent']:]) if self.config['keep_recent'] else set()
         # Archives are never removed. Coalesce physical copies across benchmark suites/rivals.
-        for base in (root/'benchmarks',root/'rivals'):
+        for base in (root/'benchmarks',root/'rivals',root/'mobile-models'):
             if not base.exists() or base.is_symlink():continue
             files=base.glob('*/models/*.bin') if base.name=='benchmarks' else base.glob('*.bin')
             for p in files:
                 if HEX.fullmatch(p.stem):self.seal(p,expected=p.stem)
+        sessions=root/"play-sessions"
+        if sessions.is_dir() and not sessions.is_symlink():
+            for session in sessions.iterdir():
+                if not re.fullmatch(r"[a-f0-9]{20}",session.name) or session.is_symlink() or not (session/"human-result.json").is_file():continue
+                try:
+                    manifest=read_json(session/"human-result.json")
+                    sha=manifest.get("model_sha256")
+                    if isinstance(sha,str) and HEX.fullmatch(sha):self.seal(session/"model.bin",expected=sha)
+                except (OSError,ValueError,TypeError,AttributeError):pass
         for name,row in rows.items():
             if name==active:continue
             try:run=safe(root,root/'runs'/name)

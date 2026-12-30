@@ -521,7 +521,7 @@ public class GameController {
         if (GameRules.leagueMode) {
             updateLeague();
         } else checkToEndGame();
-        if (leagueNextPending || leagueFinished) {
+        if (leagueNextPending || leagueFinished || finishGameManager.isFinished()) {
             replayManager.onTurnEnded();
             return;
         }

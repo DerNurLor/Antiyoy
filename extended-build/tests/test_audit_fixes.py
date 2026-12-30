@@ -85,3 +85,39 @@ with tempfile.TemporaryDirectory() as d:
         configure("disable");request("/api/mobile/model",headers=auth,code=401)
         srv.shutdown();th.join()
     print("MOBILE HTTP: AUTH, EXACT SHA, ETAG, UPLOAD, DEDUP, VALIDATION, REVOCATION PASS")
+
+# Forced parent failure: a dedicated guard must retain the lock while reaping
+# its own group, and must not signal the test runner.
+import subprocess,signal,fcntl
+with tempfile.TemporaryDirectory() as d:
+    root=Path(d);guard=Path(c.__file__).with_name("process_guard.py")
+    ownercode="""import fcntl,os,subprocess,sys,time
+from pathlib import Path
+root=Path(sys.argv[1]);guard=sys.argv[2]
+with (root/'lock').open('w') as f:
+ fcntl.flock(f,fcntl.LOCK_EX)
+ child=subprocess.Popen([sys.executable,guard,str(os.getpid()),sys.executable,'-c','import os,time;from pathlib import Path;Path("pid").write_text(str(os.getpid()));time.sleep(60)'],cwd=root,start_new_session=True,pass_fds=(f.fileno(),))
+ (root/'guard').write_text(str(child.pid))
+ time.sleep(60)
+"""
+    owner=subprocess.Popen([sys.executable,"-c",ownercode,str(root),str(guard)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    try:
+        until=time.monotonic()+5
+        while not (root/"pid").exists() and time.monotonic()<until:time.sleep(.02)
+        assert (root/"pid").exists()
+        owner.kill();owner.wait(timeout=5)
+        with (root/"lock").open("a") as lock:
+            until=time.monotonic()+8
+            while True:
+                try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB);break
+                except BlockingIOError:
+                    assert time.monotonic()<until;time.sleep(.05)
+        child=int((root/"pid").read_text())
+        stat=Path("/proc")/str(child)/"stat"
+        if stat.exists():assert stat.read_text().rsplit(")",1)[1].split()[0]=="Z"
+    finally:
+        if owner.poll() is None:owner.kill();owner.wait()
+        if (root/"guard").exists():
+            try:os.killpg(int((root/"guard").read_text()),signal.SIGKILL)
+            except ProcessLookupError:pass
+    print("PARENT SIGKILL / CHILD GROUP CLEANUP / TRAINER LOCK PASS")

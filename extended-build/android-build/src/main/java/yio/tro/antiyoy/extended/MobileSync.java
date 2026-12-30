@@ -149,7 +149,9 @@ final class MobileSync {
                 try{
                     c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/zip");c.setFixedLengthStreamingMode(zip.length());
                     try(InputStream in=new FileInputStream(zip);OutputStream out=c.getOutputStream()){byte[] buf=new byte[65536];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);}
-                    if(c.getResponseCode()!=200)throw new IOException("Запись партии: HTTP "+c.getResponseCode());
+                    int response=c.getResponseCode();
+                    if(response==400){status="Некоторые записи отклонены ПК; файлы сохранены";continue;}
+                    if(response!=200)throw new IOException("Запись партии: HTTP "+response);
                     // Remove only after durable server acknowledgement. A retry is idempotent.
                     try(InputStream in=c.getInputStream()){while(in.read()!=-1){}}
                     for(String name:FILES)new File(dir,name).delete();dir.delete();sent++;

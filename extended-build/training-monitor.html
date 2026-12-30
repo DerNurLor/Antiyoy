@@ -825,11 +825,11 @@ function renderHuman(d){
  const h=d.human_experience||{}, l=d.parallel?.human_learning||d.progress?.human_learning||{};
  set('humanWins','Побед: '+num(h.wins??0));set('humanLosses','Поражений: '+num(h.losses??0));
  set('humanEligible','Доступно побед для обучения: '+num(h.victories_available??0));
- set('humanExamples','Примеров: '+num(h.rows??0));
+ set('humanExamples','Примеров: '+num(h.rows??0)+' · с телефона: '+num(h.android_matches??0));
  const labels={accepted:'Дообучение принято',rejected:'Обновление отклонено (контроль)',pending:'Ожидание PPO',no_eligible_wins:'Нет подходящих побед',not_enough_ppo_anchors:'Недостаточно контрольных состояний',nonfinite_update:'Обновление отменено',error:'Дообучение пропущено'};
  set('humanLearnStatus',labels[l.status]||'Ожидание обучения');
  set('humanLearnDetail',l.games?'В последнем обновлении: '+num(l.games)+' партий, '+num(l.samples)+' примеров'+(l.ppo_anchor_kl?' · KL: '+l.ppo_anchor_kl.map(x=>Number(x).toFixed(4)).join(' / '):''):'Сыграй и победи модель. Игры с отменой ходов или несовместимыми правилами сохраняются, но не используются для дообучения.');
- const table=$('humanHistory');table.replaceChildren();for(const g of h.recent||[]){const tr=document.createElement('tr');for(const v of [new Date(g.timestamp_ms).toLocaleString(),({won:'Победа',lost:'Поражение',abandoned:'Прервана'})[g.outcome]||'—',({1:'Small',2:'Medium',4:'Big',9:'Huge',16:'Grand'})[g.size]||'—',num(g.bots),num(g.family_rows+g.spatial_rows),g.eligible?'Доступна':'Нет']){const td=document.createElement('td');td.textContent=v;tr.append(td)}table.append(tr)}
+ const table=$('humanHistory');table.replaceChildren();for(const g of h.recent||[]){const tr=document.createElement('tr');for(const v of [new Date(g.timestamp_ms).toLocaleString()+(g.source==='android'?' · Android':' · Браузер'),({won:'Победа',lost:'Поражение',abandoned:'Прервана'})[g.outcome]||'—',({1:'Small',2:'Medium',4:'Big',9:'Huge',16:'Grand',36:'Vast',64:'World'})[g.size]||'—',num(g.bots),num(g.family_rows+g.spatial_rows),g.eligible?'Доступна':'Нет']){const td=document.createElement('td');td.textContent=v;tr.append(td)}table.append(tr)}
 }
 function renderPlay(p,t=trainerState){
  playState=p;trainerState=t;

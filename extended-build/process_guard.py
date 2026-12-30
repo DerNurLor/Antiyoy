@@ -15,7 +15,8 @@ def main():
     # This process is the dedicated group leader; its installed handlers keep
     # the inherited lock alive while descendants receive the same signal.
     for sig,timeout in ((signal.SIGINT,15),(signal.SIGTERM,5)):
-        os.killpg(os.getpgrp(),sig)
+        # On normal group interrupt, descendants already received SIGINT.
+        if sig!=signal.SIGINT or not stop:os.killpg(os.getpgrp(),sig)
         end=time.monotonic()+timeout
         while time.monotonic()<end:
             child.poll()
