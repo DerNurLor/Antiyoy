@@ -21,6 +21,7 @@ import model_format as formats
 import resource_plan as resources
 import native_bootstrap
 import human_replay
+import checkpoint_commit
 from monitor_metrics import CycleMetrics, CPUUsage, system_memory
 
 def save(path, data):
@@ -36,7 +37,7 @@ def read(path, default=None):
 def memory_mib():
     try:
         stats = {line.split(":")[0]: int(line.split()[1])//1024 for line in Path("/proc/meminfo").read_text().splitlines() if len(line.split()) >= 2}
-        return stats["MemAvailable"]
+        return resources.effective_available_mib(stats["MemAvailable"])
     except (OSError, ValueError, KeyError):
         return 4096
 
@@ -567,11 +568,9 @@ class Coordinator:
         self.telemetry(True)
 
     def progress(self):
-        sha=self.optimizer.model.export(self.run/"progress-policy.bin")
-        self.optimizer.save(self.run/"progress-optimizer.pt",sha)
+        checkpoint_commit.publish(self.run,self.optimizer,dict(teacher_games=self.warmup,ppo_games=self.games,teacher_samples=0,
+                 ppo_samples=self.total_samples,optimized_samples=self.optimized_samples,rollout_packets=len(self.rollout_packets),seed=self.config["seed"],backend=self.device,policy_version=self.policy_version,human_learning=self.human_learning,training_scenarios=dict(self.training_scenarios),training_opponents=dict(self.training_opponents),training_curriculum=dict(self.training_curriculum)),save)
         self.last_model=self.run/"progress-policy.bin"
-        save(self.run/"progress.json",dict(teacher_games=self.warmup,ppo_games=self.games,teacher_samples=0,
-                 ppo_samples=self.total_samples,optimized_samples=self.optimized_samples,rollout_packets=len(self.rollout_packets),seed=self.config["seed"],model_sha256=sha,backend=self.device,policy_version=self.policy_version,human_learning=self.human_learning,training_scenarios=dict(self.training_scenarios),training_opponents=dict(self.training_opponents),training_curriculum=dict(self.training_curriculum)))
 
     def matches(self,stage,indices,actor,frozen,frozen_by_index=None,next_indices=(),next_mapping=None):
         self.set_phase("rollout" if stage<2 else "evaluation")

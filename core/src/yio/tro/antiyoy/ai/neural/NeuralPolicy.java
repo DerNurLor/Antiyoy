@@ -273,8 +273,10 @@ public final class NeuralPolicy {
 
     /** Immutable observation, sampled action and old policy likelihood. Returns are assigned after real turns. */
     public static final class Step {
-        public final float[] x; public final int mask,action;
-        public final float[][] candidates;
+        public float[] x; public final int mask,action;
+        public float[][] candidates;
+        public long rolloutOffset=-1; public boolean rolloutSpatial;
+        public void releaseObservation(long offset){rolloutOffset=offset;rolloutSpatial=candidates!=null;x=null;candidates=null;}
         public int turn,group,teacherAction=-1;
         public final float oldProbability,value; public float reward,advantage,target;
         public Step(float[] x,int mask,int action,Output p){this(x,mask,action,p,null);}

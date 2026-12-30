@@ -7,12 +7,14 @@ import yio.tro.antiyoy.ai.master.AiNeural;
 import yio.tro.antiyoy.ai.neural.NeuralPolicy;
 import yio.tro.antiyoy.gameplay.rules.GameRules;
 
-/** Browser-only, outcome-labelled demonstrations. Never changes the rules or acting policy.
+/** Browser and connected Android, outcome-labelled demonstrations. Never changes the rules or acting policy.
  * A row is committed AFTER its real engine action succeeds. No PPO probabilities or invented returns.
  * An atomic result manifest is the commit marker; partial/abandoned/undone games are not trainable.
  */
 public final class HumanExperience {
     private static HumanExperience active;
+    private static Runnable onCommitted;
+    public static void configureCommitListener(Runnable listener){onCommitted=listener;}
     private static final long MAX_BYTES=96L*1024*1024;
     public static final class Decision {
         final float[] x; final int mask,action; final float[][] candidates;
@@ -109,6 +111,7 @@ public final class HumanExperience {
             out.write(json.getBytes("UTF-8"));out.getFD().sync();
         }catch(IOException e){System.err.println("Human result not saved: "+e);return;}
         if(!tmp.renameTo(new File(dir,"human-result.json")))System.err.println("Human result not committed");
+        else if(onCommitted!=null)onCommitted.run();
     }
     public static void close(){if(active!=null){active.finish("abandoned",-1);active=null;}}
     public static String status(){

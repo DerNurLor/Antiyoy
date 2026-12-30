@@ -102,7 +102,7 @@ def experiment_profile(base,index,cycle):
     focus=min(("economy","defense","war"),key=lambda k:{"economy":min(1,v["farms"]/.18),"defense":min(1,v["defense"]/.25),"war":min(1,v["army"]/.30)}[k]) if v else ("economy","defense","war")[(cycle//4-1)%3]
     p["name"]="custom"
     def increase(group,key,factor):
-        p[group][key]=round(min(10,max(.005,p[group][key]*factor)),5)
+        p[group][key]=round(min(10,max(0,p[group][key]*factor)),5)
     if focus=="economy":
         for key in ("farms","economy"):increase("reward",key,1.15)
         for key in ("farm_loss","bankruptcy","starvation"):increase("events",key,1.10)

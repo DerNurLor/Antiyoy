@@ -22,6 +22,7 @@ import neural_league as league
 import model_format as formats
 import resource_plan as resources
 import training_storage as storage
+import checkpoint_commit
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -310,8 +311,10 @@ def recover(root, state):
         return
     progress = run / "progress-policy.bin"
     recovered = False
-    if progress.is_file():
+    directory,partial=checkpoint_commit.locate(run)
+    if directory is not None:
         try:
+            checkpoint_commit.restore_aliases(run,directory)
             config=read_json(run/"config.json") if (run/"config.json").is_file() else {}
             if config.get("league"):
                 suite=config["benchmark_id"];d=league.load(root,suite)
@@ -332,12 +335,7 @@ def recover(root, state):
             recovered = True
         except (ValueError,OSError) as exc:
             print(f"Skipped damaged progress; saved working model retained: {exc}", file=sys.stderr)
-    partial = {}
-    if (run / "progress.json").is_file():
-        try:
-            partial = read_json(run / "progress.json")
-        except (ValueError, OSError):
-            pass
+    partial = partial or {}
     if recovered:
         # Count only verified completed batches from interrupted runs.
         state["ppo_games"] += int(partial.get("ppo_games", 0))
@@ -347,8 +345,9 @@ def recover(root, state):
     record(root, {"event": "recovered", "run": active, "restored_weights": recovered, "progress": partial})
 
 
-def execute(cmd, env):
-    proc = subprocess.Popen(cmd, cwd=REPO, env=env, start_new_session=True)
+def execute(cmd, env, lock_fd=None):
+    wrapped=[sys.executable,str(HERE/"process_guard.py"),str(os.getpid()),*cmd]
+    proc = subprocess.Popen(wrapped, cwd=REPO, env=env, start_new_session=True, pass_fds=() if lock_fd is None else (lock_fd,))
     try:
         return proc.wait()
     except KeyboardInterrupt:
@@ -583,7 +582,7 @@ def train(args):
             if args.nice:
                 cmd = ["nice", "-n", str(args.nice)] + cmd
             print(f"\n=== {name} | {settings['games']} new games | {settings['name']} / {settings['rules']} | seed {seed} ===", flush=True)
-            result = execute(cmd, env)
+            result = execute(cmd, env, lock.fileno())
             if result != 0:
                 print(f"Training stopped with status {result}; restart to recover progress from {run}", file=sys.stderr)
                 return result

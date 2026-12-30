@@ -41,14 +41,14 @@ def manifests(root):
                 continue
             if type(d.get("eligible")) is not bool or type(d.get("compatible")) is not bool or not isinstance(d.get("invalid"),str):
                 continue
-            output.append((path,{k:d[k] for k in ("schema","outcome","winner","model_sha256","size","bots","seed","compatible","eligible","invalid","actions","turns","skipped","family_rows","spatial_rows","timestamp_ms") if k in d}))
+            output.append((path,{k:d[k] for k in ("schema","outcome","winner","model_sha256","size","bots","seed","compatible","eligible","invalid","actions","turns","skipped","family_rows","spatial_rows","timestamp_ms","source") if k in d}))
         except (OSError,ValueError,TypeError):
             continue
     return sorted(output,key=lambda item:(item[1]["timestamp_ms"],item[0].name),reverse=True)
 
 def summary(root):
     rows = manifests(root)
-    return dict(matches=len(rows),wins=sum(d["outcome"]=="won" for _,d in rows),
+    return dict(matches=len(rows),android_matches=sum(d.get("source")=="android" for _,d in rows),wins=sum(d["outcome"]=="won" for _,d in rows),
                 losses=sum(d["outcome"]=="lost" for _,d in rows),
                 abandoned=sum(d["outcome"]=="abandoned" for _,d in rows),
                 victories_available=sum(d.get("eligible") is True for _,d in rows),
@@ -92,6 +92,8 @@ def load_samples(root,deep,rng,per_head=768):
     games=[(p,d) for p,d in games[:MAX_GAMES*3] if verified(p,d,deep)][:MAX_GAMES]
     train=[[],[]];test=[[],[]];accepted=[]
     per_game=max(8,per_head//max(1,len(games)))
+    separate=len(games)>=3
+    holdout_ids={p.name for p,d in games[::4]} if separate else set()
     for path,d in games:
         pairs=[]
         try:
@@ -114,12 +116,15 @@ def load_samples(root,deep,rng,per_head=768):
                 indices=rng.choice(n,min(n,per_game),replace=False,p=weights)
                 a=np.array(data[indices],dtype=np.float32);del data
                 if not valid_rows(a,kind):break
-                sep=max(1,len(a)//4);pairs.append((a[sep:],a[:sep]))
+                if separate:pairs.append((a[:0],a) if path.name in holdout_ids else (a,a[:0]))
+                else:
+                    # Keep contiguous examples together where only one or two games exist.
+                    a=a[np.argsort(indices)];sep=max(1,len(a)//4);pairs.append((a[:-sep],a[-sep:]))
             if len(pairs)!=2:continue
             for kind,(a,b) in enumerate(pairs):train[kind].append(a);test[kind].append(b)
             accepted.append(path.name)
         except (OSError,ValueError):continue
-    return ([np.concatenate(x) for x in train],[np.concatenate(x) for x in test],accepted) if accepted else ([],[],[])
+    return ([np.concatenate(x) for x in train],[np.concatenate(x) for x in test],accepted) if accepted and all(sum(len(a) for a in x)>0 for x in train+test) else ([],[],[])
 
 def ppo_anchors(rollouts,rng,limit=192):
     """Bounded uniform real self-play sample, without iterating or allocating a permutation of all rows."""

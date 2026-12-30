@@ -11,6 +11,8 @@ import training_storage
 import monitor_export
 import resource_plan as resources
 import human_replay
+import mobile_link
+import zipfile
 import monitor_access
 import gzip
 import os
@@ -119,7 +121,7 @@ def storage_status(root):
     except (OSError,ValueError,TypeError):return None
 
 
-@lru_cache(maxsize=96)
+@lru_cache(maxsize=12)
 def diagnostic_file(path, rev):
     return read_json(path,{},limit=16*1024*1024)
 
@@ -270,6 +272,8 @@ def server(root, port, *, lan=False, password=None, tls=None, telegram_token=Non
         ssl_context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ssl_context.minimum_version=ssl.TLSVersion.TLSv1_2
         ssl_context.load_cert_chain(*tls)
+    mobile=mobile_link.MobileLink(root)
+    mobile_slots=threading.BoundedSemaphore(2)
     ctl=browser_control.Controller(root)
     trainer=Trainer(root,ctl)
     resource_lock=threading.RLock()
@@ -302,7 +306,7 @@ def server(root, port, *, lan=False, password=None, tls=None, telegram_token=Non
         if not admin:
             return dict(admin=False,control_token=ctl.control_token,trainer={k:t[k] for k in ("running","starting","can_start","exit_code","error")})
         with config_lock:
-            d=dict(admin=True,control_token=ctl.control_token,trainer=t,
+            d=dict(admin=True,control_token=ctl.control_token,trainer=t,mobile=mobile.public(),
                    lan=dict(enabled=access.lan,password_enabled=access.record is not None,secure=access.secure,
                             addresses=[str(i.ip) for i in access.interfaces]),
                    telegram=dict(enabled=prefs.value["telegram_enabled"],has_token=bool(prefs.value["telegram_token"]),
@@ -347,6 +351,21 @@ def server(root, port, *, lan=False, password=None, tls=None, telegram_token=Non
             if path=="/":
                 if self.admitted():self.reply(html if self.authenticated() else login_html,"text/html; charset=utf-8")
                 return
+            if path=="/api/mobile/model":
+                if not self.admitted():return
+                if not mobile.authorize(self.headers.get("Authorization")):self.send_error(401);return
+                if not mobile_slots.acquire(blocking=False):self.send_error(503);return
+                try:
+                    sha,model=mobile.model()
+                    if self.headers.get("If-None-Match")=='"'+sha+'"':
+                        self.send_response(304);self.send_header("Content-Length","0");self.end_headers();return
+                    self.send_response(200);self.send_header("Content-Type","application/octet-stream");self.send_header("Content-Length",str(model.stat().st_size));self.send_header("ETag",'"'+sha+'"');self.send_header("Cache-Control","no-store");self.end_headers()
+                    with model.open("rb") as f:shutil.copyfileobj(f,self.wfile,65536)
+                except (ValueError,OSError) as exc:
+                    try:self.send_error(503,"Model unavailable")
+                    except OSError:pass
+                finally:mobile_slots.release()
+                return
             if not self.authorize():return
             if path=="/api/settings":
                 self.json_reply(panel_settings(self.admin()))
@@ -358,7 +377,7 @@ def server(root, port, *, lan=False, password=None, tls=None, telegram_token=Non
                     self.json_reply({"error":"Сбор статистики ещё выполняется. Повторяем запрос."},503);return
                 try:
                     worker,preferred=observer_query(url.query)
-                    d=status(root,worker,parse_qs(url.query).get("history_rev",[None])[0],observe=parse_qs(url.query).get("observe",["1"])[0]!="0",preferred=preferred)
+                    d=status(root,worker,parse_qs(url.query).get("history_rev",[None])[0],observe=parse_qs(url.query).get("observe",["1"])[0]!="0",preferred=preferred,detailed=parse_qs(url.query).get("detail",["1"])[0]!="0")
                     d["play"]=ctl.state()
                     d["trainer"]=trainer.runtime_state()
                     self.json_reply(d)
@@ -394,6 +413,16 @@ def server(root, port, *, lan=False, password=None, tls=None, telegram_token=Non
         def do_POST(self):
             if not self.admitted():return
             path=urlsplit(self.path).path
+            if path.startswith("/api/mobile/replay/"):
+                if not mobile.authorize(self.headers.get("Authorization")):self.send_error(401);return
+                if not mobile_slots.acquire(blocking=False):self.send_error(503);return
+                try:
+                    if self.headers.get("Content-Type")!="application/zip":raise ValueError("Expected ZIP")
+                    result=mobile.accept(path.rsplit("/",1)[-1],self.rfile,int(self.headers.get("Content-Length","0")))
+                    self.json_reply(result)
+                except (ValueError,OSError,zipfile.BadZipFile,RuntimeError,TypeError,KeyError) as exc:self.json_reply({"error":"Replay not accepted: "+str(exc)[:180]},400)
+                finally:mobile_slots.release()
+                return
             if path!="/api/login":
                 if not self.authenticated():self.json_reply({"error":"Требуется вход."},401);return
                 if self.headers.get("X-Antiyoy-Token")!=ctl.control_token:self.send_error(403);return
@@ -415,6 +444,8 @@ def server(root, port, *, lan=False, password=None, tls=None, telegram_token=Non
                     elif result=="disabled":self.json_reply({"ok":True} if self.authenticated() else {"error":"LAN отключена."},200 if self.authenticated() else 403)
                     else:self.json_reply({"error":"Неверный пароль."},401)
                     return
+                if path=="/api/settings/mobile":
+                    self.json_reply(mobile.configure(data));return
                 if path=="/api/settings/lan":
                     with config_lock:
                         value=prefs.update_lan(data);access.update(value["lan"],value["password"])
@@ -458,6 +489,15 @@ def server(root, port, *, lan=False, password=None, tls=None, telegram_token=Non
         def log_message(self, fmt, *args):pass
     class Server(ThreadingHTTPServer):
         daemon_threads=True
+        slots=threading.BoundedSemaphore(24)
+        def process_request(self,request,address):
+            if not self.slots.acquire(blocking=False):
+                self.shutdown_request(request);return
+            try:super().process_request(request,address)
+            except BaseException:self.slots.release();raise
+        def process_request_thread(self,request,address):
+            try:super().process_request_thread(request,address)
+            finally:self.slots.release()
         def server_close(self):
             closing.set()
             with config_lock:

@@ -178,6 +178,7 @@ class Controller:
         with self.lock:
             if self.launching or (self.process and self.process.poll() is None):
                 raise ValueError("A browser match is already active")
+            self.launch_owned_pause=not self.token
             self.request_pause()
             self.launching=True;self.error=None;self.model=source;self.model_hash=None;self.model_source=None
             self.session=None
@@ -196,6 +197,12 @@ class Controller:
             with self.lock:
                 if generation!=self.generation or self.done.is_set():return
                 root=self.root
+                if active_training(root):
+                    try:
+                        import resource_plan
+                        available=int(next(x.split()[1] for x in Path("/proc/meminfo").read_text().splitlines() if x.startswith("MemAvailable:")))//1024
+                        if available<1536:raise RuntimeError("Недостаточно RAM для отдельной игры. Уменьши число воркеров или останови обучение.")
+                    except (OSError,StopIteration,ValueError):pass
                 path=self.selected_path(source)
                 expected=weights.model_hash(path)
                 session=root/"play-sessions"/secrets.token_hex(10)
@@ -239,6 +246,12 @@ class Controller:
             with self.lock:
                 if generation==self.generation:
                     self.error=str(exc);self.launching=False
+                    # A failed automatic launch must not renew an orphaned pause.
+                    if getattr(self,"launch_owned_pause",False) and self.token:
+                        try:
+                            if self.request.read_text().strip()==self.token:self.request.unlink()
+                        except FileNotFoundError:pass
+                        self.token=None
 
     def input(self, events, session=None):
         if not isinstance(events,list) or len(events)>64:

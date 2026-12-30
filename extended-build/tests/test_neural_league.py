@@ -96,7 +96,7 @@ def integration(root,seed):
         assert r["league_matches"] and sum(x["wins"]+x["losses"]+x["ties"] for x in r["league_matches"])==4*len(r["league_matches"])
         assert r["league_rollout_opponents"] and sum(r["league_rollout_opponents"].values())>0
         assert r["invalid_actions"]==0 and config["league"]["branch"]==kind
-        assert r["training_curriculum"]=={"standard":12,"opening_rush":2,"neural_pressure":2}
+        assert r["training_curriculum"]=={"standard":11,"opening_rush":3,"neural_pressure":2}
         assert r["evaluation_plan"]["random_baseline_evaluated"]==(kind=="overall")
         assert (r["heldout_random"] is not None)==(kind=="overall")
         for x in r["league_shortlist"]:

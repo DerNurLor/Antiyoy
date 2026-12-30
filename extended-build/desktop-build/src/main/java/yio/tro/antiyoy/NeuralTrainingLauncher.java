@@ -391,6 +391,10 @@ public final class NeuralTrainingLauncher {
             NeuralPolicy actor=workerMode?jobActor:stage==9?archivedPolicies.get(archiveAt):stage==3||stage==6||stage==7?selectedModel:stage==4?initial:stage==5||stage==8?(reference!=null?reference:imitation):model;
             if(workerMode)actor=jobActor;
             NeuralRuntime.session=new NeuralRuntime.Session(actor,workerMode?jobFrozen:stage==6?reference:frozen,seats,seed^0x6A50^(k%2),settings.reward,settings.eventWeights);
+            if(workerMode&&stage<2){
+                try{spool=new RolloutWriter();NeuralRuntime.session.recorder=spool::append;}
+                catch(IOException e){throw new RuntimeException("Cannot create streaming rollout",e);}
+            }
             YioGdxGame.random.setSeed(seed);gameController.random.setSeed(seed);
             LoadingManager.getInstance().startGame(p);
             // Only learning opponents are diversified. Validation, held-out and
@@ -607,19 +611,41 @@ public final class NeuralTrainingLauncher {
         }
         // Fixed-width little-endian records, grouped by decision head. Only spatial records
         // carry padded candidate rows. The coordinator memory-maps samples and reads minibatches.
-        private void writeSteps(List<NeuralPolicy.Step> steps)throws IOException{
-            java.nio.ByteBuffer row=java.nio.ByteBuffer.allocate(4*(NeuralPolicy.INPUTS+6+NeuralPolicy.POINTER_WIDTH*NeuralPolicy.CANDIDATE_FEATURES))
-                .order(java.nio.ByteOrder.LITTLE_ENDIAN);
-            try(OutputStream family=new BufferedOutputStream(new FileOutputStream(new File(out,jobId+"-family.bin")),65536);
-                OutputStream spatial=new BufferedOutputStream(new FileOutputStream(new File(out,jobId+"-spatial.bin")),65536)){
-                for(NeuralPolicy.Step step:steps){
-                    OutputStream target=step.candidates==null?family:spatial;
-                    row.clear();
-                    for(float v:step.x)row.putFloat(v);
-                    row.putFloat(step.mask).putFloat(step.action).putFloat(step.oldProbability).putFloat(step.advantage).putFloat(step.target).putFloat(step.teacherAction);
-                    if(step.candidates!=null)for(int a=0;a<NeuralPolicy.POINTER_WIDTH;a++)
-                        for(int i=0;i<NeuralPolicy.CANDIDATE_FEATURES;i++)row.putFloat(a<step.candidates.length?step.candidates[a][i]:0);
-                    target.write(row.array(),0,row.position());
+        private RolloutWriter spool;
+        /** Stream the largest arrays directly to disk. Keep only scalar reward/GAE
+         * metadata in Java heap. Result is published only after values are patched. */
+        private final class RolloutWriter {
+            final File familyPath=new File(out,jobId+"-family.bin"),spatialPath=new File(out,jobId+"-spatial.bin");
+            final OutputStream family,spatial;
+            final java.nio.ByteBuffer row=java.nio.ByteBuffer.allocate(4*(NeuralPolicy.INPUTS+6+NeuralPolicy.POINTER_WIDTH*NeuralPolicy.CANDIDATE_FEATURES)).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            long familyOffset,spatialOffset;
+            RolloutWriter()throws IOException{
+                family=new BufferedOutputStream(new FileOutputStream(familyPath),65536);
+                try{spatial=new BufferedOutputStream(new FileOutputStream(spatialPath),65536);}
+                catch(IOException e){family.close();throw e;}
+            }
+            void append(NeuralPolicy.Step step){
+                boolean isSpatial=step.candidates!=null;
+                row.clear();for(float v:step.x)row.putFloat(v);
+                row.putFloat(step.mask).putFloat(step.action).putFloat(step.oldProbability).putFloat(0).putFloat(0).putFloat(step.teacherAction);
+                if(isSpatial)for(int a=0;a<NeuralPolicy.POINTER_WIDTH;a++)for(int i=0;i<NeuralPolicy.CANDIDATE_FEATURES;i++)row.putFloat(a<step.candidates.length?step.candidates[a][i]:0);
+                int n=row.position();long offset=isSpatial?spatialOffset:familyOffset;
+                try{(isSpatial?spatial:family).write(row.array(),0,n);}
+                catch(IOException e){throw new RuntimeException("Cannot stream rollout",e);}
+                if(isSpatial)spatialOffset+=n;else familyOffset+=n;
+                step.releaseObservation(offset);
+            }
+            void finish(List<NeuralPolicy.Step> steps)throws IOException{
+                try{family.close();}finally{spatial.close();}
+                java.nio.ByteBuffer pair=java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                try(RandomAccessFile f=new RandomAccessFile(familyPath,"rw");RandomAccessFile s=new RandomAccessFile(spatialPath,"rw")){
+                    for(NeuralPolicy.Step step:steps){
+                        if(step.rolloutOffset<0)throw new IOException("Unrecorded step");
+                        RandomAccessFile dest=step.rolloutSpatial?s:f;
+                        dest.seek(step.rolloutOffset+4L*(NeuralPolicy.INPUTS+3));
+                        pair.clear();pair.putFloat(step.advantage).putFloat(step.target);dest.write(pair.array());
+                    }
+                    f.getFD().sync();s.getFD().sync();
                 }
             }
         }
@@ -629,7 +655,7 @@ public final class NeuralTrainingLauncher {
             try{
                 if(stage<2){
                     List<NeuralPolicy.Step> steps=ses.finish(score,terminal);
-                    samples=steps.size();writeSteps(steps);
+                    samples=steps.size();if(spool==null)throw new IOException("Missing rollout writer");spool.finish(steps);spool=null;
                     for(int f=0;f<seats.length;f++)if(ses.learning(f))for(TrainingEvents.Kind k:TrainingEvents.KINDS)events[k.ordinal()]+=ses.events.count(f,k);
                 }else{Metrics one=new Metrics();one.add(gameController,seats,winner,rounds,realFinish,choices);raw=one.rawJson();}
                 writeText("result.json","{\"id\":\""+jobId+"\",\"actor_id\":\""+jobActorId+"\",\"frozen_id\":\""+jobFrozenId+"\",\"policy_version\":"+jobPolicyVersion+

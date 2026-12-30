@@ -211,7 +211,9 @@ public class GameController {
         matchStatistics.increaseTimeCount();
         cameraController.move();
 
+        finishGameManager.checkImmediateConquest();
         checkForAiToMove();
+        finishGameManager.checkImmediateConquest();
         checkToEndTurn();
         checkToUpdateCacheByAnim();
 
@@ -279,7 +281,7 @@ public class GameController {
 
 
     private void checkForAiToMove() {
-        if (leagueFinished || readyToEndTurn) return;
+        if (leagueFinished || readyToEndTurn || finishGameManager.isFinished()) return;
 
         if (GameRules.replayMode) {
             replayManager.performStep();
@@ -394,6 +396,7 @@ public class GameController {
 
 
     private boolean canEndTurn() {
+        if (finishGameManager.isFinished()) return false;
         if (isInEditorMode()) return false;
         if (!readyToEndTurn) return false;
         if (!cameraController.checkConditionsToEndTurn()) return false;
@@ -432,7 +435,7 @@ public class GameController {
         HumanExperience.commit(HumanExperience.before(this,NeuralLegalActions.END,null,null,null));
         readyToEndTurn = false;
         endTurnActions();
-        if (leagueNextPending || leagueFinished) return;
+        if (leagueNextPending || leagueFinished || finishGameManager.isFinished()) return;
         turn = getNextTurnIndex();
         turnStartActions();
     }
@@ -881,6 +884,7 @@ public class GameController {
         updateRuleset();
         createCamera();
         fieldManager.onEndCreation();
+        yio.tro.antiyoy.ai.neural.NeuralRuntime.beginMatch();
         aiFactory.createAiList(GameRules.difficulty);
         selectionManager.deselectAll();
         replayManager.onEndCreation();

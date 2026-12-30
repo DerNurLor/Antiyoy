@@ -47,20 +47,20 @@ public class SceneMoreSkirmishOptions extends AbstractScene{
     public void create() {
         menuControllerYio.beginMenuCreation();
         menuControllerYio.getYioGdxGame().beginBackgroundChange(2, true, true);
-        menuControllerYio.spawnBackButton(231, Reaction.rbSaveMoreSkirmishOptions);
+        menuControllerYio.spawnBackButton(231, Reaction.rbSaveMoreSkirmishOptions).setTouchOffset(0);
 
         createLabel();
         createCheckButtons();
         createColorHolder();
         createProvincesSlider();
         createTreesSlider();
-        ButtonYio terrainButton = buttonFactory.getButton(generateRectangle(0.52,0.90,0.43,0.07), 73301, ModLabels.get("Terrain", "Ландшафт"));
+        ButtonYio terrainButton = buttonFactory.getButton(generateRectangle(0.72,0.90,0.23,0.07), 73301, ModLabels.get("Terrain", "Мир"));
         terrainButton.setAnimation(Animation.up);
         terrainButton.setReaction(new Reaction() {
             @Override public void perform(ButtonYio b) { saveValues(); createTerrainPage(); }
         });
 
-        ButtonYio aiButton=buttonFactory.getButton(generateRectangle(.25,.90,.25,.07),73305,ModLabels.get("AI","ИИ"));
+        ButtonYio aiButton=buttonFactory.getButton(generateRectangle(.48,.90,.21,.07),73305,ModLabels.get("AI","ИИ"));
         aiButton.setAnimation(Animation.up);
         aiButton.setReaction(new Reaction(){@Override public void perform(ButtonYio b){saveValues();createAiPage();}});
         loadValues();
@@ -78,7 +78,7 @@ public class SceneMoreSkirmishOptions extends AbstractScene{
                 create();
             }
         });
-        ButtonYio panel=buttonFactory.getButton(generateRectangle(.05,.35,.9,.42),73307," ");
+        ButtonYio panel=buttonFactory.getButton(generateRectangle(.05,.52,.9,.29),73307," ");
         panel.setTouchable(false);panel.setAnimation(Animation.fixed_up);
         if(aiStyleSlider==null){
             aiStyleSlider=new SliderYio(menuControllerYio,-1);
@@ -101,12 +101,17 @@ public class SceneMoreSkirmishOptions extends AbstractScene{
                 :source==yio.tro.antiyoy.ai.neural.NeuralRuntime.SOURCE_PACKAGED
                 ?ModLabels.get("Built-in neural model","Встроенная нейросеть")
                 :ModLabels.get("Model unavailable","Модель отсутствует");
-            ButtonYio status=buttonFactory.getButton(generateRectangle(.05,.25,.90,.075),73308,description);
+            ButtonYio status=buttonFactory.getButton(generateRectangle(.05,.40,.90,.075),73308,description);
             status.setTouchable(false);status.setAnimation(Animation.up);
-            ButtonYio load=buttonFactory.getButton(generateRectangle(.05,.15,.90,.075),73309,ModLabels.get("Import neural model","Загрузить модель"));
+            ButtonYio load=buttonFactory.getButton(generateRectangle(.05,.30,.90,.075),73309,ModLabels.get("Import neural model","Загрузить модель"));
             load.setAnimation(Animation.up);
             load.setReaction(new Reaction(){@Override public void perform(ButtonYio b){yio.tro.antiyoy.ai.neural.NeuralRuntime.requestImport();}});
-            ButtonYio reset=buttonFactory.getButton(generateRectangle(.05,.055,.90,.075),73310,ModLabels.get("Restore built-in model","Вернуть встроенную модель"));
+            if(yio.tro.antiyoy.ai.neural.NeuralRuntime.canConnect()){
+                ButtonYio connect=buttonFactory.getButton(generateRectangle(.05,.20,.90,.075),73311,ModLabels.get("Connect training PC","Подключить ПК"));
+                connect.setAnimation(Animation.up);
+                connect.setReaction(new Reaction(){@Override public void perform(ButtonYio b){yio.tro.antiyoy.ai.neural.NeuralRuntime.requestConnect();}});
+            }
+            ButtonYio reset=buttonFactory.getButton(generateRectangle(.05,.10,.90,.075),73310,ModLabels.get("Restore built-in model","Вернуть встроенную модель"));
             reset.setAnimation(Animation.up);
             reset.setReaction(new Reaction(){@Override public void perform(ButtonYio b){yio.tro.antiyoy.ai.neural.NeuralRuntime.requestReset();}});
         }

@@ -341,6 +341,7 @@ public class LoadingManager {
         parameters.fiscalPolicyCode = GameRules.fiscalPolicyCode;
         parameters.countryLedger = GameRules.usesNationalEconomy() ? GameRules.countryLedger.encode() : "";
         gameController.updateInitialParameters(parameters);
+        if(parameters.loadingType==LoadingType.skirmish)yio.tro.antiyoy.ai.neural.NeuralRuntime.phoneMatchStarted(gameController);
         gameController.yioGdxGame.gameView.rList.renderBackgroundCache.setUpdateAllowed(true);
         if (parameters.loadingType == LoadingType.skirmish && yio.tro.antiyoy.gameplay.LevelSize.isExtended(parameters.levelSize)) {
             gameController.cameraController.fitEntireMap();

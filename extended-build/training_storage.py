@@ -300,6 +300,13 @@ class Compactor:
             for p in (run/'progress-policy.bin',run/'progress-optimizer.pt'):
                 if preserve_progress:self.seal(p,'optimizers' if p.suffix=='.pt' else 'models')
                 else:self.remove(p,keep)
+            for folder in ("progress-previous","progress-previous.old"):
+                backup=run/folder
+                if backup.is_dir() and not backup.is_symlink():
+                    for filename in ("progress.json","progress-policy.bin","progress-optimizer.pt"):
+                        self.remove(backup/filename,keep)
+                    try:backup.rmdir()
+                    except OSError:pass
             selected=run/'selected-optimizer.pt'
             if name in recent or row.get('promoted') or row.get('candidate_sha256') in important or selected in keep:
                 self.seal(selected,'optimizers')

@@ -1363,6 +1363,7 @@ public class FieldManager implements EncodeableYio{
         cleanOutHex(hex);
         int previousFraction = hex.fraction;
         hex.setFraction(fraction);
+        if(previousFraction!=fraction)gameController.finishGameManager.territoryChanged();
         splitProvince(hex, previousFraction, previousObject);
         checkToUniteProvinces(hex);
         joinHexToAdjacentProvince(hex);

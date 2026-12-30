@@ -14,6 +14,18 @@ public class FinishGameManager implements EncodeableYio{
     private FieldManager fieldManager;
     public GoalType goalType;
     public int arg1;
+    private boolean finished, territoryChanged;
+    public boolean isFinished(){return finished;}
+    public void territoryChanged(){territoryChanged=true;}
+
+    /** Evaluate conquests only after the complete engine action (including recording). */
+    public void checkImmediateConquest(){
+        if(!territoryChanged)return;territoryChanged=false;
+        if(finished||DebugFlags.testMode||GameRules.replayMode||GameRules.inEditorMode||GameRules.tutorialMode||GameRules.leagueMode||GameRules.diplomacyEnabled||goalType!=GoalType.def)return;
+        fieldManager=gameController.fieldManager;
+        int winner=checkIfWeHaveWinner(true);
+        if(winner>=0)endGame(winner);
+    }
 
 
     public FinishGameManager(GameController gameController) {
@@ -24,13 +36,13 @@ public class FinishGameManager implements EncodeableYio{
 
     public void defaultValues() {
         goalType = GoalType.def;
-        arg1 = 0;
+        arg1 = 0;finished=false;territoryChanged=false;
     }
 
 
     public void perform() {
         fieldManager = gameController.fieldManager;
-        if (GameRules.replayMode) return;
+        if (finished || GameRules.replayMode) return;
 
         if (areDefaultConditionsForced()) {
             applyDefaultConditions();
@@ -205,12 +217,14 @@ public class FinishGameManager implements EncodeableYio{
 
 
     private void endGame(int winFraction) {
+        if(finished)return;
         HumanExperience.finished(gameController,winFraction);
         if (DebugFlags.testMode) {
             DebugFlags.testWinner = winFraction;
             return;
         }
 
+        finished=true;
         onGameFinished(winFraction);
 
         if (winFraction == 0) {

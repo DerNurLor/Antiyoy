@@ -11,7 +11,26 @@ public final class NeuralRuntime {
     public static final int SOURCE_UNAVAILABLE=0,SOURCE_PACKAGED=1,SOURCE_IMPORTED=2;
     private static int source=SOURCE_UNAVAILABLE;
     private static File importedFile;
-    private static Runnable importAction,resetAction;
+    private static Runnable importAction,resetAction,connectAction;
+    private static volatile boolean refreshRequested;
+    private static String importedHash;
+    private static java.util.function.Consumer<yio.tro.antiyoy.gameplay.GameController> phoneStart;
+    public static void configureConnection(Runnable open,java.util.function.Consumer<yio.tro.antiyoy.gameplay.GameController> start){
+        connectAction=open;phoneStart=start;
+    }
+    public static boolean canConnect(){return connectAction!=null;}
+    public static void requestConnect(){if(connectAction!=null)connectAction.run();}
+    public static void requestRefresh(){refreshRequested=true;}
+    public static synchronized String importedHash(){return importedHash;}
+    // Called at the beginning of a NEW match, never in the middle of a match.
+    public static synchronized void beginMatch(){
+        if(refreshRequested){refreshRequested=false;tried=false;packaged=null;source=SOURCE_UNAVAILABLE;importedHash=null;}
+    }
+    public static void phoneMatchStarted(yio.tro.antiyoy.gameplay.GameController gc){if(phoneStart!=null)phoneStart.accept(gc);}
+    public static String sha256(byte[] b)throws java.security.NoSuchAlgorithmException{
+        byte[] digest=java.security.MessageDigest.getInstance("SHA-256").digest(b);
+        StringBuilder s=new StringBuilder();for(byte v:digest)s.append(String.format(java.util.Locale.ROOT,"%02x",v&255));return s.toString();
+    }
     public static synchronized void configureImport(File file,Runnable open,Runnable reset){
         importedFile=file;importAction=open;resetAction=reset;packaged=null;tried=false;source=SOURCE_UNAVAILABLE;
     }
@@ -28,7 +47,9 @@ public final class NeuralRuntime {
             if(importedFile!=null&&importedFile.isFile()){
                 try(InputStream s=new FileInputStream(importedFile)){
                     if(!NeuralPolicy.supportsSize(importedFile.length()))throw new IOException("Wrong model size");
-                    packaged=NeuralPolicy.read(s);source=SOURCE_IMPORTED;return packaged;
+                    ByteArrayOutputStream data=new ByteArrayOutputStream((int)importedFile.length());
+                    byte[] buffer=new byte[65536];int n;while((n=s.read(buffer))!=-1){if(data.size()+n>NeuralPolicy.MAX_MODEL_BYTES)throw new IOException("Wrong model size");data.write(buffer,0,n);}
+                    byte[] raw=data.toByteArray();packaged=NeuralPolicy.read(new ByteArrayInputStream(raw));importedHash=sha256(raw);source=SOURCE_IMPORTED;return packaged;
                 }catch(Exception e){System.err.println("Custom neural checkpoint rejected: "+e.getMessage());}
             }
             try(InputStream s=Gdx.files.internal(ASSET).read()){packaged=NeuralPolicy.read(s);source=SOURCE_PACKAGED;}
@@ -48,6 +69,9 @@ public final class NeuralRuntime {
         private final double[] prior;
         private final boolean[] started;
         private final int[] boundary,turnNumber,actionGroup;
+        public interface Recorder {void record(NeuralPolicy.Step step);}
+        public Recorder recorder;
+        private void record(int f,NeuralPolicy.Step step){if(recorder!=null)recorder.record(step);paths[f].add(step);}
         public final Random rnd;
         public long decisions,spatialDecisions,executedActions,invalidActions,endDecisions,safetyStops;
         @SuppressWarnings("unchecked")
@@ -88,7 +112,7 @@ public final class NeuralRuntime {
             if(records(f)&&Integer.bitCount(mask)>1){
                 NeuralPolicy.Step step=new NeuralPolicy.Step(x,mask,action,o);
                 step.turn=turnNumber[f];step.group=actionGroup[f];step.teacherAction=teacherAction;
-                paths[f].add(step);
+                record(f,step);
             }
             decisions++;return action;
         }
@@ -102,7 +126,7 @@ public final class NeuralRuntime {
             int action=evaluation?NeuralPolicy.greedy(o,mask):NeuralPolicy.sample(o,mask,rnd);
             if(records(f)&&candidates.length>1){
                 NeuralPolicy.Step step=new NeuralPolicy.Step(x,mask,action,o,candidates);
-                step.turn=turnNumber[f];step.group=actionGroup[f];paths[f].add(step);
+                step.turn=turnNumber[f];step.group=actionGroup[f];record(f,step);
             }
             spatialDecisions++;decisions++;return action;
         }

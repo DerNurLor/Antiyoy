@@ -134,7 +134,8 @@ public final class AiNeural extends AiStrategic {
     /** Same observations, mask and pointer hierarchy as the policy. Never invokes inference. */
     public void beginDemonstrationTurn(){
         ownTurns++;selected=0;nationFeatures=intelligence.collect(gameController,fraction);
-        graphFeatures=NeuralRuntime.session.actor(fraction).isDeep()?graphObservation():null;
+        NeuralPolicy actor=NeuralRuntime.session==null?NeuralRuntime.packaged():NeuralRuntime.session.actor(fraction);
+        graphFeatures=actor!=null&&actor.isDeep()?graphObservation():null;
     }
     public List<HumanExperience.Decision> demonstrate(int type,Province p,Unit unit,Hex hex){
         NeuralLegalActions.Options legal=NeuralLegalActions.enumerate(gameController,fraction,false,false);
@@ -149,7 +150,7 @@ public final class AiNeural extends AiStrategic {
         if(type!=NeuralLegalActions.END)target(legal.byType[type],x,null,null,chosen,rows);
         return rows;
     }
-    public void demonstrationCommitted(){selected++;}
+    public void demonstrationCommitted(){selected++;if(selected%8==0){nationFeatures=intelligence.collect(gameController,fraction);NeuralPolicy actor=NeuralRuntime.session==null?NeuralRuntime.packaged():NeuralRuntime.session.actor(fraction);if(actor!=null&&actor.isDeep())graphFeatures=graphObservation();}}
 
     @Override public void perform(){
         if(fraction==GameRules.NEUTRAL_FRACTION)return;
@@ -184,6 +185,7 @@ public final class AiNeural extends AiStrategic {
             else if(type>=13&&type<=15){neuralFiscal++;fiscalUsed=true;}
             else if(type==17||type==18){neuralBank++;loanUsed=true;}
             if(session!=null)session.actionComplete(fraction);
+            if(selected%8==0){nationFeatures=intelligence.collect(gameController,fraction);if(acting.isDeep())graphFeatures=graphObservation();}
             o=NeuralLegalActions.enumerate(gameController,fraction,fiscalUsed,loanUsed);
         }
         neuralSafetyStops++;if(session!=null)session.safetyStops++;

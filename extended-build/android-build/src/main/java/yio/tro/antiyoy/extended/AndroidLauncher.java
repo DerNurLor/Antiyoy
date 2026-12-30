@@ -15,6 +15,7 @@ import java.io.*;
 public final class AndroidLauncher extends AndroidApplication {
     private static final int PICK_MODEL=7301;
     private File customModel;
+    private MobileSync sync;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -22,11 +23,15 @@ public final class AndroidLauncher extends AndroidApplication {
         NeuralRuntime.configureImport(customModel,
             ()->runOnUiThread(this::selectModel),
             ()->runOnUiThread(this::resetModel));
+        sync=new MobileSync(this,customModel);
+        NeuralRuntime.configureConnection(()->runOnUiThread(sync::dialog),sync::match);
+        yio.tro.antiyoy.gameplay.HumanExperience.configureCommitListener(sync::trigger);
         AndroidApplicationConfiguration configuration = new AndroidApplicationConfiguration();
         configuration.useImmersiveMode = true;
         YioGdxGame.platformType = PlatformType.android;
         initialize(new YioGdxGame(), configuration);
     }
+    @Override public void onDestroy(){if(sync!=null)sync.close();super.onDestroy();}
     private void selectModel(){
         Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);intent.setType("*/*");
@@ -35,7 +40,8 @@ public final class AndroidLauncher extends AndroidApplication {
     }
     private void resetModel(){
         if(customModel.exists()&&!customModel.delete()){notifyUser("Could not remove model / Не удалось удалить модель");return;}
-        notifyUser("Restart game to use built-in model / Перезапустите игру");
+        if(sync!=null)sync.localModelChanged();
+        notifyUser("Встроенная модель будет использована с новой партии (если синхронизация отключена)");
     }
     private void notifyUser(String msg){Toast.makeText(this,msg,Toast.LENGTH_LONG).show();}
     @Override public void onActivityResult(int requestCode,int resultCode,Intent data){
@@ -58,7 +64,8 @@ public final class AndroidLauncher extends AndroidApplication {
             if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Cannot create model directory");
             try(FileOutputStream dst=new FileOutputStream(temporary)){dst.write(payload);dst.getFD().sync();}
             if(!temporary.renameTo(customModel))throw new IOException("Cannot replace model atomically");
-            notifyUser("Model imported. Restart game / Модель загружена. Перезапустите игру");
+            if(sync!=null)sync.localModelChanged();
+            notifyUser("Модель загружена. Применится в новой партии");
         }catch(Exception e){notifyUser("Invalid model, previous weights kept / Неверная модель, прежние веса сохранены");}
         finally{if(temporary.exists())temporary.delete();}
     }

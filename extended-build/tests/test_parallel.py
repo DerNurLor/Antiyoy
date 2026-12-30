@@ -107,12 +107,12 @@ def integration(root,seed):
                 # Kill only a JVM in this temporary integration run; the other
                 # worker and accepted PPO data must survive.
                 if not forced_retry and parallel.get("phase") in ("rollout","evaluation"):
-                    target=next((w for w in parallel.get("worker_states",[]) if w.get("id")==1 and w.get("job") and w.get("status") in ("playing","starting")),None)
+                    target=next((w for w in parallel.get("worker_states",[]) if w.get("id")==1 and w.get("status") in ("playing","starting","idle")),None)
                     if target and target.get("pid"):
                         try:
                             os.kill(target["pid"],signal.SIGKILL);forced_retry=True
                         except ProcessLookupError:pass
-                if not played and parallel.get("workers")==2 and parallel.get("phase") in ("rollout","evaluation","optimization"):
+                if forced_retry and recovered_worker and not played and parallel.get("workers")==2 and parallel.get("phase") in ("rollout","evaluation","optimization"):
                     played=True
                     token=d["play"]["control_token"];run=d["active_run"]
                     post(base,"start",token,{"model":"current","size":1,"bots":1})

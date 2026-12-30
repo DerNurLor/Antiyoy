@@ -162,3 +162,25 @@ class MemoryPressure:
         elif values["some_avg10"]>=4 or values["full_avg10"]>=.75 or (values["swap_fraction"]>=.65 and values["swap_io_mib_s"]>=2):
             values["level"]="high"
         return values
+
+
+def effective_available_mib(global_mib,cgroup_file="/proc/self/cgroup",mount="/sys/fs/cgroup"):
+    """Respect finite memory.max on this process and its cgroup v2 ancestors."""
+    from pathlib import Path
+    result=global_mib
+    try:
+        base=Path(mount).resolve()
+        name=next(x.split(":",2)[2] for x in Path(cgroup_file).read_text().splitlines() if x.startswith("0::"))
+        path=(base/name.lstrip("/")).resolve()
+        if path!=base and base not in path.parents:return result
+        while True:
+            try:
+                maximum=(path/"memory.max").read_text().strip()
+                if maximum!="max":
+                    current=int((path/"memory.current").read_text())
+                    result=min(result,max(0,(int(maximum)-current)//1048576))
+            except (OSError,ValueError):pass
+            if path==base:break
+            path=path.parent
+    except (OSError,StopIteration,ValueError):pass
+    return result
