@@ -78,6 +78,12 @@ public final class TrainingReward {
     public double terminal(State s,boolean won,int factions){
         return s.land<=0?-victory:(won?victory:-.35*victory)+.5*(s.share()-1.0/Math.max(1,factions));
     }
+    /** A round cap is not a victory. Only real wins and eliminations get terminal rewards. */
+    public double autonomousTerminal(State s,boolean won,boolean realFinish,int factions){
+        if(s.land<=0)return -victory;
+        if(realFinish)return won?victory:-victory;
+        return .6*(s.share()-1.0/Math.max(1,factions));
+    }
     /** Independent development measure for the champion gate, deliberately not the training reward. */
     public static double quality(State s){
         return s.land<=0?0:.40*s.development(.18)+.30*(s.economic()+s.scale())/2+.30*s.defenses();

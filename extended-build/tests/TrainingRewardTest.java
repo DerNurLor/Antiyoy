@@ -37,6 +37,13 @@ public class TrainingRewardTest {
         check(r.potential(protectedState)>r.potential(threatened));
         check(r.potential(protectedState)==r.potential(country()));
         check(TrainingReward.quality(protectedState)==TrainingReward.quality(threatened));
+        TrainingReward auto=new TrainingReward(.6,0,0,0,0,0,4,.18);
+        check(auto.potential(good)==auto.potential(exposed));
+        check(auto.combatReward(good,exposed)==0);
+        check(auto.autonomousTerminal(good,true,true,2)==4);
+        check(auto.autonomousTerminal(good,false,true,2)==-4);
+        check(auto.autonomousTerminal(good,true,false,2)==auto.autonomousTerminal(good,false,false,2));
+        good.land=0;check(auto.autonomousTerminal(good,false,false,2)==-4);
         System.out.println("TRAINING REWARD TEST PASS");
     }
 }

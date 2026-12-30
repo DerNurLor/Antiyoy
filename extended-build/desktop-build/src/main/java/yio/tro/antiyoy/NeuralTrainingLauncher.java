@@ -360,11 +360,13 @@ public final class NeuralTrainingLauncher {
             int n=stage==10?2:fixed?(new int[]{2,4,6})[(configIndex/3+configIndex)%3]:stage==6?2:settings.factions[(configIndex/settings.maps.length+configIndex)%settings.factions.length];
             // Dedicated opening scenarios only during mixed PPO. Never alter the held-out
             // or historical seed/seat schedule, or override the user-selected map set.
+            boolean autonomous=stage==1&&settings.opponents.equals("autonomous");
+            int autonomousRole=(k+k/4)%4; // rotate roles across map/faction schedules
             boolean mixedRollout=stage==1&&settings.opponents.equals("mixed");
             boolean rush=mixedRollout&&(k%16==0||k%16==7||k%16==15);
             boolean fortifiedRush=rush&&k%16==7;
             boolean neuralPressure=mixedRollout&&k%8==1;
-            matchCurriculum=fortifiedRush?"fortified_rush":rush?"opening_rush":neuralPressure?"neural_pressure":"standard";
+            matchCurriculum=autonomous?(autonomousRole==0?"autonomous_self":"autonomous_duel"):fortifiedRush?"fortified_rush":rush?"opening_rush":neuralPressure?"neural_pressure":"standard";
             if(rush||neuralPressure){
                 // Leave one rush variant on its normally scheduled map.
                 if(k%16!=7)for(int map:settings.maps)size=Math.min(size,map);
@@ -381,7 +383,8 @@ public final class NeuralTrainingLauncher {
             else if(stage==1){
                 for(int f=0;f<n;f++){
                     // Some games train against baseline, some against frozen previous policy, others pure self-play.
-                    if(rush||settings.opponents.equals("grandmaster"))seats[f]=(f+k)%2==0?1:0;
+                    if(autonomous)seats[f]=autonomousRole==0||(f+k/4+k%4)%2==0?1:2;
+                    else if(rush||settings.opponents.equals("grandmaster"))seats[f]=(f+k)%2==0?1:0;
                     else if(settings.opponents.equals("self-play"))seats[f]=k%2==0||f%2==0?1:2;
                     else if(k%4==0)seats[f]=(f+k/4)%2==0?1:0;
                     else if(k%4==1)seats[f]=(f+k/4)%2==0?1:2;
@@ -515,7 +518,7 @@ public final class NeuralTrainingLauncher {
             for(int f=0;f<n;f++){
                 TrainingReward.State state=AiNeural.measure(gameController,f);
                 score[f]=settings.reward.potential(state);
-                terminal[f]=settings.reward.terminal(state,winner==f,n);
+                terminal[f]=stage==1&&settings.opponents.equals("autonomous")?settings.reward.autonomousTerminal(state,winner==f,realFinish,n):settings.reward.terminal(state,winner==f,n);
                 if(workerMode&&stage==1){
                     if(NeuralRuntime.session.learning(f)){
                         learners++;if(state.land>0)survivors++;

@@ -16,9 +16,9 @@ final class TrainingSettings {
         String raw=System.getenv("NEURAL_TRAIN_PROFILE");
         JsonValue p=new JsonReader().parse(raw==null?"{}":raw);
         name=p.getString("name","balanced");rules=p.getString("rules","classic");opponents=p.getString("opponents","mixed");
-        if(!Arrays.asList("balanced","economy","defense","war","custom").contains(name)||
+        if(!Arrays.asList("balanced","economy","defense","war","custom","autonomous").contains(name)||
            !Arrays.asList("classic","extended","mixed").contains(rules)||
-           !Arrays.asList("mixed","self-play","grandmaster").contains(opponents))throw new IllegalArgumentException("Invalid training setting");
+           !Arrays.asList("mixed","self-play","grandmaster","autonomous").contains(opponents))throw new IllegalArgumentException("Invalid training setting");
         diplomacy=p.getBoolean("diplomacy",false);fog=p.getBoolean("fog",false);
         if(diplomacy)throw new IllegalArgumentException("Fully learned policy currently supports games without diplomacy");
         maps=p.has("maps")?p.get("maps").asIntArray():large?new int[]{1,2,4,9,16}:new int[]{1,2,4};
@@ -31,5 +31,12 @@ final class TrainingSettings {
         JsonValue r=p.get("reward");
         reward=r==null?TrainingReward.balanced():new TrainingReward(r.getDouble("territory"),r.getDouble("farms"),r.getDouble("economy"),
             r.getDouble("defense"),r.getDouble("military"),r.getDouble("combat"),r.getDouble("victory"),r.getDouble("farm_target"));
+        if(opponents.equals("autonomous")){
+            if(!name.equals("autonomous")||p.getInt("teacher_games",0)!=0||p.getBoolean("auto_experiments",false)
+                ||reward.territory!=.6||reward.victory!=4||reward.farmTarget!=.18||reward.farms!=0
+                ||reward.economy!=0||reward.defense!=0||reward.military!=0||reward.combat!=0)
+                throw new IllegalArgumentException("Invalid autonomous rewards");
+            for(double w:eventWeights)if(w!=0)throw new IllegalArgumentException("Autonomous event rewards must be zero");
+        }else if(name.equals("autonomous"))throw new IllegalArgumentException("Invalid autonomous opponents");
     }
 }

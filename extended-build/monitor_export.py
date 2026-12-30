@@ -62,7 +62,7 @@ HISTORY_KEYS=("event","run","time","promoted","candidate_sha256","champion_sha25
     "candidate_vs_grandmaster","champion_vs_grandmaster","candidate_quality","champion_quality","candidate_economy","champion_economy",
     "candidate_fortified_border","champion_fortified_border","candidate_farm_density","champion_farm_density","candidate_farms_built","candidate_towers_built",
     "duel_wins","duel_losses","duel_ties","duel_candidate_territory","duel_champion_territory","league_branch","league_improved","league_rollback",
-    "league_head_sha256","league_transfer","candidate_passed","competitive","quality_ok","development_improved","experiment","performance",
+    "evolution","league_head_sha256","league_transfer","candidate_passed","competitive","quality_ok","development_improved","experiment","performance",
     "backend","model_width","minibatch","rollout_games","parallel_workers","training_curriculum","evaluation_plan","restored_weights","progress")
 TREND_KEYS=("candidate_vs_grandmaster","champion_vs_grandmaster","candidate_quality","champion_quality","candidate_farm_density",
             "candidate_fortified_border","candidate_economy","duel_candidate_territory")
@@ -105,7 +105,7 @@ def report_summary(d,detail=True):
           "safety_stops","selected_after_ppo_games","selected_distance_from_imitation","benchmark_id","evaluation_plan","seed_override","round_limit",
           "large_maps","inference","resource_control","worker_restarts","training_scenarios","training_opponents","training_curriculum","training_matchups","prefetch_used",
           "prefetch_replayed","optimized_samples","resource_mode","tf32","performance","minibatch","epochs","rollout_games","rollout_packets","league_shortlist",
-          "league_matches","league_rollout_opponents","league_war_opponent","human_learning","human_replay_schedule")
+          "evolution","league_matches","league_rollout_opponents","league_war_opponent","human_learning","human_replay_schedule")
     out=select(d,keys)
     for k in ("heldout_trained","heldout_reference","heldout_random","head_to_head","fixed_candidate","fixed_reference"):
         if k in d:out[k]=metric(d[k],detail)

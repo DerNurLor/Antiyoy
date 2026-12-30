@@ -154,6 +154,7 @@ jobs:
           python3 extended-build/tests/test_profile.py
           python3 extended-build/tests/test_native_bootstrap.py
           python3 extended-build/tests/test_neural_league.py
+          python3 extended-build/tests/test_autonomous.py
           python3 extended-build/tests/test_resource_plan.py
           python3 extended-build/tests/test_pipeline.py
           python3 extended-build/tests/test_scheduler.py
@@ -195,6 +196,10 @@ jobs:
         if: always()
         run: |
           "$RUNNER_TEMP/torch-env/bin/python" extended-build/tests/test_neural_league.py --integration "$RUNNER_TEMP/antiyoy-neural-league" --seed assets/ai/neural-policy.bin
+      - name: Autonomous population and real neural-only PPO
+        if: always()
+        run: |
+          "$RUNNER_TEMP/torch-env/bin/python" extended-build/tests/test_autonomous.py --integration "$RUNNER_TEMP/antiyoy-autonomous-smoke" --seed assets/ai/neural-policy.bin
       - name: AYN5 attention, graph, real PPO and cross-architecture GPU-style batching
         if: always()
         run: |

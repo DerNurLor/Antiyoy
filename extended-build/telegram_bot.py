@@ -183,7 +183,9 @@ def models_text(d):
     for k,title in (("overall","Общий рекорд"),("economy","Экономика"),("defense","Оборона"),("war","Война")):
         r=(bench.get("records") or {}).get(k) or {};metrics=r.get("metrics") or {}
         if r:text.append(f"{title}: {short_hash(r.get('sha256'))} · {num(r.get('score'),3)} · выживаемость {percent(metrics.get('survival'))}")
-    for k,b in (league.get("branches") or {}).items():
+    a=league.get("autonomous") or {}
+    if a: text.append(f"Автономная эволюция: {num(a.get('cycles',0))} циклов · архив {len(a.get('archive',[]))}/12")
+    for k,b in {**(league.get("branches") or {}),**(a.get("branches") or {})}.items():
         if isinstance(b,dict):text.append(f"Ветка {k}: {num(b.get('attempts',0))} циклов · {short_hash((b.get('head') or {}).get('sha256'))}")
     return "\n".join(text)
 
@@ -192,6 +194,7 @@ def human_text(d):
     lines=["🎮 Человеческий опыт",f"Побед {num(h.get('wins',0))} · поражений {num(h.get('losses',0))} · прервано {num(h.get('abandoned',0))}",
          f"Подходящих побед: {num(h.get('qualified_games',h.get('victories_available',0)))} · примеров: {num(h.get('rows',0))}",
          f"Последнее обновление: {l.get('status','ожидание')} · использовано {num(l.get('samples',0))} примеров"]
+    if l.get("status")=="autonomous_disabled":lines.append("Автономная эволюция: реплеи сохраняются, но не используются для дообучения.")
     if "training_pool" in h:
         lines.append(f"Архив: обучение {num(h['training_pool'])} · контроль {num(h.get('holdout_pool',0))} · сценариев {num(h.get('scenario_count',0))}")
     if "legacy_undo_matches" in h:

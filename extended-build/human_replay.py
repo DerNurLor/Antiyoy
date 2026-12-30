@@ -75,6 +75,7 @@ def corpus(rows):
 
 def schedule_key(config):
     league=config.get("league")
+    if isinstance(league,dict) and league.get("mode")=="autonomous":return "autonomous"
     if isinstance(league,dict) and league.get("branch") in ("overall","economy","defense","war"):
         return "league:"+league["branch"]
     if config.get("experiment"):

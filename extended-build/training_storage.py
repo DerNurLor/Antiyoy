@@ -188,7 +188,8 @@ def protected(root):
                 d=read_json(safe(root,p))
                 if not isinstance(d,dict):raise ValueError(f'Invalid index: {p}')
                 # Ratings' keys refer to archived weights, not Adam states.
-                if parent=='leagues':walk(d.get('branches',{}))
+                if parent=='leagues':
+                    walk(d.get('branches',{}));walk(d.get('autonomous',{}))
                 else:walk(d.get('records',{}))
     return paths,hashes
 

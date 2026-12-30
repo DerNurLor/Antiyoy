@@ -345,10 +345,11 @@ header{margin-bottom:18px}h1{font-size:clamp(23px,3vw,30px);letter-spacing:-.04e
 </div><div class="tab-page" id="tab-settings" hidden>
 <details class="panel profile-panel" open><summary>Настройки обучения</summary>
 <small id="activeProfile">Текущий цикл: —</small>
-<div class="profile-actions"><label>Профиль <select id="preset"><option value="balanced">Сбалансированный</option><option value="economy">Экономика</option><option value="defense">Оборона</option><option value="war">Война</option><option value="custom">Пользовательский</option></select></label><button id="loadPreset">Загрузить профиль</button></div>
+<div class="profile-actions"><label>Профиль <select id="preset"><option value="balanced">Сбалансированный</option><option value="economy">Экономика</option><option value="defense">Оборона</option><option value="war">Война</option><option value="autonomous">Автономная эволюция</option><option value="custom">Пользовательский</option></select></label><button id="loadPreset">Загрузить профиль</button></div>
+<small id="autonomousProfileNote" hidden>Четыре независимые линии PPO, только нейросетевые соперники. Разогрев, копирование человеческих ходов и награды за отдельные действия отключены. Выбери другой профиль, чтобы вернуть обычный режим.</small>
 <div class="profile-grid">
 <label>Правила <select id="profileRules"><option value="classic">Обычные</option><option value="extended">Расширенные</option><option value="mixed">Смешанные</option></select></label>
-<label>Соперники <select id="profileOpponents"><option value="mixed">Самоигра + разные уровни</option><option value="self-play">Самоигра</option><option value="grandmaster">Grandmaster</option></select></label>
+<label>Соперники <select id="profileOpponents"><option value="mixed">Самоигра + разные уровни</option><option value="self-play">Самоигра</option><option value="grandmaster">Grandmaster</option><option value="autonomous" disabled>Нейросетевая популяция</option></select></label>
 <label>Партий PPO в цикле <input id="pGames" type="number" min="8" max="10000" step="4"></label>
 <label>Лимит раундов <input id="pRounds" type="number" min="1" max="600"></label>
 <label>Партий разогрева PPO <input id="pTeacher" type="number" min="0" max="96" step="4"></label>
@@ -537,7 +538,7 @@ function renderDiagnostics(d,force=false){
  const m=r.training_matchups;
  $('rolloutOutcomePanel').hidden=!(m?.version===1&&m.games>0);
  if(m?.version===1&&m.games>0){
-   const curricula={standard:'Обычные',opening_rush:'Ранний натиск',fortified_rush:'Натиск + башни',neural_pressure:'Нейросетевой натиск'};
+   const curricula={standard:'Обычные',opening_rush:'Ранний натиск',fortified_rush:'Натиск + башни',neural_pressure:'Нейросетевой натиск',autonomous_self:'Автономная самоигра',autonomous_duel:'Автономные соперники'};
    const groups=[...Object.entries(m.curriculum||{}).map(([k,v])=>[curricula[k]||k,v]),...Object.entries(m.scenarios||{}).map(([k,v])=>{const [size,n]=k.split(':');return [(names[size]||size)+' · '+n+' гос.',v]})];
    set('rolloutOutcomeSource',num(m.games)+' сохранённых PPO-матчей'+(m.missing?' · без статистики: '+num(m.missing):'')+' · сначала тип соперника, затем карта и число государств.');
    table('rolloutOutcomeRows',groups.map(([label,x])=>[label,num(x.games),ratio(x.territory_wins,x.contested_games),ratio(x.actual_wins,x.actual_finishes),ratio(x.survivors,x.learner_seats),ratio(x.farm_sum,x.learner_seats),ratio(x.defense_sum,x.learner_seats),x.rush_seats>0?(x.opening_towers/x.rush_seats).toFixed(2):'—']));
@@ -548,8 +549,9 @@ const benchNames={overall:'Общий рекорд',economy:'Экономика'
 function renderLeague(d){
  const l=d.league||{},cfg=d.config?.league,visible=!!(cfg||l.id);
  $('leaguePanel').hidden=!visible;if(!visible){for(const option of [...$('playmodel').options])if(option.value.startsWith('league:'))option.remove();return}
- const names={overall:'Универсальная',economy:'Экономика',defense:'Оборона',war:'Война'};
- set('leagueMode',(d.active_run&&cfg?'Сейчас: '+names[cfg.branch]:'Циклов лиги: '+num(l.cycles||0)));
+ const names={overall:'Универсальная',economy:'Экономика',defense:'Оборона',war:'Война','auto-1':'Эволюция 1','auto-2':'Эволюция 2','auto-3':'Эволюция 3','auto-4':'Эволюция 4',autonomous:'Автономная эволюция'};
+ const a=l.autonomous||{},auto=cfg?.mode==='autonomous';
+ set('leagueMode',(d.active_run&&cfg?'Сейчас: '+names[cfg.branch]:'Циклов лиги: '+num(l.cycles||0)+' · эволюции: '+num(a.cycles||0)));
  const changes=Object.entries(cfg?.changes||{}).map(([k,v])=>k+': '+v.base+' → '+v.effective);
  set('leagueFocus',cfg?'Фокус: '+(cfg.focus||[]).map(k=>names[k]||k).join(' + ')+' · '+(changes.join(' · ')||'Без изменения наград'):'');
  const transfer=cfg?.transfer||(!d.active_run?l.last_result?.league_transfer:null),war=cfg?.war_opponent||(!d.active_run?l.last_result?.league_war_opponent:null);
@@ -557,20 +559,22 @@ function renderLeague(d){
  const note=[];
  if(transfer)note.push('Перенос весов '+transfer.from_sha256.slice(0,12)+' → '+transfer.to_sha256.slice(0,12));
  if(war)note.push('Военный соперник '+war.slice(0,12));
- if(d.active_run&&cfg)note.push('Ранний натиск: '+num(curriculum.opening_rush||0)+' · Натиск + башни: '+num(curriculum.fortified_rush||0)+' · Нейросетевой натиск: '+num(curriculum.neural_pressure||0));
+ if(d.active_run&&auto)note.push('Самоигра: '+num(curriculum.autonomous_self||0)+' · нейросетевые соперники: '+num(curriculum.autonomous_duel||0)+' · исследование '+Number(cfg.entropy).toFixed(3));
+ if(a.cycles||auto)note.push('Архив конкурентных стратегий: '+num(a.archive?.length||0)+' / 12');
+ if(d.active_run&&cfg&&!auto)note.push('Ранний натиск: '+num(curriculum.opening_rush||0)+' · Натиск + башни: '+num(curriculum.fortified_rush||0)+' · Нейросетевой натиск: '+num(curriculum.neural_pressure||0));
  if(d.active_run&&cfg?.random_baseline===false)note.push('Случайный baseline: вне расписания');
  set('leagueTransfer',note.join(' · '));
  $('leagueTransfer').hidden=!note.length;
  function row(body,fields){const r=body.insertRow();for(const v of fields)r.insertCell().textContent=v;return r}
  const b=$('leagueBranches');b.replaceChildren();
- for(const [k,n] of Object.entries(names)){const v=l.branches?.[k];row(b,[n,num(v?.attempts||0),num(v?.stale||0),v?.head?.sha256?.slice(0,12)||'—',v?.best?.sha256?.slice(0,12)||'—'])}
+ for(const [k,n] of Object.entries(names)){if(k==='autonomous'||(k.startsWith('auto-')&&!auto&&!a.cycles))continue;const v=k.startsWith('auto-')?a.branches?.[k]:l.branches?.[k];row(b,[n,num(v?.attempts||0),num(v?.stale||0),v?.head?.sha256?.slice(0,12)||'—',v?.best?.sha256?.slice(0,12)||'—'])}
  const c=$('leagueShortlist');c.replaceChildren();
  for(const v of l.last_result?.league_shortlist||[])row(c,[num(v.ppo_games),v.sha256.slice(0,12)+(v.selected?' · выбрана':''),v.fixed_metrics.game.toFixed(3),pct(v.fixed_metrics.quality),pct(v.fixed_metrics.defense),v.fixed_pass?'Пройден':'Не пройден']);
  const t=$('leagueRatings'),select=$('playmodel'),old=select.value;t.replaceChildren();
  for(const option of [...select.options])if(option.value.startsWith('league:'))option.remove();
  for(const [sha,v] of Object.entries(l.ratings||{}).sort((a,b)=>b[1].elo-a[1].elo)){
   const r=row(t,[sha.slice(0,12),Math.round(v.elo)+(v.games<30?'*':''),num(v.games),v.wins+' / '+v.losses+' / '+v.ties]);
-  const opt=document.createElement('option');opt.value='league:'+sha;opt.textContent='Лига · '+sha.slice(0,12);select.append(opt);
+  const opt=document.createElement('option');opt.value='league:'+sha;opt.textContent=(a.archive?.some(e=>e.sha256===sha)?'Стратегия эволюции · ':'Лига · ')+sha.slice(0,12);select.append(opt);
   const btn=document.createElement('button');btn.textContent='Выбрать';btn.disabled=!!d.play?.playing||!!d.play?.launching;btn.onclick=()=>{select.value=opt.value;switchTab('play');$('startPlay').scrollIntoView({behavior:'smooth',block:'center'})};r.insertCell().append(btn);
  }
  if([...select.options].some(o=>o.value===old))select.value=old;
@@ -578,11 +582,11 @@ function renderLeague(d){
 function renderBenchmark(d){
  const b=d.benchmark||{},r=(d.history||[]).filter(h=>h.benchmark_id===b.id&&h.fixed_candidate).at(-1);
  set('benchId',b.id||'Ожидание первой проверки');
- const c=r?.fixed_candidate,f=r?.fixed_floors||{},w=b.high_water||{};
- set('benchVerdict',r?(r.experiment?'Изолированный эксперимент: '+(r.experiment_focus||'')+' · ':'')+(r.fixed_pass?'Контрольный тест пройден':'Контрольный тест не пройден: '+Object.entries(r.fixed_gate||{}).filter(x=>!x[1]).map(x=>({game:'игра',quality:'развитие',survival:'выживаемость',farms:'фермы',defense:'граница',economy:'экономика',overall:'общая оценка'}[x[0]]||x[0])).join(', '))+(r.rollback_sha256?' · рабочая модель восстановлена из архива':'')+' · выжившие '+num(c.survivors)+' / '+num(c.seats):'Исторические пороги появятся после первой проверки.');
+ const c=r?.fixed_candidate,f=r?.fixed_floors||{},w=r?.evolution?b.autonomous_high_water||{}:b.high_water||{};
+ set('benchVerdict',r?(r.experiment?'Изолированный эксперимент: '+(r.experiment_focus||'')+' · ':'')+(r.fixed_pass?'Контрольный тест пройден':'Контрольный тест не пройден: '+Object.entries(r.fixed_gate||{}).filter(x=>!x[1]).map(x=>({game:'игра',quality:'развитие',survival:'выживаемость',farms:'фермы',defense:'граница',economy:'экономика',overall:'общая оценка',wins:'победы по территории',actual_win_rate:'полные победы',strength:'результативность'}[x[0]]||x[0])).join(', '))+(r.rollback_sha256?' · рабочая модель восстановлена из архива':'')+' · выжившие '+num(c.survivors)+' / '+num(c.seats):'Исторические пороги появятся после первой проверки.');
  const tb=$('benchMetrics');tb.replaceChildren();
  const fmt=(v,k)=>v==null?'—':['game','economy','profit'].includes(k)?Number(v).toFixed(3):pct(v);
- for(const [k,label,alive] of [['game','Сила игры',null],['quality','Развитие','survivor_quality'],['survival','Выживаемость',null],['farms','Фермы','survivor_farms'],['defense','Укреплённая граница','survivor_defense'],['economy','Экономика','survivor_economy'],['army','Армия','survivor_army'],['profit','Чистая прибыль','survivor_profit']]){
+ for(const [k,label,alive] of [['game','Сила игры',null],...(r?.evolution?[['wins','Победы по территории',null],['actual_win_rate','Полные победы',null]]:[]),['quality','Развитие','survivor_quality'],['survival','Выживаемость',null],['farms','Фермы','survivor_farms'],['defense','Укреплённая граница','survivor_defense'],['economy','Экономика','survivor_economy'],['army','Армия','survivor_army'],['profit','Чистая прибыль','survivor_profit']]){
   const row=tb.insertRow();for(const val of [label,fmt(c?.[k],k),fmt(c?.[alive],k),fmt(w[k],k),fmt(f[k],k)])row.insertCell().textContent=val;
  }
  const list=$('benchRecords');list.replaceChildren();for(const [kind,label] of Object.entries(benchNames)){
@@ -864,10 +868,10 @@ function renderHuman(d){
  set('humanWins','Побед: '+num(h.wins??0));set('humanLosses','Поражений: '+num(h.losses??0));
  set('humanEligible',h.qualified_games!=null?'Подходят по метаданным: '+num(h.qualified_games)+' · обучение: '+num(h.training_pool??0)+' · контроль: '+num(h.holdout_pool??0):'Доступно побед для обучения: '+num(h.victories_available??0));
  set('humanExamples','Записано примеров: '+num(h.rows??0)+' · с телефона: '+num(h.android_matches??0)+(h.scenario_count!=null?' · сценариев: '+num(h.scenario_count):''));
- const labels={accepted:'Дообучение принято',rejected:'Обновление отклонено (контроль)',pending:'Ожидание PPO',cooldown:'Ожидание новых партий / повторного отбора',no_eligible_wins:'Нет подходящих побед',no_training_partition:'Нет проверенных обучающих партий',no_validation_examples:'Нет проверенных контрольных примеров',not_enough_ppo_anchors:'Недостаточно контрольных состояний',nonfinite_update:'Обновление отменено',error:'Дообучение пропущено'};
+ const labels={autonomous_disabled:'Автономный режим: опыт сохранён, но не используется',accepted:'Дообучение принято',rejected:'Обновление отклонено (контроль)',pending:'Ожидание PPO',cooldown:'Ожидание новых партий / повторного отбора',no_eligible_wins:'Нет подходящих побед',no_training_partition:'Нет проверенных обучающих партий',no_validation_examples:'Нет проверенных контрольных примеров',not_enough_ppo_anchors:'Недостаточно контрольных состояний',nonfinite_update:'Обновление отменено',error:'Дообучение пропущено'};
  set('humanLearnStatus',labels[l.status]||'Ожидание обучения');
  const partition=l.holdout_mode==='whole_game'?' · отдельные сценарии':l.holdout_mode==='reserved_tail'?' · отложенный хвост (мало партий)':'';
- const selected=l.training_games!=null?'Обучение: '+num(l.training_games)+' партий · контроль: '+num(l.holdout_games??0)+partition+' · '+num(l.samples??0)+' примеров':l.games?'В последнем обновлении: '+num(l.games)+' партий, '+num(l.samples)+' примеров':'Сыграй и победи модель. Неполные или несовместимые записи не используются.';
+ const selected=l.status==='autonomous_disabled'?'Обучение только на собственных партиях. Твои реплеи остаются в архиве.':l.training_games!=null?'Обучение: '+num(l.training_games)+' партий · контроль: '+num(l.holdout_games??0)+partition+' · '+num(l.samples??0)+' примеров':l.games?'В последнем обновлении: '+num(l.games)+' партий, '+num(l.samples)+' примеров':'Сыграй и победи модель. Неполные или несовместимые записи не используются.';
  const sources=l.training_sources?' · Android: '+num(l.training_sources.android??0)+' / браузер: '+num(l.training_sources.browser??0):'';
  const cooldown=l.retry_in_ppo_games!=null?' · Повтор без новых побед через '+num(l.retry_in_ppo_games)+' PPO-игр':'';
  const reasons={policy_drift:'изменение политики',critic_drift:'изменение критика',head_regression:'ухудшение головы',no_heldout_gain:'нет улучшения контроля',nonfinite:'некорректные числа'};
@@ -948,11 +952,12 @@ checks('profileMaps',[[1,'Small'],[2,'Medium'],[4,'Big'],[9,'Huge'],[16,'Grand']
 checks('profileFactions',[2,3,4,5,6].map(n=>[n,String(n)]));
 for(const [key,name] of Object.entries(rewardNames)){const l=document.createElement('label'),i=document.createElement('input');l.textContent=name;i.type='number';i.id='rw_'+key;i.step='any';i.min=key==='farm_target'?'.05':'0';i.max=key==='farm_target'?'.5':'10';l.append(i);$('rewardFields').append(l)}
 for(const [key,name] of Object.entries(eventNames)){const l=document.createElement("label"),i=document.createElement("input");l.textContent=(penaltyEvents.has(key)?"− ":"+ ")+name;i.type="number";i.id="ev_"+key;i.step="any";i.min="0";i.max="10";l.append(i);$("eventFields").append(l)}
-function fillProfile(p){editingName=p.name;$('preset').value=p.name;$('profileRules').value=p.rules;$('profileOpponents').value=p.opponents;$('profileDip').checked=p.diplomacy;$('profileFog').checked=p.fog;$('profileExperiments').checked=!!p.auto_experiments;for(const [key,id] of Object.entries(fieldNames))$(id).value=p[key];for(const key of Object.keys(rewardNames))$('rw_'+key).value=p.reward[key];for(const key of Object.keys(eventNames))$('ev_'+key).value=p.events?.[key]??0;for(const [id,vs] of [['profileMaps',p.maps],['profileFactions',p.factions]])for(const el of $(id).querySelectorAll('input'))el.checked=vs.includes(Number(el.value))}
+function lockAutonomous(p){const a=p.opponents==='autonomous';$('autonomousProfileNote').hidden=!a;for(const id of ['profileOpponents','profileExperiments','pTeacher',...Object.keys(rewardNames).map(k=>'rw_'+k),...Object.keys(eventNames).map(k=>'ev_'+k)])$(id).disabled=a}
+function fillProfile(p){lockAutonomous(p);editingName=p.name;$('preset').value=p.name;$('profileRules').value=p.rules;$('profileOpponents').value=p.opponents;$('profileDip').checked=p.diplomacy;$('profileFog').checked=p.fog;$('profileExperiments').checked=!!p.auto_experiments;for(const [key,id] of Object.entries(fieldNames))$(id).value=p[key];for(const key of Object.keys(rewardNames))$('rw_'+key).value=p.reward[key];for(const key of Object.keys(eventNames))$('ev_'+key).value=p.events?.[key]??0;for(const [id,vs] of [['profileMaps',p.maps],['profileFactions',p.factions]])for(const el of $(id).querySelectorAll('input'))el.checked=vs.includes(Number(el.value))}
 function renderProfile(d){const active=d.active_run?d.config?.profile:null;set('activeProfile',active?(d.config.experiment?'Эксперимент ('+d.config.experiment_focus+'): ':'Текущий цикл: ')+active.name+' · '+(active.rules==='classic'?'обычные правила':active.rules)+' · дипломатия '+(active.diplomacy?'вкл.':'выкл.')+(d.config.base_profile?JSON.stringify(d.config.base_profile)!==JSON.stringify(d.profile)?' · новые настройки со следующего цикла':'':!d.config.league&&!d.config.experiment&&JSON.stringify(active)!==JSON.stringify(d.profile)?' · новые настройки со следующего цикла':''):'Следующий запуск: '+(d.profile?.name||'—'));const raw=JSON.stringify(d.profile);if(d.profile&&!profileDirty&&raw!==lastProfile){fillProfile(d.profile);lastProfile=raw}if(d.profile_error)set('profileMessage',d.profile_error)}
 const profileBox=$('saveProfile').closest('details');
-profileBox.addEventListener('input',e=>{if(e.target.id!=='preset'){profileDirty=true;editingName='custom';set('profileMessage','Есть несохранённые изменения.')}});
-$('loadPreset').onclick=()=>{const p=data?.presets?.[$('preset').value];if(!p)return;fillProfile({...p,...Object.fromEntries(Object.entries(fieldNames).map(([k,id])=>[k,Number($(id).value)||p[k]]))});profileDirty=true;set('profileMessage','Профиль загружен, нажми «Применить».')};
+profileBox.addEventListener('input',e=>{if(e.target.id!=='preset'){profileDirty=true;editingName=$('profileOpponents').value==='autonomous'?'autonomous':'custom';set('profileMessage','Есть несохранённые изменения.')}});
+$('loadPreset').onclick=()=>{const p=data?.presets?.[$('preset').value];if(!p)return;const settings={...p,...Object.fromEntries(Object.entries(fieldNames).map(([k,id])=>[k,$(id).value!==''?Number($(id).value):p[k]]))};if(p.opponents==='autonomous'){Object.assign(settings,{teacher_games:0,rules:$('profileRules').value,fog:$('profileFog').checked,maps:[...$('profileMaps').querySelectorAll('input:checked')].map(e=>Number(e.value)),factions:[...$('profileFactions').querySelectorAll('input:checked')].map(e=>Number(e.value))});if(!settings.maps.length)settings.maps=p.maps;if(!settings.factions.length)settings.factions=p.factions}fillProfile(settings);profileDirty=true;set('profileMessage','Профиль загружен, нажми «Применить».')};
 $('saveProfile').onclick=async()=>{try{for(const input of profileBox.querySelectorAll('input[type=number]')){if(!Number.isFinite(input.valueAsNumber)||!input.checkValidity()){input.reportValidity();throw Error('Проверь числовые поля: '+input.parentElement.textContent)}}const p={name:editingName,rules:$('profileRules').value,opponents:$('profileOpponents').value,diplomacy:$('profileDip').checked,fog:$('profileFog').checked,auto_experiments:$('profileExperiments').checked,maps:[...$('profileMaps').querySelectorAll('input:checked')].map(e=>Number(e.value)),factions:[...$('profileFactions').querySelectorAll('input:checked')].map(e=>Number(e.value)),reward:{},events:{}};for(const [key,id] of Object.entries(fieldNames))p[key]=Number($(id).value);for(const key of Object.keys(rewardNames))p.reward[key]=Number($('rw_'+key).value);for(const key of Object.keys(eventNames))p.events[key]=Number($('ev_'+key).value);
  const r=await fetch('/api/profile',{method:'POST',headers:{'Content-Type':'application/json','X-Antiyoy-Token':controlToken||''},body:JSON.stringify({profile:p})});const result=await r.json();if(!r.ok)throw Error(result.error||'HTTP '+r.status);profileDirty=false;lastProfile='';set('profileMessage','Сохранено. Вступит в силу со следующего цикла.');await refresh()}catch(e){set('profileMessage','Не удалось сохранить: '+e.message)}};
 refresh();setInterval(refresh,1000);

@@ -291,6 +291,7 @@ class Optimizer:
         self.scaler = torch.amp.GradScaler("cuda", enabled=self.amp)
         self.last_loss = None
         self.last_kl=None;self.last_clip=None;self.last_epochs=0;self.last_optimized=0;self.last_steps=0
+        self.entropy_coefficient=.012 if self.deep else .006
         self.last_entropy=None;self.last_critic_mae=None;self.last_explained_variance=None
 
     def restore(self, path, model_sha):
@@ -378,7 +379,7 @@ class Optimizer:
                                   residual.sum(),residual.square().sum())).double()
                         metric_count+=len(array)
                     critic = .35*F.huber_loss(value,target,reduction="none",delta=4.)
-                    loss = policy_loss + critic - (.012 if self.deep else .006)*entropy
+                    loss = policy_loss + critic - self.entropy_coefficient*entropy
                     if not kind:
                         label = teaching.clamp(0,ACTIONS-1)
                         valid = (teaching>=0)&(teaching<ACTIONS)&((mask & (1 << label))!=0)

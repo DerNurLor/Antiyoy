@@ -19,6 +19,7 @@ import zlib
 import training_profile as profiles
 import benchmark
 import neural_league as league
+import autonomous_league as evolution
 import model_format as formats
 import resource_plan as resources
 import training_storage as storage
@@ -84,7 +85,7 @@ def objective(m):
     return game_objective(m) + .65*(m.get("model_mean_quality",0)-m.get("baseline_mean_quality",0))
 
 
-def promotion(report):
+def promotion(report,autonomous=False):
     """Compare both models on the same held-out maps, AND in a separate seat-swapped duel.
     A noisy or weaker candidate can continue learning but never silently overwrite the champion.
     """
@@ -120,6 +121,12 @@ def promotion(report):
                    candidate_economy=current.get("model_mean_economy"),champion_economy=incumbent.get("model_mean_economy"),
                    candidate_farms_built=current.get("model_farms_built_per_100_rounds"),candidate_towers_built=current.get("model_towers_built_per_100_rounds"),
                    quality_delta=q_bench,competitive=competitive,development_improved=development_improved,quality_ok=quality_ok)
+    if autonomous:
+        a=evolution.metrics(current,current["matches"]);b=evolution.metrics(incumbent,incumbent["matches"])
+        benchmark_ok=evolution.strength(a)>=evolution.strength(b)-.05 and a["game"]>=b["game"]-.08 and a["actual_win_rate"]>=b["actual_win_rate"]-.05
+        accepted=wins_ok and territory_ok and benchmark_ok
+        for k in ("quality_ok","competitive","development_improved"):extra.pop(k,None)
+        extra.update(autonomous_strength=evolution.strength(a),autonomous_reference_strength=evolution.strength(b))
     return accepted, {**extra,
         "duel_wins": wins, "duel_losses": losses, "duel_ties": duel["ties"],
         "duel_candidate_territory": duel["model_mean_territory"],
@@ -214,11 +221,12 @@ def finish_cycle(root, state, run):
         if choice["candidate_sha256"]!=candidate_hash or choice["reference_sha256"]!=reference_hash:raise ValueError("Selection journal mismatch")
         accepted,details,index=choice["accepted"],choice["details"],choice["index"]
     else:
-        fresh_ok,details=promotion(report)
+        autonomous=evolution.enabled(meta.get("league"))
+        fresh_ok,details=promotion(report,autonomous)
         index=None
         if suite:
             archives=meta.get("benchmark_archive",[])
-            passed,index,fixed=benchmark.evaluate(report,benchmark_index(root,suite),suite,candidate_hash,reference_hash,run.name,fresh_ok,experiment,[a["sha256"] for a in archives])
+            passed,index,fixed=(evolution.evaluate if autonomous else benchmark.evaluate)(report,benchmark_index(root,suite),suite,candidate_hash,reference_hash,run.name,fresh_ok,experiment,[a["sha256"] for a in archives])
             details.update(fixed);accepted=passed and not experiment
         else:
             # Completed old runs remain usable for learning, but cannot bypass a fixed benchmark.
@@ -320,11 +328,11 @@ def recover(root, state):
             config=read_json(run/"config.json") if (run/"config.json").is_file() else {}
             if config.get("league"):
                 suite=config["benchmark_id"];d=league.load(root,suite)
-                b=d["branches"].setdefault(config["league"]["branch"],{"attempts":0,"stale":0,"decline":0})
+                b=league.branch_state(d,config["league"])
                 snapshot=read_json(run/"progress.json")
                 e=league.entry(root,progress,model_hash,optimizer=run/"progress-optimizer.pt")
                 if e["sha256"]!=snapshot.get("model_sha256"):raise ValueError("Incomplete league checkpoint")
-                if not b.get("best") and config["league"]["seed"].get("metrics"):b["best"]=config["league"]["seed"]
+                if not b.get("best") and config["league"]["seed"].get("metrics") and (not evolution.enabled(config["league"]) or "actual_win_rate" in config["league"]["seed"]["metrics"]):b["best"]=config["league"]["seed"]
                 b["head"]=e
                 if config["league"].get("transfer") and b.get("last_transfer_sha256")!=config["league"]["transfer"]["to_sha256"]:
                     b["last_transfer_sha256"]=config["league"]["transfer"]["to_sha256"]
@@ -494,6 +502,7 @@ def train(args):
             value=getattr(args,key)
             if value is not None:settings[key]=value
         if args.large_maps:settings["maps"]=sorted(set(settings["maps"]+[9,16]))
+        if settings["opponents"]=="autonomous" and args.backend=="java":raise ValueError("Autonomous evolution requires --backend cuda, cpu or auto")
         profiles.save(root,settings)
         for tool in (args.gradle, "java"):
             if not shutil.which(tool):
@@ -513,7 +522,10 @@ def train(args):
             settings=profiles.load(root)
             base_profile=settings
             suite=benchmark.suite_id(args.benchmark_games,args.benchmark_rounds)
-            experiment=not args.league and settings["auto_experiments"] and (state["completed_cycles"]+1)%4==0
+            autonomous=settings["opponents"]=="autonomous"
+            if autonomous and args.backend=="java":raise ValueError("Autonomous evolution requires a PyTorch backend")
+            use_league=args.league or autonomous
+            experiment=not use_league and settings["auto_experiments"] and (state["completed_cycles"]+1)%4==0
             focus=None
             if experiment:
                 settings,focus=benchmark.experiment_profile(settings,benchmark_index(root,suite),state["completed_cycles"]+1)
@@ -524,7 +536,7 @@ def train(args):
             run.mkdir()
             seed = secrets.randbelow(98_999_999) + 1
             league_config=None
-            if args.league:
+            if use_league:
                 settings,league_config=league.plan(root,suite,settings,benchmark_index(root,suite),model_hash,args.shortlist,args.league_games,rivals)
                 settings=profiles.validate(settings)
                 origin=league.verified(root,league_config["seed"],model_hash)

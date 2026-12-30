@@ -18,6 +18,7 @@ EVENT_DEFAULTS = {
 NEGATIVE_EVENTS={"territory_loss","farm_loss","tower_loss","fort_loss","capital_loss","unit_loss","starvation","bankruptcy","province_split","transfer_out"}
 
 def event_preset(name):
+    if name=="autonomous":return dict.fromkeys(EVENT_DEFAULTS,0.)
     values=EVENT_DEFAULTS.copy()
     if name=="economy":
         for key in ("farm_build","farm_protect","farm_loss","tree_clear","bankruptcy"):values[key]*=1.6
@@ -32,10 +33,11 @@ WEIGHTS = {
     "economy": (1.5,3.0,2.7,1.3,.6,1.2,3,.24),
     "defense": (1.6,1.8,1.8,3.2,1.1,1.6,3,.20),
     "war": (2.0,1.5,1.6,1.5,1.8,3.2,4,.18),
+    "autonomous": (.6,0,0,0,0,0,4,.18),
 }
 def preset(name="balanced"):
     return dict(name=name, rules="classic", diplomacy=False, fog=False, maps=[1,2,4], factions=[2,4,6],
-                opponents="mixed", auto_experiments=False, teacher_games=8, games=192, rounds=96, validation=24, test=48,
+                opponents="autonomous" if name=="autonomous" else "mixed", auto_experiments=False, teacher_games=0 if name=="autonomous" else 8, games=192, rounds=96, validation=24, test=48,
                 reward=dict(zip(REWARDS, WEIGHTS[name])),events=event_preset(name))
 
 def validate(p):
@@ -51,7 +53,7 @@ def validate(p):
     require(p["rules"] in ("classic","extended","mixed"),"rules")
     require(type(p["diplomacy"]) is bool and type(p["fog"]) is bool,"diplomacy/fog")
     require(not p["diplomacy"],"Fully learned policy: diplomacy must be disabled")
-    require(p["opponents"] in ("mixed","self-play","grandmaster"),"opponents")
+    require(p["opponents"] in ("mixed","self-play","grandmaster","autonomous"),"opponents")
     require(type(p["auto_experiments"]) is bool,"auto_experiments")
     for key, allowed in (("maps",[1,2,4,9,16,36,64]),("factions",list(range(2,7)))):
         v=p[key]
@@ -68,6 +70,12 @@ def validate(p):
     e=p["events"]
     require(isinstance(e,dict) and set(e)==set(EVENT_DEFAULTS),"event fields")
     for k,v in e.items():require(type(v) in (float,int) and math.isfinite(v) and 0<=v<=10,k)
+    if p["opponents"]=="autonomous":
+        canonical=preset("autonomous")
+        require(p["name"]=="autonomous","autonomous profile name")
+        require(p["teacher_games"]==0 and not p["auto_experiments"],"autonomous mode disables teacher and reward experiments")
+        require(r==canonical["reward"] and e==canonical["events"],"autonomous mode uses outcome rewards only")
+    else:require(p["name"]!="autonomous","autonomous profile requires autonomous opponents")
     return copy.deepcopy(p)
 
 def load(root):

@@ -7,7 +7,7 @@ are not reported as actual victories.
 from collections import Counter
 import math
 
-CURRICULA = ("standard", "opening_rush", "fortified_rush", "neural_pressure")
+CURRICULA = ("standard", "opening_rush", "fortified_rush", "neural_pressure", "autonomous_self", "autonomous_duel")
 MAPS = (1, 2, 4, 9, 16, 36, 64)
 COUNTS = ("learner_seats", "survivors", "contested_games", "territory_wins",
           "actual_finishes", "actual_wins", "rush_seats", "opening_towers")
@@ -25,6 +25,8 @@ def validated(result):
     seats = row["learner_seats"]
     contested = int(seats < factions)
     if not (1 <= seats <= factions and row["survivors"] <= seats and row["contested_games"] == contested
+            and (curriculum!="autonomous_self" or contested==0)
+            and (curriculum!="autonomous_duel" or contested==1)
             and row["territory_wins"] <= contested and row["actual_finishes"] <= contested
             and row["actual_wins"] <= min(row["territory_wins"], row["actual_finishes"])
             and row["rush_seats"] <= factions - seats and row["opening_towers"] <= 1_000_000

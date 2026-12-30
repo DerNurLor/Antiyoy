@@ -4,6 +4,7 @@ from collections import deque
 import json
 from pathlib import Path
 import benchmark
+import autonomous_league as evolution
 
 BRANCHES=benchmark.KINDS
 
@@ -89,6 +90,7 @@ def transfer_seed(branch,head,champion):
                 game_before=a["game"],game_donor=b["game"],reason="lagging_branch")
 
 def plan(root,suite,base,index,digest,shortlist,games,rivals=()):
+    if base["opponents"]=="autonomous":return evolution.plan(root,suite,base,index,digest,shortlist,games,rivals)
     d=load(root,suite);branch=BRANCHES[d["cycles"]%len(BRANCHES)]
     b=d["branches"].get(branch,{})
     seed=b.get("head")
@@ -165,7 +167,12 @@ def plan(root,suite,base,index,digest,shortlist,games,rivals=()):
     return p,dict(branch=branch,seed=copy.deepcopy(seed),pool=copy.deepcopy(pool),changes=changes,focus=focus,shortlist=shortlist,games=games,
                   transfer=transfer,war_opponent=war_sha,random_baseline=d["cycles"]%4==0)
 
+def branch_state(d,config):
+    branches=evolution.state(d)["branches"] if evolution.enabled(config) else d["branches"]
+    return branches.setdefault(config["branch"],{"attempts":0,"stale":0,"decline":0})
+
 def finish(root,meta,report,details,run,digest):
+    if evolution.enabled(meta["league"]):return evolution.finish(root,meta,report,details,run,digest)
     config=meta["league"];d=load(root,meta["benchmark_id"])
     if d["last_run"]==run.name:return d,d["last_result"]
     branch=config["branch"]
@@ -183,16 +190,7 @@ def finish(root,meta,report,details,run,digest):
     rollback=b["stale"]>=6 or b["decline"]>=2
     if rollback:b["head"]=b["best"];b["stale"]=b["decline"]=0
     matches=report["league_matches"]
-    expected=[e["sha256"] for e in config["pool"] if e["sha256"]!=c["sha256"]]
-    if [m["opponent"] for m in matches]!=expected:raise ValueError("League opponents mismatch")
-    def rating(s):return d["ratings"].setdefault(s,dict(elo=1500.,games=0,wins=0,losses=0,ties=0))
-    for m in matches:
-        a=rating(c["sha256"]);o=rating(m["opponent"]);n=config["games"]
-        w,l,t=(m[k] for k in ("wins","losses","ties"))
-        if any(type(x) is not int or x<0 for x in (w,l,t)) or w+l+t!=n:raise ValueError("League result mismatch")
-        delta=16*(w+.5*t-n/(1+10**max(-10,min(10,(o["elo"]-a["elo"])/400))))
-        for r,sign,win,loss in ((a,1,w,l),(o,-1,l,w)):
-            r["elo"]+=sign*delta;r["games"]+=n;r["wins"]+=win;r["losses"]+=loss;r["ties"]+=t
+    rate_matches(d,config,c["sha256"],matches)
     if config.get("transfer"):
         b["last_transfer_sha256"]=config["transfer"]["to_sha256"]
         b["transfers"]=b.get("transfers",0)+1
@@ -201,3 +199,16 @@ def finish(root,meta,report,details,run,digest):
                 league_war_opponent=config.get("war_opponent"))
     d["last_result"]=result
     return d,result
+
+def rate_matches(d,config,sha,matches):
+    expected=[e["sha256"] for e in config["pool"] if e["sha256"]!=sha]
+    if [m["opponent"] for m in matches]!=expected:raise ValueError("League opponents mismatch")
+    def rating(s):return d["ratings"].setdefault(s,dict(elo=1500.,games=0,wins=0,losses=0,ties=0))
+    rating(sha)
+    for m in matches:
+        a=rating(sha);o=rating(m["opponent"]);n=config["games"]
+        w,l,t=(m[k] for k in ("wins","losses","ties"))
+        if any(type(x) is not int or x<0 for x in (w,l,t)) or w+l+t!=n:raise ValueError("League result mismatch")
+        delta=16*(w+.5*t-n/(1+10**max(-10,min(10,(o["elo"]-a["elo"])/400))))
+        for r,sign,win,loss in ((a,1,w,l),(o,-1,l,w)):
+            r["elo"]+=sign*delta;r["games"]+=n;r["wins"]+=win;r["losses"]+=loss;r["ties"]+=t
