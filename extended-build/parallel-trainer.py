@@ -414,6 +414,8 @@ class Coordinator:
         return dict(version=1,revision=self.control["revision"],requested_workers=self.control["workers"],
                     target_workers=self.max_workers,default_workers=self.default_workers,max_workers=self.worker_ceiling,
                     reserve_mib=self.guard.reserve,default_reserve_mib=self.args.ram_reserve_mib,
+                    worker_heap_mib=heap_mib(self.args.worker_heap),
+                    worker_start_required_mib=self.guard.reserve+heap_mib(self.args.worker_heap)+320,
                     inference_batch=self.inference.max_batch if self.inference else None,
                     default_inference_batch=self.args.inference_batch or None,
                     ready=sum(w.ready and w.retiring_since is None for w in self.workers),
@@ -485,7 +487,7 @@ class Coordinator:
             worker_states.append(state)
         cpu.pop("cpu_processes",None)
         save(self.run/"parallel.json",dict(telemetry_version=2,timestamp_ms=int(time.time()*1000),backend=self.device,phase=self.phase,workers=len(self.workers),active_workers=min(self.admission_limit(self.phase=="evaluation"),sum(w.ready and w.retiring_since is None and w.index<self.max_workers for w in self.workers)),target_workers=self.max_workers,memory_limit=self.guard.limit,resource_mode=self.args.resource_mode,autotune=self.tune_rates,busy=sum(w.job is not None for w in self.workers),
-             games=self.games,samples=self.samples,warmup_games=self.warmup,evaluation_games=self.completed_evals,rollout_results=self.n_results,
+             games=self.games,samples=self.samples,forced_decisions=self.totals["forced_decisions"],warmup_games=self.warmup,evaluation_games=self.completed_evals,rollout_results=self.n_results,
              games_per_hour=round(self.games*3600/elapsed,1),samples_per_second=round(self.samples/elapsed,1),
              available_ram_mib=memory.get('ram_available_mib'),ram_reserve_mib=self.guard.reserve,hardware=dict(memory,**cpu,disk_free_mib=round(disk.free/1048576),memory_pressure=self.pressure),resource_control=self.resource_status(),
              rollout_target=self.rollout_target,rollout_collected=self.rollout_collected,rollout_mib=round(self.rollout_bytes/1048576,1),rollout_max_mib=self.args.rollout_max_mib,last_packet_mib=self.last_packet_mib,rollout_packets=len(self.rollout_packets),optimized_samples=self.optimized_samples,
@@ -629,6 +631,7 @@ class Coordinator:
             results.append(result);self.n_results+=1;self.metrics.result(stage,result.get("samples",0))
             for k in ("decisions","spatial_decisions","executed_actions","invalid_actions","neural_end_turns","safety_stops"):
                 self.totals[k]+=result[k]
+            self.totals["forced_decisions"]+=result.get("forced_decisions",0)
             if stage<2:
                 self.events.update(result["events"])
                 self.training_scenarios[f'{result.get("map_size",0)}:{result.get("factions",0)}']+=1
@@ -938,6 +941,7 @@ class Coordinator:
                     self.eval_groups[group]["collected"]+=1;self.metrics.result(result["stage"])
                     for k in ("decisions","spatial_decisions","executed_actions","invalid_actions","neural_end_turns","safety_stops"):
                         self.totals[k]+=result[k]
+                    self.totals["forced_decisions"]+=result.get("forced_decisions",0)
                     persist(group)
                 if not pending or not self.can_dispatch(w,evaluation=True):continue
                 if self.available_memory<512 and any(x.job is not None for x in self.workers):continue

@@ -142,18 +142,25 @@ class DeepPolicy(nn.Module):
         w=z.softmax(-1)*valid[:,None,:]
         w=w/w.sum(-1,keepdim=True).clamp_min(1e-8)
         return (w @ keys.float()).to(keys.dtype)
-    def encode(self,x):
-        l=self.layers;local=x[:,:64];countries=x[:,64:].reshape(-1,16,52)
+    def encode_countries(self,country_inputs):
+        """Independent of local action, mask and pointer. The inference server
+        can reuse these exact immutable features between engine decisions."""
+        l=self.layers;countries=country_inputs.reshape(-1,16,52)
         present=countries[:,:,0]>0
         a=torch.tanh(l[0](countries));e=torch.tanh(l[1](a)+a)
         own=e[:,0]*present[:,0,None];others=e[:,1:];valid=present[:,1:]
         mean=(others*valid[:,:,None]).sum(1)/valid.sum(1,keepdim=True).clamp_min(1)
         maxv=others.float().masked_fill(~valid[:,:,None],-1e9).amax(1)
         maxv=torch.where(valid.any(1,keepdim=True),maxv,0.).to(others.dtype)
+        return own,mean,maxv,others,valid
+    def encode_local(self,local,country_state):
+        l=self.layers;own,mean,maxv,others,valid=country_state
         q=torch.tanh(l[2](torch.cat((local,own),-1)))
         attended=self.attention(q[:,None],others,valid).squeeze(1)
         h=torch.tanh(l[3](torch.cat((local,own,mean,maxv,attended),-1)))
         h=torch.tanh(l[4](h)+h);return torch.tanh(l[5](h))
+    def encode(self,x):
+        return self.encode_local(x[:,:64],self.encode_countries(x[:,64:]))
     def heads(self,h,mask,candidates=None):
         l=self.layers
         value=l[9](torch.tanh(l[8](h))).squeeze(-1).float()

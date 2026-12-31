@@ -154,5 +154,26 @@ public final class SearchPlannerTest {
         NeuralRuntime.session=null;NeuralRuntime.configureLocalSearch(null,null);
         System.out.println("MOBILE MCTS: opt-in / frozen setting / invalid preference / PPO isolation PASS");
     }
-    public static void main(String[] args){rules();splits();tree();models();distillation();mobilePreference();}
+    private static void forcedDecisions(){
+        NeuralPolicy actor=new NeuralPolicy(11);
+        actor.attachInference((x,mask,c,t)->{throw new AssertionError("Forced choice requested inference");});
+        int[] seats={1,2,3,4,5};
+        NeuralRuntime.Session session=new NeuralRuntime.Session(actor,actor,seats,42);
+        Random expected=new Random(42);
+        float[] x=new float[NeuralPolicy.INPUTS];
+        for(int f=0;f<seats.length;f++){
+            int action=session.decide(f,x,1<<3,f==2?3:-1);
+            if(action!=3)throw new AssertionError("Forced family");
+            if(f<2)expected.nextDouble();
+            if(session.decideSpatial(f,x,new float[][]{new float[NeuralPolicy.CANDIDATE_FEATURES]})!=0)
+                throw new AssertionError("Forced target");
+            if(f<3)expected.nextDouble();
+        }
+        if(session.rnd.nextLong()!=expected.nextLong())throw new AssertionError("Sample RNG changed");
+        if(session.decisions!=10||session.spatialDecisions!=5||session.forcedDecisions!=10)
+            throw new AssertionError("Forced decision telemetry");
+        if(!session.finish(new double[5],new double[5]).isEmpty())
+            throw new AssertionError("Fake PPO samples from forced choices");
+    }
+    public static void main(String[] args){rules();splits();tree();models();distillation();mobilePreference();forcedDecisions();}
 }

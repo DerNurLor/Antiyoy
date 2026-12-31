@@ -706,7 +706,7 @@ function renderResources(d){
  for(const [id,n] of [['resourceAuto',null],['resourceMin',1],['resourceHalf',Math.max(1,Math.floor(max/2))],['resourceMax',max]])$(id).setAttribute('aria-pressed',String(setting.workers===n));
  let note=r?.version!==1?'Для управления установи обновление и перезапусти тренер.':!d.parallel_fresh?'Управление доступно при активной тренировке.':setting.revision!==r.revision?'Настройки сохранены, ожидаем подтверждение тренера.':r.error||d.resource_error||'';
  if(!note&&r?.retiring)note='Сокращение пула: '+num(r.retiring)+' процессов завершат текущие партии и освободят RAM.';
- if(!note&&r?.waiting_for_ram)note='Не хватает свободной RAM для запуска новых процессов. Предел сохранён.';
+ if(!note&&r?.waiting_for_ram)note='Новые процессы ожидают RAM.'+(r.worker_start_required_mib!=null?' Доступно '+num(p.available_ram_mib)+' МиБ, порог запуска '+num(r.worker_start_required_mib)+' МиБ (включая резерв).':' Предел сохранён.');
  if(!note&&r?.starting)note='Запуск новых процессов: '+num(r.starting)+'.';
  if(!note&&p.workers<r?.target_workers)note='Увеличение пула с учётом резерва RAM.';
  if(!note)note='Настройки действуют сразу без изменения модели. Лимит inference — размер пакета, не ограничение мощности GPU.';
@@ -743,7 +743,7 @@ function renderParallel(d){
  set('parallelMode','PyTorch · '+String(p.backend||cfg.backend||'—').toUpperCase()+(p.amp?' · AMP':p.tf32?' · TF32':' · FP32')+(p.resource_mode==='intensive'?' · интенсивный':'')+(legacy?' · старый формат':'')+(!fresh?' · сохранено':''));
  set('parallelWorkers',num(fresh?p.busy:0)+' / '+num(p.active_workers??p.workers));
  set('parallelPhase',fresh?(phases[p.phase]||p.phase):d.running&&d.active_run?(p.phase==='complete'?'Сохранение результатов':'Ожидание свежих данных'):'Обучение не запущено');
- set('summaryRate',fresh?num(f.recent_rollout_games_per_hour??p.games_per_hour):'—');
+ set('summaryRate',fresh&&p.phase==='rollout'?num(f.recent_rollout_games_per_hour??p.games_per_hour):'—');
  set('summaryTime',dur(f.active_seconds));
  set('summaryCPU',fresh?loadPct(hw.cpu_percent):'—');
  set('summaryTrainCPU',fresh&&Number.isFinite(hw.cpu_training_percent)?'Обучение '+loadPct(hw.cpu_training_percent):'Нет данных обучения');
@@ -754,8 +754,8 @@ function renderParallel(d){
  const emergency=pressure.emergency||{};
  const pressureLabel=emergency.stop_requested?'Защита остановила обучение: нехватка RAM':emergency.armed?'Мало RAM — защита '+num(emergency.elapsed_seconds)+' / '+num(emergency.stop_after_seconds)+' с':({normal:'Давление памяти: нормальное',high:'Давление памяти: снижаем нагрузку',critical:'Сильное давление памяти — снижаем нагрузку'}[pressure.level]||pressure.level);
  set('memoryPressure',pressure.level?pressureLabel+' · PSI full '+Number(pressure.full_avg10||0).toFixed(2)+'% · swap '+num(pressure.swap_io_mib_s)+' МиБ/с'+(emergency.armed?' · доступно '+num(emergency.available_mib)+' МиБ':'')+(!fresh?' · снимок':''):'');
- set('parallelRate',legacy?'Средняя за цикл: '+num(p.games_per_hour)+' партий/ч':'Сбор (PPO и разогрев): '+num(f.recent_rollout_games_per_hour)+' /ч (окно '+dur(f.rollout_window_seconds)+')');
- set('parallelSamples',legacy?num(p.samples_per_second)+' примеров PPO/с (средняя)':'Сбор примеров: '+num(f.recent_rollout_samples_per_second)+' /с');
+ set('parallelRate',legacy?'Средняя за цикл: '+num(p.games_per_hour)+' партий/ч':'Сбор (PPO и разогрев): '+num(f.recent_rollout_games_per_hour)+' /ч ('+(p.phase==='rollout'?'окно '+dur(f.rollout_window_seconds):'последнее окно сбора')+') · за цикл '+num(f.collected_games_per_hour)+' /ч');
+ set('parallelSamples',legacy?num(p.samples_per_second)+' примеров PPO/с (средняя)':'Сбор примеров: '+num(f.recent_rollout_samples_per_second)+' /с'+(f.collected_ppo_games+f.collected_warmup_games>0?' · '+num(Math.round(f.collected_samples/(f.collected_ppo_games+f.collected_warmup_games)))+' на партию':''));
  set('parallelEffective',legacy?'':'PPO за время всего цикла: '+num(f.effective_games_per_hour)+' партий/ч');
  set('parallelCollected',legacy?'':'Собрано PPO: '+num(f.collected_ppo_games)+' · сохранено: '+num(p.games)+' · разогрев: '+num(f.collected_warmup_games)+' · проверок: '+num(f.eval_completed)+(p.fixed_evaluation_cache?.reused?' · из архива: '+num(p.fixed_evaluation_cache.reused):''));
  set('parallelTiming',legacy?'':'Время цикла: '+dur(f.active_seconds)+' · сбор '+dur(f.phase_durations?.rollout??0)+' · PPO '+dur(f.phase_durations?.optimization??0)+' · проверки '+dur(f.phase_durations?.evaluation??0)+' · пауза '+dur(f.phase_durations?.paused??0));
@@ -774,7 +774,7 @@ function renderParallel(d){
  set('parallelPacket',p.rollout_target?'Пакет '+num(p.rollout_collected)+' / '+num(p.rollout_target)+' · проверенных обновлений '+num(p.rollout_packets):'');
  set('parallelDisk',p.rollout_target?'Данные завершённых игр пакета: '+num(p.rollout_mib)+' / '+num(p.rollout_max_mib)+' МиБ'+(p.last_packet_mib!=null?' · предыдущий пакет '+num(p.last_packet_mib)+' МиБ':''):'');
  set('parallelOptimized',p.optimized_samples!=null?'Обработано PPO с повторными эпохами: '+num(p.optimized_samples):'');
- set('parallelBatch',inf.batch_limit?'Пиковый batch '+num(inf.peak_batch)+' / '+num(inf.batch_limit)+' · очередь '+Number(inf.mean_wait_ms||0).toFixed(2)+' мс · вычисление пакета '+Number(inf.mean_compute_ms||0).toFixed(2)+' мс · смешанных '+num(inf.mixed_batches):'');
+ set('parallelBatch',inf.batch_limit?'Пиковый batch '+num(inf.peak_batch)+' / '+num(inf.batch_limit)+' · очередь '+Number(inf.mean_wait_ms||0).toFixed(2)+' мс · вычисление пакета '+Number(inf.mean_compute_ms||0).toFixed(2)+' мс · смешанных '+num(inf.mixed_batches)+(inf.context_cache_hits!=null?' · контекст из кэша '+num(inf.context_cache_hits)+' · повторно использовано признаков стран '+num(inf.country_cache_hits):'')+(p.forced_decisions!=null?' · без inference '+num(p.forced_decisions)+' вынужденных решений':''):'');
  let cur=0,total=0,label='—';
  if(p.phase==='rollout'){cur=p.rollout_collected;total=p.rollout_target;label='Сбор пакета: '+num(cur)+' / '+num(total)}
  else if(p.optimization_target>0){cur=p.optimization_samples;total=p.optimization_target;label='PPO: '+num(cur)+' / '+num(total)+' примеров (верхняя граница; возможна остановка по KL) · шагов '+num(p.optimization_steps)+' · '+num(p.optimization_samples_per_second)+' примеров/с'}

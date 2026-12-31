@@ -142,7 +142,7 @@ public final class NeuralRuntime {
         public Recorder recorder;
         private void record(int f,NeuralPolicy.Step step){if(recorder!=null)recorder.record(step);paths[f].add(step);}
         public final Random rnd;
-        public long decisions,spatialDecisions,executedActions,invalidActions,endDecisions,safetyStops;
+        public long decisions,spatialDecisions,forcedDecisions,executedActions,invalidActions,endDecisions,safetyStops;
         private int searchBudget;
         private boolean searchTeacher;
         private final List<yio.tro.antiyoy.gameplay.HumanExperience.Decision> searchExamples=new ArrayList<>();
@@ -202,9 +202,17 @@ public final class NeuralRuntime {
             if((seats[f]==2||seats[f]==5)&&frozen==null)throw new IllegalStateException("Missing frozen model");
             NeuralPolicy p=seats[f]==2||seats[f]==5?frozen:main;
             boolean evaluation=seats[f]==4||seats[f]==5;
+            if(p==null)throw new IllegalStateException("Missing actor");
+            boolean taught=teacher(f)&&teacherAction>=0&&(mask&(1<<teacherAction))!=0;
+            // A forced choice never enters the PPO trajectory. Preserve the RNG
+            // consumption of a sampled decision, even though no actor is needed.
+            if(Integer.bitCount(mask)==1&&mask>0&&mask<(1<<NeuralPolicy.ACTIONS)){
+                if(!evaluation&&!taught)rnd.nextDouble();
+                forcedDecisions++;decisions++;return Integer.numberOfTrailingZeros(mask);
+            }
             double temperature=evaluation?.7:1;
             NeuralPolicy.Output o=p.forward(x,mask,temperature);
-            int action=teacher(f)&&teacherAction>=0&&(mask&(1<<teacherAction))!=0?teacherAction:evaluation?NeuralPolicy.greedy(o,mask):NeuralPolicy.sample(o,mask,rnd);
+            int action=taught?teacherAction:evaluation?NeuralPolicy.greedy(o,mask):NeuralPolicy.sample(o,mask,rnd);
             if(records(f)&&Integer.bitCount(mask)>1){
                 NeuralPolicy.Step step=new NeuralPolicy.Step(x,mask,action,o);
                 step.turn=turnNumber[f];step.group=actionGroup[f];step.teacherAction=teacherAction;
@@ -218,6 +226,10 @@ public final class NeuralRuntime {
             if(p==null)throw new IllegalStateException("Missing actor");
             boolean evaluation=seats[f]==4||seats[f]==5;
             int mask=NeuralPolicy.pointerMask(candidates.length);
+            if(candidates.length==1){
+                if(!evaluation)rnd.nextDouble();
+                forcedDecisions++;spatialDecisions++;decisions++;return 0;
+            }
             NeuralPolicy.Output o=p.forwardSpatial(x,candidates,evaluation?.7:1);
             int action=evaluation?NeuralPolicy.greedy(o,mask):NeuralPolicy.sample(o,mask,rnd);
             if(records(f)&&candidates.length>1){

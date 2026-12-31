@@ -698,7 +698,7 @@ public final class NeuralTrainingLauncher {
                 }else{Metrics one=new Metrics();one.add(gameController,seats,winner,rounds,realFinish,choices);raw=one.rawJson();}
                 writeText("result.json","{\"id\":\""+jobId+"\",\"actor_id\":\""+jobActorId+"\",\"frozen_id\":\""+jobFrozenId+"\",\"policy_version\":"+jobPolicyVersion+
                     ",\"map_size\":"+liveSize+",\"factions\":"+seats.length+",\"opponent_difficulty\":"+matchOpponentDifficulty+",\"curriculum\":\""+matchCurriculum+"\",\"stage\":"+stage+",\"samples\":"+samples+
-                    ",\"turns\":"+turns+",\"decisions\":"+choices+",\"spatial_decisions\":"+ses.spatialDecisions+
+                    ",\"turns\":"+turns+",\"decisions\":"+choices+",\"spatial_decisions\":"+ses.spatialDecisions+",\"forced_decisions\":"+ses.forcedDecisions+
                     ",\"executed_actions\":"+ses.executedActions+",\"invalid_actions\":"+ses.invalidActions+
                     ",\"neural_end_turns\":"+ses.endDecisions+",\"safety_stops\":"+ses.safetyStops+
                     ",\"events\":"+eventJson(events)+",\"rollout_outcome\":"+outcome+",\"metrics\":"+raw+",\"search_teacher\":"+search+"}");

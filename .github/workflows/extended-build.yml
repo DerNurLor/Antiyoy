@@ -207,6 +207,7 @@ jobs:
       - name: AYN5 attention, graph, real PPO and cross-architecture GPU-style batching
         if: always()
         run: |
+          "$RUNNER_TEMP/torch-env/bin/python" extended-build/tests/test_inference_cache.py
           "$RUNNER_TEMP/torch-env/bin/python" extended-build/tests/test_deep.py --integration "$RUNNER_TEMP/antiyoy-deep-smoke" --rival assets/ai/neural-policy.bin
       - name: Neural WORLD actual inference
         if: always()
