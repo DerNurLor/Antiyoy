@@ -74,6 +74,21 @@ public final class NeuralRuntime {
         private void record(int f,NeuralPolicy.Step step){if(recorder!=null)recorder.record(step);paths[f].add(step);}
         public final Random rnd;
         public long decisions,spatialDecisions,executedActions,invalidActions,endDecisions,safetyStops;
+        private int searchBudget;
+        public long searchCalls,searchNodes,searchSimulations,searchOpponentNodes,searchReplyNodes,searchChanged,searchFallbacks,searchErrors,searchNanos;
+        public int searchMaxDepth;
+        /** Only immutable evaluation seats may use search. PPO samples must remain on-policy. */
+        public void enableSearch(int budget){
+            if(!yio.tro.antiyoy.gameplay.NeuralSearch.validBudget(budget))throw new IllegalArgumentException("Invalid MCTS budget");
+            if(budget>0)for(int seat:seats)if(seat!=0&&seat!=4&&seat!=5)throw new IllegalArgumentException("MCTS is evaluation-only");
+            searchBudget=budget;
+        }
+        public int searchBudget(){return searchBudget;}
+        public boolean searchAllowed(int f){return searchBudget>0&&(seats[f]==4||seats[f]==5);}
+        public void searchResult(yio.tro.antiyoy.gameplay.NeuralSearch.Result r,long nanos){
+            searchCalls++;searchNodes+=r.nodes;searchSimulations+=r.simulations;searchOpponentNodes+=r.opponentNodes;searchReplyNodes+=r.replyNodes;searchMaxDepth=Math.max(searchMaxDepth,r.depth);
+            if(r.changed)searchChanged++;if(r.fallback)searchFallbacks++;if(r.error)searchErrors++;searchNanos+=Math.max(0,nanos);
+        }
         @SuppressWarnings("unchecked")
         public Session(NeuralPolicy main,NeuralPolicy frozen,int[] seats,long seed){this(main,frozen,seats,seed,TrainingReward.balanced(),TrainingEvents.defaults());}
         @SuppressWarnings("unchecked")

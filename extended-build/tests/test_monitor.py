@@ -332,7 +332,7 @@ def behavioral_proof(root):
                 assert game["human_actions"]>=1 and game["end_turns"]>=1
                 session=p["session"]
                 post(base,"close",token)
-                archive=request(base,"/api/reviews")
+                archive=json.loads(request(base,"/api/reviews"))
                 assert any(x["id"]==session and x["visual"] for x in archive["items"]),archive
                 from io import BytesIO
                 import match_review
@@ -347,6 +347,32 @@ def behavioral_proof(root):
                     off+=match_review.FRAME.size+8*changes
                 assert ended[:10]==[0,1,2,3,4,5,6,8,9,10],ended
                 print("BROWSER 9 OPPONENTS + NEUTRAL SLOT + HUMAN JOURNAL PASS",flush=True)
+
+                # Real browser search on the same immutable AYN4 fixture.
+                # It must expand a copied position and still execute only current
+                # legal engine actions. Ordinary browser games above stay unchanged.
+                post(base,"start",token,{"model":"current","size":1,"bots":1,"search":48})
+                deadline=time.monotonic()+120
+                while time.monotonic()<deadline:
+                    p=request(base)["play"]
+                    if p["error"]:raise AssertionError(p["error"])
+                    if p["frame"] and p["model_verified"]:break
+                    time.sleep(.25)
+                else:raise AssertionError("MCTS browser match failed to start")
+                assert p["game"]["search_budget"]==48 and p["game"]["search_eligible"]
+                deadline=time.monotonic()+30
+                while time.monotonic()<deadline:
+                    p=request(base)["play"];game=p["game"] or {}
+                    if p["error"]:raise AssertionError(p["error"])
+                    if game.get("end_turns",0)>=1 and game.get("search_nodes",0)>1:break
+                    if game.get("turn")==0:post(base,"input",token,{"events":[[6,0,0,0]]})
+                    time.sleep(.5)
+                else:raise AssertionError("Real browser MCTS did not complete search: "+str(game))
+                assert game["loaded_model_sha256"]==expected["current"] and game["invalid_actions"]==0
+                assert game["search_calls"]>0 and game["search_simulations"]>1 and game["search_opponent_nodes"]>0 and game["search_errors"]==0
+                assert game["search_nodes"]<=game["search_calls"]*48 and game["search_max_depth"]<=5
+                print("REAL BROWSER MCTS LEGAL MOVES, VERIFIED MODEL AND BOUNDED SEARCH PASS:",{k:game[k] for k in ("search_calls","search_nodes","search_opponent_nodes","search_reply_nodes","search_max_depth","search_changed")},flush=True)
+                post(base,"close",token)
 
                 print("BROWSER MODEL BEHAVIOR PROOF PASS:",json.dumps({k:{f:v[f] for f in ("loaded_model_sha256","seed","policy_decisions","executed_actions","end_turns")} for k,v in results.items()}),flush=True)
             finally:

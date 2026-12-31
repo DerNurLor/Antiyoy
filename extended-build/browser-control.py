@@ -17,7 +17,8 @@ import human_replay
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
-PLAY_PROTOCOL = 5
+PLAY_PROTOCOL = 6
+SEARCH_BUDGETS=(0,16,48)
 spec = importlib.util.spec_from_file_location("training_weights", HERE/"train-forever.py")
 weights = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(weights)
@@ -65,6 +66,7 @@ class Controller:
         self.model_hash = None
         self.model_source = None
         self.expected_policy_format = None
+        self.search_budget = 0
         self.generation = 0
         self.thread = threading.Thread(target=self.renew, daemon=True)
         self.thread.start()
@@ -167,7 +169,8 @@ class Controller:
         game = read(self.session/"game.json")
         if game is None:
             return None
-        fields=("policy_decisions","ai_decisions","spatial_decisions","executed_actions","end_turns","invalid_actions")
+        fields=("policy_decisions","ai_decisions","spatial_decisions","executed_actions","end_turns","invalid_actions",
+                "search_calls","search_nodes","search_simulations","search_opponent_nodes","search_reply_nodes","search_changed","search_fallbacks","search_errors","search_nanos","search_max_depth")
         if (not isinstance(game, dict) or game.get("play_protocol") != PLAY_PROTOCOL
                 or game.get("loaded_model_sha256") != self.model_hash
                 or game.get("model_verified") is not True or game.get("policy_format") != self.expected_policy_format
@@ -175,7 +178,18 @@ class Controller:
                 or any(type(game.get(k)) is not int or game[k] < 0 for k in fields)
                 or game["policy_decisions"] != game["ai_decisions"] + game["spatial_decisions"]
                 or game["executed_actions"] + game["end_turns"] > game["ai_decisions"]
-                or game["invalid_actions"] != 0):
+                or game["invalid_actions"] != 0
+                or type(game.get("search_budget")) is not int or game["search_budget"] != self.search_budget
+                or type(game.get("search_eligible")) is not bool
+                or game["search_calls"] > game["ai_decisions"]
+                or game["search_nodes"] > game["search_calls"]*self.search_budget
+                or game["search_simulations"] > game["search_calls"]*self.search_budget
+                or game["search_opponent_nodes"] > game["search_nodes"]
+                or game["search_reply_nodes"] > game["search_nodes"]
+                or game["search_changed"]+game["search_fallbacks"] > game["search_calls"]
+                or game["search_errors"] > game["search_fallbacks"]
+                or game["search_max_depth"] > 5
+                or not self.search_budget and any(game[k] for k in fields[6:])):
             self.error = "Движок не подтвердил точную модель. Партия остановлена; обнови и перезапусти тренер и монитор."
             self.stop_game()
             self.release_launch_pause()
@@ -204,6 +218,9 @@ class Controller:
         rules=options.get("rules","classic");diplomacy=options.get("diplomacy",False);fog=options.get("fog",False)
         if rules not in ("classic","extended") or type(diplomacy) is not bool or type(fog) is not bool:raise ValueError("Invalid game rules")
         if diplomacy:raise ValueError("Neural diplomacy is not implemented")
+        search=options.get("search",0)
+        if type(search) is not int or search not in SEARCH_BUDGETS:raise ValueError("Invalid MCTS budget")
+        if search and (rules!="classic" or fog):raise ValueError("MCTS пока доступен только с обычными правилами без тумана войны")
         if (source not in ("champion","current",*benchmark.KINDS) and not (isinstance(source,str) and source.startswith("league:"))) or type(size) is not int or size not in (1,2,4,9,16) or type(bots) is not int or not 1<=bots<=human_replay.MAX_OPPONENTS:
             raise ValueError("Invalid match options")
         with self.lock:
@@ -213,11 +230,11 @@ class Controller:
             self.launch_owned_pause=not self.token
             self.request_pause()
             self.launching=True;self.error=None;self.model=source;self.model_hash=None;self.model_source=None
-            self.session=None
+            self.session=None;self.search_budget=search
             self.generation+=1;generation=self.generation
-            threading.Thread(target=self.launch,args=(source,size,bots,generation,rules,diplomacy,fog),daemon=True).start()
+            threading.Thread(target=self.launch,args=(source,size,bots,generation,rules,diplomacy,fog,search),daemon=True).start()
 
-    def launch(self,source,size,bots,generation,rules,diplomacy,fog):
+    def launch(self,source,size,bots,generation,rules,diplomacy,fog,search=0):
         try:
             deadline=time.monotonic()+180
             while True:
@@ -271,6 +288,7 @@ class Controller:
                 if not shutil.which("xvfb-run"):raise RuntimeError("Нужен xvfb-run (xorg-server-xvfb)")
                 env=os.environ.copy();env.setdefault("LIBGL_ALWAYS_SOFTWARE","1");env["ALSOFT_DRIVERS"]="null"
                 env["ANTIYOY_PLAY_MODEL_SHA256"]=self.model_hash
+                env["ANTIYOY_PLAY_SEARCH"]=str(search)
                 with (session/"game.log").open("wb") as out:
                     wrapped=[sys.executable,str(HERE/"process_guard.py"),str(os.getpid()),"xvfb-run","-a",*cmd]
                     self.process=subprocess.Popen(wrapped,cwd=REPO/"assets",env=env,stdout=out,stderr=subprocess.STDOUT,start_new_session=True)
@@ -335,7 +353,7 @@ class Controller:
                 except FileNotFoundError:pass
                 # Preserve the token on an unexpected I/O error, so the caller
                 # can retry rather than falsely reporting a released pause.
-            self.token=None;self.launch_owned_pause=False;self.error=None;self.session=None;self.model=None;self.model_hash=None;self.model_source=None
+            self.token=None;self.launch_owned_pause=False;self.error=None;self.session=None;self.model=None;self.model_hash=None;self.model_source=None;self.search_budget=0
 
     def close(self):
         self.done.set()

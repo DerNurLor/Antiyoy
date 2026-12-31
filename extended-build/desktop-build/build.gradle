@@ -64,3 +64,10 @@ tasks.register('writeNeuralClasspath') {
         new File(path.parentFile, 'worker-java.txt').text = javaToolchains.launcherFor(java.toolchain).get().executablePath.asFile.absolutePath
     }
 }
+
+// Pure copied-board and MCTS tests, no window or native graphics required.
+tasks.register('verifySearch', JavaExec) {
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'yio.tro.antiyoy.gameplay.SearchPlannerTest'
+}

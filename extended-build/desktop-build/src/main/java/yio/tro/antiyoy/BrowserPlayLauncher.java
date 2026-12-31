@@ -26,7 +26,7 @@ import javax.imageio.ImageIO;
 
 /** Real desktop Antiyoy, rendered to a private browser session. No separate game simulation. */
 public final class BrowserPlayLauncher {
-    public static final int WIDTH=540,HEIGHT=900,PLAY_PROTOCOL=5;
+    public static final int WIDTH=540,HEIGHT=900,PLAY_PROTOCOL=6;
     public static void main(String[] args){
         if(args.length!=5&&args.length!=8)throw new IllegalArgumentException("session, model, map size, opponents, seed");
         if(args.length==8&&Boolean.parseBoolean(args[6]))throw new IllegalArgumentException("Neural diplomacy is not implemented");
@@ -75,6 +75,10 @@ public final class BrowserPlayLauncher {
                 // Evaluation seats do not record trajectories, update weights or consult the packaged model.
                 int[] seats=modelSeats(bots);
                 playSession=new NeuralRuntime.Session(checkedActor,null,seats,seed);
+                String search=System.getenv("ANTIYOY_PLAY_SEARCH");
+                int budget=search==null?0:Integer.parseInt(search);
+                if(budget>0&&(extended||fog||diplomacy))throw new IllegalArgumentException("Search requires classic rules and visible map");
+                playSession.enableSearch(budget);
                 NeuralRuntime.session=playSession;
                 System.out.println("BROWSER MODEL VERIFIED: "+modelFormat+" "+modelSha256);
             }catch(Exception e){throw new IllegalStateException("Selected model cannot be used",e);}
@@ -160,6 +164,9 @@ public final class BrowserPlayLauncher {
                 java.nio.file.Files.writeString(meta.toPath(),"{\"human\":1,\"bots\":"+bots+",\"seed\":"+seed+",\"tiles\":"+gameController.fieldManager.activeHexes.size()+",\"turn\":"+gameController.turn+",\"events\":"+eventCount+",\"ai_decisions\":"+decisions+
                     ",\"play_protocol\":"+PLAY_PROTOCOL+",\"model_verified\":true,\"loaded_model_sha256\":\""+modelSha256+"\",\"source_format\":\""+modelFormat+"\",\"policy_format\":\""+checkedActor.format()+"\",\"neural_bots\":"+bots+
                     ",\"policy_decisions\":"+playSession.decisions+",\"spatial_decisions\":"+playSession.spatialDecisions+",\"executed_actions\":"+playSession.executedActions+",\"end_turns\":"+playSession.endDecisions+",\"invalid_actions\":"+playSession.invalidActions+
+                    ",\"search_budget\":"+playSession.searchBudget()+",\"search_eligible\":"+SearchBoard.supported(gameController)+",\"search_calls\":"+playSession.searchCalls+
+                    ",\"search_nodes\":"+playSession.searchNodes+",\"search_simulations\":"+playSession.searchSimulations+",\"search_opponent_nodes\":"+playSession.searchOpponentNodes+",\"search_reply_nodes\":"+playSession.searchReplyNodes+
+                    ",\"search_changed\":"+playSession.searchChanged+",\"search_fallbacks\":"+playSession.searchFallbacks+",\"search_errors\":"+playSession.searchErrors+",\"search_nanos\":"+playSession.searchNanos+",\"search_max_depth\":"+playSession.searchMaxDepth+
                     HumanExperience.status()+MatchReview.status(gameController)+",\"timestamp_ms\":"+System.currentTimeMillis()+"}");
                 java.nio.file.Files.move(meta.toPath(),new File(dir,"game.json").toPath(),StandardCopyOption.REPLACE_EXISTING);
             }catch(Exception e){System.err.println("Browser frame skipped: "+e.getMessage());}

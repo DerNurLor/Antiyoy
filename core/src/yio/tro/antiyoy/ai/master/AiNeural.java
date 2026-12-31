@@ -183,13 +183,26 @@ public final class AiNeural extends AiStrategic {
         NeuralLegalActions.Options o=NeuralLegalActions.enumerate(gameController,fraction,false,false);
         // Watchdog only: does not choose a replacement action or run strategic AI.
         int limit=(int)Math.min(4096,Math.max(64,4L*o.land+2*Math.max(0,o.cash)/10+32));
+        int searchBudget=session!=null&&session.searchAllowed(fraction)?session.searchBudget():0;
+        boolean searchEnabled=searchBudget>0&&SearchBoard.supported(gameController);
+        long searchDeadline=searchEnabled?System.nanoTime()+NeuralSearch.turnBudgetNanos(searchBudget):0;
+        int searchProbes=0;
         while(selected<limit){
             float[] x=observation(o);
             if(session!=null)session.beginAction(fraction);
             int type=session==null?NeuralPolicy.greedy(model.forward(x,o.mask,.7),o.mask):session.decide(fraction,x,o.mask,-1);
             selected++;neuralDecisions++;
+            NeuralLegalActions.Action action=type==NeuralLegalActions.END?o.byType[type].get(0):target(o.byType[type],x,session,model);
+            // Search sees an immutable copy and can only return one of these exact
+            // live legal actions. Training seats never enter this path.
+            if(searchEnabled&&Integer.bitCount(o.mask)>1&&searchProbes<NeuralSearch.turnProbeLimit(searchBudget)
+                    &&System.nanoTime()-searchDeadline<0){
+                long begin=System.nanoTime();searchProbes++;
+                NeuralSearch.Result result=NeuralSearch.choose(gameController,o,x,acting,action,searchBudget,searchDeadline);
+                session.searchResult(result,System.nanoTime()-begin);
+                action=result.action;type=action.type;
+            }
             if(type==NeuralLegalActions.END){neuralEndedTurns++;lastNeuralAction="end";if(session!=null)session.endDecisions++;return;}
-            NeuralLegalActions.Action action=target(o.byType[type],x,session,model);
             lastNeuralAction=action.description();
             if(!NeuralLegalActions.execute(gameController,fraction,action)){
                 neuralInvalid++;if(session!=null){session.invalidActions++;throw new AssertionError("Invalid learned action "+lastNeuralAction);}return;

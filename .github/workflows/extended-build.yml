@@ -165,10 +165,13 @@ jobs:
           python3 extended-build/tests/test_telegram_bot.py
           python3 extended-build/tests/test_trainer_control.py
           python3 extended-build/tests/test_play_resume.py
+          python3 extended-build/tests/test_search_control.py
           python3 extended-build/tests/test_training_storage.py
           javac -d "$RUNNER_TEMP/reward-test" core/src/yio/tro/antiyoy/ai/neural/TrainingReward.java core/src/yio/tro/antiyoy/ai/neural/TrainingEvents.java extended-build/tests/TrainingRewardTest.java extended-build/tests/TrainingEventsTest.java
           java -cp "$RUNNER_TEMP/reward-test" TrainingRewardTest
           java -cp "$RUNNER_TEMP/reward-test" TrainingEventsTest
+      - name: Isolated classic forward model and bounded MCTS
+        run: gradle --no-daemon --project-dir extended-build/desktop-build "-PantiyoyRoot=$GITHUB_WORKSPACE" verifySearch
       - name: Two real consecutive training cycles and live browser telemetry
         run: |
           python3 extended-build/tests/test_monitor.py --integration "$RUNNER_TEMP/antiyoy-train-smoke"
