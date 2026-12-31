@@ -4,6 +4,10 @@ import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Application;
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration;
 import yio.tro.antiyoy.ai.Difficulty;
+import yio.tro.antiyoy.ai.master.AiNeural;
+import yio.tro.antiyoy.ai.neural.NeuralRuntime;
+import yio.tro.antiyoy.gameplay.NeuralSearch;
+import yio.tro.antiyoy.gameplay.SearchBoard;
 import yio.tro.antiyoy.gameplay.DebugFlags;
 import yio.tro.antiyoy.gameplay.LevelSize;
 import yio.tro.antiyoy.gameplay.Hex;
@@ -20,7 +24,7 @@ import yio.tro.antiyoy.gameplay.rules.GameRules;
 public final class DesktopSmokeLauncher {
     public static void main(String[] args) {
         String mode = args.length == 0 ? "league" : args[0];
-        if (!mode.equals("league") && !mode.equals("world") && !mode.equals("normal") && !mode.equals("graphics") && !mode.equals("doctrine") && !mode.equals("easy") && !mode.equals("neural-world") && !mode.equals("human-replay"))
+        if (!mode.equals("league") && !mode.equals("world") && !mode.equals("normal") && !mode.equals("graphics") && !mode.equals("doctrine") && !mode.equals("easy") && !mode.equals("neural-world") && !mode.equals("human-replay") && !mode.equals("mobile-mcts"))
             throw new IllegalArgumentException("Expected league, world, graphics or normal");
         YioGdxGame.platformType = PlatformType.pc;
         Lwjgl3ApplicationConfiguration config = new Lwjgl3ApplicationConfiguration();
@@ -153,6 +157,54 @@ public final class DesktopSmokeLauncher {
             }catch(Exception e){throw new IllegalStateException("Human replay smoke failed",e);}
         }
 
+        /** Exercise the handset path: imported local model, no desktop Session. */
+        private void verifyMobileSearch(){
+            java.io.File file=null;
+            try{
+                file=java.io.File.createTempFile("antiyoy-mobile-search-", ".bin");
+                try(java.io.FileOutputStream out=new java.io.FileOutputStream(file)){
+                    new yio.tro.antiyoy.ai.neural.NeuralPolicy(53).write(out);
+                }
+                NeuralRuntime.session=null;
+                NeuralRuntime.configureImport(file,null,null);
+                int[] pref={NeuralSearch.DEEP};
+                java.util.List<String> notices=new java.util.ArrayList<>();
+                NeuralRuntime.configureLocalSearch(()->pref[0],notices::add);
+                LoadingParameters p=LoadingParameters.getInstance();p.loadingType=LoadingType.skirmish;
+                p.playersNumber=0;p.fractionsQuantity=2;p.levelSize=LevelSize.SMALL;p.colorOffset=0;p.difficulty=Difficulty.NEURAL;
+                p.slayRules=false;p.extendedEconomy=false;p.economyRevision=0;p.diplomacy=false;p.fogOfWar=false;
+                p.treesPercentageIndex=2;p.genProvinces=1;p.aiStyle=1;p.campaignLevelIndex=53;
+                p.terrainSettings=new TerrainSettings(60,55,18,1,55);
+                YioGdxGame.random.setSeed(53);gameController.random.setSeed(53);
+                LoadingManager.getInstance().startGame(p);
+                if(NeuralRuntime.session!=null||NeuralRuntime.checkpointSource()!=NeuralRuntime.SOURCE_IMPORTED||
+                    !SearchBoard.supported(gameController)||NeuralRuntime.localSearchBudget()!=48||notices.isEmpty())
+                    throw new AssertionError("Handset search not active");
+                pref[0]=0;
+                if(NeuralRuntime.localSearchBudget()!=48)throw new AssertionError("Preference changed during game");
+                gameController.turn=0;
+                for(var province:gameController.fieldManager.provinces)if(province.getFraction()==0)province.money=100;
+                AiNeural ai=(AiNeural)gameController.getAiList().get(0);
+                ai.perform();
+                NeuralRuntime.LocalSearchSummary stats=NeuralRuntime.localSearchSummary();
+                if(stats.calls<1||stats.simulations<1||stats.calls>NeuralSearch.turnProbeLimit(48)
+                    ||stats.simulations>stats.calls*48||stats.errors!=0||ai.neuralInvalid!=0)
+                    throw new AssertionError("Handset MCTS did not run legal bounded search, calls="+stats.calls+", simulations="+stats.simulations+", errors="+stats.errors);
+                LoadingManager.getInstance().startGame(p);
+                if(NeuralRuntime.localSearchBudget()!=0||NeuralRuntime.localSearchSummary().calls!=0)
+                    throw new AssertionError("Disabled setting was not applied at new game");
+                pref[0]=NeuralSearch.FAST;p.fogOfWar=true;
+                LoadingManager.getInstance().startGame(p);
+                if(NeuralRuntime.localSearchBudget()!=0||!NeuralRuntime.localSearchSummary().status.equals("unsupported"))
+                    throw new AssertionError("Unsupported rule set did not fall back");
+                pref[0]=999;p.fogOfWar=false;
+                LoadingManager.getInstance().startGame(p);
+                if(NeuralRuntime.localSearchBudget()!=0)throw new AssertionError("Invalid stored search preference");
+                System.out.println("ENGINE PASS: mobile-mcts calls="+stats.calls+", sims="+stats.simulations+", changed="+stats.changed);
+            }catch(java.io.IOException e){throw new RuntimeException(e);}
+            finally{NeuralRuntime.configureLocalSearch(null,null);NeuralRuntime.configureImport(null,null,null);if(file!=null)file.delete();}
+        }
+
         @Override public void render() {
             if (System.nanoTime() > deadline) throw new IllegalStateException("Engine test deadline exceeded");
             if (!started) {
@@ -177,6 +229,7 @@ public final class DesktopSmokeLauncher {
                         System.out.println("ENGINE PASS: imported checkpoint and corrupted checkpoint fallback");
                     }catch(java.io.IOException e){throw new RuntimeException(e);}
                 }
+                if(mode.equals("mobile-mcts")){verifyMobileSearch();Gdx.app.exit();return;}
                 if(mode.equals("human-replay")){
                     for(int bots=1;bots<=15;bots++){
                         int[] seats=BrowserPlayLauncher.modelSeats(bots);int opponents=0;

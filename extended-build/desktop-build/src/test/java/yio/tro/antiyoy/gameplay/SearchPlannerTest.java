@@ -136,5 +136,23 @@ public final class SearchPlannerTest {
         check(!eval.learning(0)&&!eval.learning(1),"Teacher never records PPO");
         System.out.println("MCTS DISTILL: confident root improvement and isolated immutable teacher seat PASS");
     }
-    public static void main(String[] args){rules();splits();tree();models();distillation();}
+    static void mobilePreference(){
+        check(!NeuralRuntime.canLocalSearch()&&NeuralRuntime.localSearchBudget()==0,"Desktop default off");
+        int[] selected={48};
+        NeuralRuntime.configureLocalSearch(()->selected[0],null);
+        check(NeuralRuntime.canLocalSearch()&&NeuralRuntime.selectedLocalSearchBudget()==48,"Mobile setting available");
+        NeuralRuntime.beginMatch();
+        check(NeuralRuntime.localSearchSummary().requested==48&&NeuralRuntime.localSearchBudget()==0,"Budget frozen, awaiting real rules eligibility");
+        selected[0]=16;
+        check(NeuralRuntime.localSearchSummary().requested==48,"Changing preference cannot change loaded match");
+        NeuralRuntime.beginMatch();
+        check(NeuralRuntime.localSearchSummary().requested==16,"New game adopts selected mode");
+        selected[0]=999;
+        NeuralRuntime.beginMatch();check(NeuralRuntime.localSearchSummary().requested==0,"Invalid saved preference falls back off");
+        selected[0]=48;NeuralRuntime.session=new NeuralRuntime.Session(null,null,new int[]{1,2},1);
+        NeuralRuntime.beginMatch();check(NeuralRuntime.localSearchBudget()==0&&NeuralRuntime.localSearchSummary().requested==0,"PPO unaffected by handset settings");
+        NeuralRuntime.session=null;NeuralRuntime.configureLocalSearch(null,null);
+        System.out.println("MOBILE MCTS: opt-in / frozen setting / invalid preference / PPO isolation PASS");
+    }
+    public static void main(String[] args){rules();splits();tree();models();distillation();mobilePreference();}
 }

@@ -183,7 +183,7 @@ public final class AiNeural extends AiStrategic {
         NeuralLegalActions.Options o=NeuralLegalActions.enumerate(gameController,fraction,false,false);
         // Watchdog only: does not choose a replacement action or run strategic AI.
         int limit=(int)Math.min(4096,Math.max(64,4L*o.land+2*Math.max(0,o.cash)/10+32));
-        int searchBudget=session!=null&&session.searchAllowed(fraction)?session.searchBudget():0;
+        int searchBudget=session==null?NeuralRuntime.localSearchBudget():session.searchAllowed(fraction)?session.searchBudget():0;
         boolean searchEnabled=searchBudget>0&&SearchBoard.supported(gameController);
         long searchDeadline=searchEnabled?System.nanoTime()+NeuralSearch.turnBudgetNanos(searchBudget):0;
         int searchProbes=0;
@@ -200,9 +200,10 @@ public final class AiNeural extends AiStrategic {
                     &&System.nanoTime()-searchDeadline<0){
                 long begin=System.nanoTime();searchProbes++;
                 NeuralSearch.Result result=NeuralSearch.choose(gameController,o,x,acting,action,searchBudget,searchDeadline);
-                session.searchResult(result,System.nanoTime()-begin);
+                if(session!=null)session.searchResult(result,System.nanoTime()-begin);
+                else NeuralRuntime.localSearchResult(result);
                 action=result.action;type=action.type;
-                if(session.collectingSearch(fraction)&&result.teachable()){
+                if(session!=null&&session.collectingSearch(fraction)&&result.teachable()){
                     searchRows=new ArrayList<>();
                     searchRows.add(new HumanExperience.Decision(x,o.mask,type,null));
                     if(type!=NeuralLegalActions.END)target(o.byType[type],x,null,null,action,searchRows);

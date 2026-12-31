@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
 import android.widget.Toast;
+import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.backends.android.AndroidApplication;
 import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration;
 import yio.tro.antiyoy.PlatformType;
@@ -25,13 +26,17 @@ public final class AndroidLauncher extends AndroidApplication {
             ()->runOnUiThread(this::resetModel));
         sync=new MobileSync(this,customModel);
         NeuralRuntime.configureConnection(()->runOnUiThread(sync::dialog),sync::match);
+        NeuralRuntime.configureLocalSearch(
+            ()->Gdx.app.getPreferences("skirmish").getInteger(NeuralRuntime.LOCAL_SEARCH_PREF,0),
+            text->runOnUiThread(()->notifyUser(text)));
+
         yio.tro.antiyoy.gameplay.HumanExperience.configureCommitListener(sync::trigger);
         AndroidApplicationConfiguration configuration = new AndroidApplicationConfiguration();
         configuration.useImmersiveMode = true;
         YioGdxGame.platformType = PlatformType.android;
         initialize(new YioGdxGame(), configuration);
     }
-    @Override public void onDestroy(){if(sync!=null)sync.close();super.onDestroy();}
+    @Override public void onDestroy(){if(sync!=null)sync.close();NeuralRuntime.configureLocalSearch(null,null);super.onDestroy();}
     private void selectModel(){
         Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);intent.setType("*/*");

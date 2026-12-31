@@ -3,6 +3,9 @@ package yio.tro.antiyoy.menu.scenes;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Preferences;
 import yio.tro.antiyoy.gameplay.MapGenerator;
+import yio.tro.antiyoy.gameplay.NeuralSearch;
+import yio.tro.antiyoy.gameplay.SearchBoard;
+import yio.tro.antiyoy.ai.neural.NeuralRuntime;
 import yio.tro.antiyoy.gameplay.TerrainSettings;
 import yio.tro.antiyoy.stuff.ModLabels;
 import yio.tro.antiyoy.menu.*;
@@ -77,7 +80,17 @@ public class SceneMoreSkirmishOptions extends AbstractScene{
                 Gdx.app.getPreferences("skirmish").putInteger("ai_style",aiStyleSlider.getValueIndex()).flush();
                 create();
             }
-        });
+        }).setTouchOffset(0);
+        if(NeuralRuntime.canLocalSearch()){
+            ButtonYio mcts=buttonFactory.getButton(generateRectangle(.50,.90,.45,.07),73312,"MCTS");
+            mcts.setTextLine("MCTS: "+searchModeLabel(NeuralRuntime.selectedLocalSearchBudget()));
+            menuControllerYio.getButtonRenderer().renderButton(mcts);
+            mcts.setAnimation(Animation.up);mcts.setTouchOffset(0);
+            mcts.setReaction(new Reaction(){@Override public void perform(ButtonYio b){
+                Gdx.app.getPreferences("skirmish").putInteger("ai_style",aiStyleSlider.getValueIndex()).flush();
+                createMctsPage();
+            }});
+        }
         ButtonYio panel=buttonFactory.getButton(generateRectangle(.05,.52,.9,.29),73307," ");
         panel.setTouchable(false);panel.setAnimation(Animation.fixed_up);
         if(aiStyleSlider==null){
@@ -115,6 +128,56 @@ public class SceneMoreSkirmishOptions extends AbstractScene{
             reset.setAnimation(Animation.up);
             reset.setReaction(new Reaction(){@Override public void perform(ButtonYio b){yio.tro.antiyoy.ai.neural.NeuralRuntime.requestReset();}});
         }
+        menuControllerYio.endMenuCreation();
+    }
+
+    private static String searchModeLabel(int budget){
+        if(budget==NeuralSearch.FAST)return ModLabels.get("Fast","Быстро");
+        if(budget==NeuralSearch.DEEP)return ModLabels.get("Deep","Глубоко");
+        return ModLabels.get("Off","Выкл.");
+    }
+
+    private ButtonYio searchPanel(int id,double y,double h,String... lines){
+        ButtonYio button=buttonFactory.getButton(generateRectangle(.05,y,.90,h),id," ");
+        button.cleatText();
+        for(String line:lines)button.addTextLine(line);
+        menuControllerYio.getButtonRenderer().renderButton(button);
+        button.setAnimation(Animation.up);button.setTouchable(false);
+        return button;
+    }
+
+    private void createMctsPage(){
+        menuControllerYio.beginMenuCreation();
+        menuControllerYio.spawnBackButton(73313,new Reaction(){@Override public void perform(ButtonYio b){createAiPage();}}).setTouchOffset(0);
+        searchPanel(73314,.78,.08,ModLabels.get("Search (MCTS)","Просчёт ходов (MCTS)"));
+        int selected=NeuralRuntime.selectedLocalSearchBudget();
+        int[] budgets={0,NeuralSearch.FAST,NeuralSearch.DEEP};
+        String[] labels={ModLabels.get("Off — normal neural AI","Выкл. — обычная сеть"),
+            ModLabels.get("Fast — 16 simulations","Быстро — 16 симуляций"),
+            ModLabels.get("Deep — 48 simulations","Глубоко — 48 симуляций")};
+        for(int i=0;i<budgets.length;i++){
+            final int mode=budgets[i];
+            ButtonYio button=buttonFactory.getButton(generateRectangle(.05,.68-i*.105,.90,.085),73315+i,labels[i]);
+            button.setTextLine((selected==mode?"[+] ":"")+labels[i]);
+            menuControllerYio.getButtonRenderer().renderButton(button);
+            button.setAnimation(Animation.up);button.setTouchOffset(0);
+            button.setReaction(new Reaction(){@Override public void perform(ButtonYio b){
+                Gdx.app.getPreferences("skirmish").putInteger(NeuralRuntime.LOCAL_SEARCH_PREF,mode).flush();
+                createMctsPage();
+            }});
+        }
+        searchPanel(73318,.24,.21,
+            ModLabels.get("Select Neural AI difficulty","Выбери сложность «Нейросеть»"),
+            ModLabels.get("Classic rules without fog/diplomacy","Обычные правила, без тумана/дипломатии"),
+            ModLabels.get("Up to "+SearchBoard.MAX_CELLS+" map cells","До "+SearchBoard.MAX_CELLS+" клеток карты"),
+            ModLabels.get("Applies when loading a game","Применится при загрузке партии"));
+        NeuralRuntime.LocalSearchSummary last=NeuralRuntime.localSearchSummary();
+        String status=last.status.equals("active")?"MCTS "+last.active:last.status.equals("unsupported")?ModLabels.get("Unsupported map/rules","Правила/карта не поддерживаются"):
+            last.status.equals("no_model")?ModLabels.get("No neural model","Нет модели"):
+            last.status.equals("non_neural")?ModLabels.get("Different difficulty","Другая сложность"):ModLabels.get("Not used","Не использовался");
+        searchPanel(73319,.06,.15,ModLabels.get("Last game: ","Последняя партия: ")+status,
+            ModLabels.get("Searches / changed moves: ","Просчётов / замен ходов: ")+last.calls+" / "+last.changed,
+            ModLabels.get("Fallbacks / errors: ","Возврат к сети / ошибки: ")+last.fallbacks+" / "+last.errors);
         menuControllerYio.endMenuCreation();
     }
 

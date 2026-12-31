@@ -888,6 +888,7 @@ public class GameController {
         fieldManager.onEndCreation();
         yio.tro.antiyoy.ai.neural.NeuralRuntime.beginMatch();
         aiFactory.createAiList(GameRules.difficulty);
+        yio.tro.antiyoy.ai.neural.NeuralRuntime.localMatchCreated(this);
         selectionManager.deselectAll();
         replayManager.onEndCreation();
         namingManager.onEndCreation();

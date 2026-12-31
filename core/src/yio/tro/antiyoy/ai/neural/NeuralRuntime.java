@@ -1,6 +1,13 @@
 package yio.tro.antiyoy.ai.neural;
 
 import com.badlogic.gdx.Gdx;
+import yio.tro.antiyoy.ai.Difficulty;
+import yio.tro.antiyoy.ai.master.AiNeural;
+import yio.tro.antiyoy.gameplay.GameController;
+import yio.tro.antiyoy.gameplay.NeuralSearch;
+import yio.tro.antiyoy.gameplay.SearchBoard;
+import yio.tro.antiyoy.gameplay.rules.GameRules;
+import yio.tro.antiyoy.stuff.ModLabels;
 import java.io.*;
 import java.util.*;
 
@@ -21,10 +28,72 @@ public final class NeuralRuntime {
     public static boolean canConnect(){return connectAction!=null;}
     public static void requestConnect(){if(connectAction!=null)connectAction.run();}
     public static void requestRefresh(){refreshRequested=true;}
+
+    public static final String LOCAL_SEARCH_PREF="neural_search_budget";
+    private static java.util.function.IntSupplier localSearchPreference;
+    private static java.util.function.Consumer<String> localSearchNotice;
+    private static int localRequestedBudget,localActiveBudget;
+    private static long localCalls,localChanged,localFallbacks,localErrors,localSimulations;
+    private static String localStatus="none";
+
+    /** Installed by Android only. Does not create a training session or recorder. */
+    public static void configureLocalSearch(java.util.function.IntSupplier preference,java.util.function.Consumer<String> notice){
+        localSearchPreference=preference;localSearchNotice=notice;
+        localRequestedBudget=localActiveBudget=0;
+        localCalls=localChanged=localFallbacks=localErrors=localSimulations=0;localStatus="none";
+    }
+    public static boolean canLocalSearch(){return localSearchPreference!=null;}
+    public static int normalizedSearchBudget(int budget){return NeuralSearch.validBudget(budget)?budget:0;}
+    public static int selectedLocalSearchBudget(){
+        if(localSearchPreference==null)return 0;
+        try{return normalizedSearchBudget(localSearchPreference.getAsInt());}
+        catch(RuntimeException invalid){return 0;}
+    }
+    /** Cached until loading a new/restored game. Desktop sessions always take precedence. */
+    public static int localSearchBudget(){return session==null?localActiveBudget:0;}
+    private static void beginLocalSearch(){
+        localRequestedBudget=session==null?selectedLocalSearchBudget():0;
+        localActiveBudget=0;localCalls=localChanged=localFallbacks=localErrors=localSimulations=0;
+        localStatus=localRequestedBudget==0?"off":"pending";
+    }
+    public static void localMatchCreated(GameController gc){
+        if(!canLocalSearch()||session!=null||localRequestedBudget==0)return;
+        if(GameRules.replayMode||GameRules.tutorialMode||GameRules.difficulty!=Difficulty.NEURAL){
+            localStatus="non_neural";return;
+        }
+        boolean neural=false;
+        for(yio.tro.antiyoy.ai.AbstractAi ai:gc.getAiList())if(ai instanceof AiNeural){neural=true;break;}
+        if(!neural){localStatus="no_model";notifyLocalSearch(ModLabels.get("MCTS unavailable: neural model missing","MCTS: нейросеть недоступна"));return;}
+        if(!SearchBoard.supported(gc)){
+            localStatus="unsupported";
+            notifyLocalSearch(ModLabels.get("MCTS unavailable: rules or map size. Normal AI instead.","MCTS недоступен: правила или размер. Обычная нейросеть."));
+            return;
+        }
+        localActiveBudget=localRequestedBudget;localStatus="active";
+        notifyLocalSearch("MCTS "+localActiveBudget+" · "+ModLabels.get("enabled","включён"));
+    }
+    private static void notifyLocalSearch(String text){if(localSearchNotice!=null)localSearchNotice.accept(text);}
+    public static void localSearchResult(NeuralSearch.Result result){
+        if(localSearchBudget()==0)return;
+        localCalls++;localSimulations+=result.simulations;
+        if(result.changed)localChanged++;if(result.fallback)localFallbacks++;if(result.error)localErrors++;
+    }
+    public static final class LocalSearchSummary{
+        public final int requested,active;
+        public final long calls,changed,fallbacks,errors,simulations;
+        public final String status;
+        private LocalSearchSummary(){
+            requested=localRequestedBudget;active=localActiveBudget;calls=localCalls;changed=localChanged;
+            fallbacks=localFallbacks;errors=localErrors;simulations=localSimulations;status=localStatus;
+        }
+    }
+    public static LocalSearchSummary localSearchSummary(){return new LocalSearchSummary();}
+
     public static synchronized String importedHash(){return importedHash;}
     // Called at the beginning of a NEW match, never in the middle of a match.
     public static synchronized void beginMatch(){
         if(refreshRequested){refreshRequested=false;tried=false;packaged=null;source=SOURCE_UNAVAILABLE;importedHash=null;}
+        if(canLocalSearch())beginLocalSearch();
     }
     public static void phoneMatchStarted(yio.tro.antiyoy.gameplay.GameController gc){if(phoneStart!=null)phoneStart.accept(gc);}
     public static String sha256(byte[] b)throws java.security.NoSuchAlgorithmException{
