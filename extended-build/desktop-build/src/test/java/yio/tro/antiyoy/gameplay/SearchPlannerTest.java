@@ -122,5 +122,19 @@ public final class SearchPlannerTest {
         }
         System.out.println("AYN4 / AYN5 REAL INFERENCE SEARCH, IMMUTABLE MODEL WEIGHTS PASS");
     }
-    public static void main(String[] args){rules();splits();tree();models();}
+    static void distillation(){
+        check(new NeuralSearch.Result(null,16,16,2,1,4,true,false,false,2,3,.04).teachable(),"Verified root improvement");
+        check(!new NeuralSearch.Result(null,16,16,2,1,4,true,false,false,1,3,.04).teachable(),"Baseline not revisited");
+        check(!new NeuralSearch.Result(null,16,16,2,1,4,true,false,false,2,3,-.03).teachable(),"Inferior move");
+        check(!new NeuralSearch.Result(null,16,16,2,0,4,true,false,false,2,3,.04).teachable(),"No opponent response");
+        check(!new NeuralSearch.Result(null,16,16,2,1,4,true,true,false,2,3,.04).teachable(),"Fallback label");
+        NeuralRuntime.Session train=new NeuralRuntime.Session(null,null,new int[]{1,2},1);
+        try{train.enableSearchTeacher(48);throw new AssertionError("MCTS teacher mixed with PPO");}catch(IllegalArgumentException expected){}
+        NeuralRuntime.Session eval=new NeuralRuntime.Session(null,null,new int[]{4,5},1);
+        eval.enableSearchTeacher(48);
+        check(eval.searchAllowed(0)&&!eval.searchAllowed(1),"Only teacher uses MCTS");
+        check(!eval.learning(0)&&!eval.learning(1),"Teacher never records PPO");
+        System.out.println("MCTS DISTILL: confident root improvement and isolated immutable teacher seat PASS");
+    }
+    public static void main(String[] args){rules();splits();tree();models();distillation();}
 }

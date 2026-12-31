@@ -193,6 +193,7 @@ public final class AiNeural extends AiStrategic {
             int type=session==null?NeuralPolicy.greedy(model.forward(x,o.mask,.7),o.mask):session.decide(fraction,x,o.mask,-1);
             selected++;neuralDecisions++;
             NeuralLegalActions.Action action=type==NeuralLegalActions.END?o.byType[type].get(0):target(o.byType[type],x,session,model);
+            List<HumanExperience.Decision> searchRows=null;
             // Search sees an immutable copy and can only return one of these exact
             // live legal actions. Training seats never enter this path.
             if(searchEnabled&&Integer.bitCount(o.mask)>1&&searchProbes<NeuralSearch.turnProbeLimit(searchBudget)
@@ -201,12 +202,18 @@ public final class AiNeural extends AiStrategic {
                 NeuralSearch.Result result=NeuralSearch.choose(gameController,o,x,acting,action,searchBudget,searchDeadline);
                 session.searchResult(result,System.nanoTime()-begin);
                 action=result.action;type=action.type;
+                if(session.collectingSearch(fraction)&&result.teachable()){
+                    searchRows=new ArrayList<>();
+                    searchRows.add(new HumanExperience.Decision(x,o.mask,type,null));
+                    if(type!=NeuralLegalActions.END)target(o.byType[type],x,null,null,action,searchRows);
+                }
             }
-            if(type==NeuralLegalActions.END){neuralEndedTurns++;lastNeuralAction="end";if(session!=null)session.endDecisions++;return;}
+            if(type==NeuralLegalActions.END){if(searchRows!=null)session.addSearchExamples(fraction,searchRows);neuralEndedTurns++;lastNeuralAction="end";if(session!=null)session.endDecisions++;return;}
             lastNeuralAction=action.description();
             if(!NeuralLegalActions.execute(gameController,fraction,action)){
                 neuralInvalid++;if(session!=null){session.invalidActions++;throw new AssertionError("Invalid learned action "+lastNeuralAction);}return;
             }
+            if(searchRows!=null)session.addSearchExamples(fraction,searchRows);
             neuralExecuted++;
             if(type>=1&&type<=4){recruitsBuilt++;neuralPurchases++;}
             else if(type==5){farmsBuilt++;neuralPurchases++;}

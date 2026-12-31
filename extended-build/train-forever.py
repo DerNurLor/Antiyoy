@@ -498,11 +498,12 @@ def train(args):
             if target.stem!=sha:raise ValueError("Stored rival filename/checksum mismatch")
             if all(e["sha256"]!=sha for e in rivals):rivals.append(dict(path=str(target.relative_to(root)),sha256=sha))
         settings=profiles.preset(args.profile) if args.profile else profiles.load(root)
-        for key in ("games","rounds","validation","test","teacher_games","rules","diplomacy","fog","opponents","auto_experiments"):
+        for key in ("games","rounds","validation","test","teacher_games","rules","diplomacy","fog","opponents","auto_experiments","search_distill"):
             value=getattr(args,key)
             if value is not None:settings[key]=value
         if args.large_maps:settings["maps"]=sorted(set(settings["maps"]+[9,16]))
         if settings["opponents"]=="autonomous" and args.backend=="java":raise ValueError("Autonomous evolution requires --backend cuda, cpu or auto")
+        if settings["search_distill"] and args.backend=="java":raise ValueError("MCTS distillation requires --backend cuda, cpu or auto")
         profiles.save(root,settings)
         for tool in (args.gradle, "java"):
             if not shutil.which(tool):
@@ -523,7 +524,7 @@ def train(args):
             base_profile=settings
             suite=benchmark.suite_id(args.benchmark_games,args.benchmark_rounds)
             autonomous=settings["opponents"]=="autonomous"
-            if autonomous and args.backend=="java":raise ValueError("Autonomous evolution requires a PyTorch backend")
+            if (autonomous or settings["search_distill"]) and args.backend=="java":raise ValueError("Autonomous evolution and MCTS distillation require a PyTorch backend")
             use_league=args.league or autonomous
             experiment=not use_league and settings["auto_experiments"] and (state["completed_cycles"]+1)%4==0
             focus=None
@@ -633,6 +634,7 @@ def main():
     parser.add_argument("--opponents",choices=("mixed","self-play","grandmaster"))
     parser.add_argument("--benchmark-games",type=int,default=48,help="fixed benchmark matches per actor (even; separate suite if changed)")
     parser.add_argument("--benchmark-rounds",type=int,default=120,help="fixed historical benchmark round limit")
+    parser.add_argument("--search-distill",action=argparse.BooleanOptionalAction,default=None,help="learn from independently verified MCTS decisions")
     parser.add_argument("--auto-experiments",action=argparse.BooleanOptionalAction,default=None,help="isolated reward tuning every fourth cycle")
     parser.add_argument("--large-maps", action="store_true", help="include occasional HUGE/GRAND training maps")
     parser.add_argument("--backend",choices=("java","auto","cuda","cpu"),default="java",help="legacy Java or parallel PyTorch (auto selects CUDA if available)")

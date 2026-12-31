@@ -433,15 +433,27 @@ def improve(optimizer,root,rollouts,seed,interrupt=lambda:None,*,rows=None,rotat
         elif result.get("training_games"):
             result["status"]="no_validation_examples"
         return result
+    return improve_samples(optimizer,rollouts,rng,train,test,result,interrupt)
+
+
+def improve_samples(optimizer,rollouts,rng,train,test,result,interrupt=lambda:None,*,approve=None):
+    """Shared supervised trust-region update; source data never enters PPO.
+    approve may run an independent real-game gate while rollback is still armed.
+    """
+    import math
+    import torch
+    from torch.nn import functional as F
     anchors=ppo_anchors(rollouts,rng)
     if any(len(a)<8 for a in anchors):
         return dict(result,status="not_enough_ppo_anchors")
+    kinds=[k for k in range(2) if len(train[k])>=8 and len(test[k])>=8]
+    if not kinds:return dict(result,status="not_enough_heldout_examples")
     model=optimizer.model
     def tensors(a,kind):
         t=torch.as_tensor(a,device=optimizer.device)
         return t[:,:INPUTS],t[:,INPUTS].long(),t[:,INPUTS+1].long(),t[:,INPUTS+2:].reshape(-1,CANDIDATES,FEATURES) if kind else None
     data=[tensors(a,k) for k,a in enumerate(train)]
-    hold=[tensors(a,k) for k,a in enumerate(test)]
+    hold=[tensors(test[k],k) for k in kinds]
     ref=[tensors(a,k) for k,a in enumerate(anchors)]
     def forward(d):
         x,m,y,c=d
@@ -466,19 +478,19 @@ def improve(optimizer,root,rollouts,seed,interrupt=lambda:None,*,rows=None,rotat
     saved={k:v.detach().cpu().clone() for k,v in model.state_dict().items()}
     # No Adam moment reset, no extra large optimizer state in VRAM.
     step=torch.optim.SGD(model.parameters(),lr=.008)
-    result.update(samples=sum(len(a) for a in train),heldout_samples=sum(len(a) for a in test),heldout_nll_before=before,status="rejected")
+    result.update(samples=sum(len(train[k]) for k in kinds),heldout_samples=sum(len(test[k]) for k in kinds),trained_heads=kinds,heldout_nll_before=before,status="rejected")
     try:
         for i in range(8):
             interrupt()
             step.zero_grad(set_to_none=True)
-            kind=i%2;d=data[kind];idx=rng.choice(len(d[0]),min(96,len(d[0])),replace=False)
+            kind=kinds[i%len(kinds)];d=data[kind];idx=rng.choice(len(d[0]),min(96,len(d[0])),replace=False)
             idx=torch.as_tensor(idx,device=optimizer.device)
             batch=tuple(t[idx] if t is not None else None for t in d)
             ce=F.nll_loss(forward(batch)[0],batch[2])
             p,v=anchor0[kind];q,w=forward(ref[kind])
             regularization=(p.exp()*(p-q)).sum(-1).mean()+.1*F.smooth_l1_loss(w,v)
             loss=ce+2*regularization
-            if not torch.isfinite(loss):raise ValueError("Nonfinite human objective")
+            if not torch.isfinite(loss):raise ValueError("Nonfinite supervised objective")
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(),.75,error_if_nonfinite=True)
             step.step()
@@ -513,6 +525,10 @@ def improve(optimizer,root,rollouts,seed,interrupt=lambda:None,*,rows=None,rotat
             if not reasons:
                 # A stop requested while evaluating the candidate still rolls
                 # back to the exact original model before setting the commit flag.
+                interrupt()
+                if approve is not None and not approve(result):
+                    result.update(status="duel_rejected",rejection_reasons=["independent_duel"])
+                    return result
                 interrupt()
                 result.update(accepted=True,status="accepted",applied_scale=scale)
                 break

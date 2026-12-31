@@ -97,7 +97,7 @@ def integration(root,seed):
          "--seed-model",str(seed),"--profile","autonomous","--backend","cpu","--workers","2","--worker-heap","512m",
          "--minibatch","128","--epochs","1","--games","16","--rounds","12","--validation","8","--test","8",
          "--benchmark-games","8","--benchmark-rounds","12","--nice","0","--shortlist","2","--league-games","4"]
-    subprocess.run(cmd,check=True,timeout=420)
+    subprocess.run(cmd,check=True,timeout=720)
     d=l.load(root,SUITE)
     assert d["cycles"]==0 and d["autonomous"]["cycles"]==2
     assert set(d["autonomous"]["branches"])=={"auto-1","auto-2"}
@@ -110,6 +110,9 @@ def integration(root,seed):
         assert r["training_opponents"]=={"-1":16}
         assert sum(r["league_rollout_opponents"].values())==8
         assert r["human_learning"]["status"]=="autonomous_disabled"
+        assert r["search_learning"]["teacher_games"]==8 and r["search_learning"]["search_calls"]>0
+        assert r["performance"]["search_teacher_games"]==8
+        assert r["search_learning"]["search_errors"]==0
         assert r["invalid_actions"]==0 and r["ppo_samples"]>0
         assert r["training_matchups"]["missing"]==0
         assert r["training_matchups"]["curriculum"]["autonomous_self"]["contested_games"]==0

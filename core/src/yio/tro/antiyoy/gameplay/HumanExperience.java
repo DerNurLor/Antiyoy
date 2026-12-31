@@ -34,6 +34,17 @@ public final class HumanExperience {
         public Decision(float[] x,int mask,int action,float[][] candidates){
             this.x=x;this.mask=mask;this.action=action;this.candidates=candidates;
         }
+        public boolean spatial(){return candidates!=null;}
+        /** Same exact legal-label wire format, also used by isolated self-search data. */
+        public byte[] encode()throws IOException{
+            int inputs=NeuralPolicy.INPUTS,width=NeuralPolicy.POINTER_WIDTH,features=NeuralPolicy.CANDIDATE_FEATURES;
+            if(x.length!=inputs||action<0||action>=(spatial()?width:NeuralPolicy.ACTIONS)||(mask&(1<<action))==0)throw new IOException("Invalid legal action");
+            ByteBuffer b=ByteBuffer.allocate(4*(inputs+2+(spatial()?width*features:0))).order(ByteOrder.LITTLE_ENDIAN);
+            for(float v:x)b.putFloat(v);
+            b.putFloat(mask);b.putFloat(action);
+            if(spatial())for(int i=0;i<width;i++)for(int j=0;j<features;j++)b.putFloat(i<candidates.length?candidates[i][j]:0);
+            return b.array();
+        }
     }
     public static final class Pending {
         final HumanExperience owner;final List<Decision> decisions;final int type;

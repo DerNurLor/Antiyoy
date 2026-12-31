@@ -163,7 +163,7 @@ def training_diagnostics(root, active):
         for x in validation[-128:]:
             m=x.get("metrics",{})
             vrows.append(dict(ppo_games=x.get("ppo_games"),sha256=x.get("sha256"),matches=m.get("matches"),wins=m.get("wins_by_territory"),quality=m.get("model_mean_quality"),survivors=m.get("model_survivors"),seats=m.get("model_seats")))
-        out.append(dict(run=name,ppo=ppo[-600:],validation=vrows,scenario_source=source,scenarios=compact,training_matchups=matchups))
+        out.append(dict(run=name,ppo=ppo[-600:],validation=vrows,scenario_source=source,scenarios=compact,training_matchups=matchups,search_learning=read("neural-training-report.json").get("search_learning") or read("progress.json").get("search_learning")))
     return out
 
 

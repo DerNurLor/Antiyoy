@@ -17,9 +17,17 @@ public final class NeuralSearch {
         public final NeuralLegalActions.Action action;
         public final int nodes,simulations,opponentNodes,replyNodes,depth;
         public final boolean changed,fallback,error;
+        public final int baselineVisits,selectedVisits;
+        public final double gain;
         Result(NeuralLegalActions.Action action,int nodes,int simulations,int opponentNodes,int replyNodes,int depth,boolean changed,boolean fallback,boolean error){
+            this(action,nodes,simulations,opponentNodes,replyNodes,depth,changed,fallback,error,0,0,0);
+        }
+        Result(NeuralLegalActions.Action action,int nodes,int simulations,int opponentNodes,int replyNodes,int depth,boolean changed,boolean fallback,boolean error,int baselineVisits,int selectedVisits,double gain){
+            this.baselineVisits=baselineVisits;this.selectedVisits=selectedVisits;this.gain=gain;
             this.action=action;this.nodes=nodes;this.simulations=simulations;this.opponentNodes=opponentNodes;this.replyNodes=replyNodes;this.depth=depth;this.changed=changed;this.fallback=fallback;this.error=error;
         }
+        /** Both actions must have been examined; never learn from a fallback or a mere prior. */
+        public boolean teachable(){return changed&&!fallback&&!error&&baselineVisits>=2&&selectedVisits>=2&&replyNodes>0&&Double.isFinite(gain)&&gain>=.025;}
     }
 
     /** Package-visible test seam: real inference and deterministic test policies use the same search. */
@@ -51,7 +59,7 @@ public final class NeuralSearch {
     static final class Tree {
         final Policy policy;final int rootFaction,maxNodes;final long deadline;
         final float[] rootObservation;
-        int nodes,simulations,opponentNodes,replyNodes,depth;
+        int nodes,simulations,opponentNodes,replyNodes,depth,baselineVisits,selectedVisits; double gain;
         Tree(Policy policy,int rootFaction,int maxNodes,long deadline,float[] rootObservation){
             this.policy=policy;this.rootFaction=rootFaction;this.maxNodes=maxNodes;this.deadline=deadline;this.rootObservation=rootObservation;
         }
@@ -224,6 +232,7 @@ public final class NeuralSearch {
             if(visited<2||base==null||base.visits==0||best==null)return null;
             // A one-probe alternative is not enough to displace the ordinary action.
             if(best!=base&&(best.visits<2||best.mean()<base.mean()-.05))return base;
+            baselineVisits=base.visits;selectedVisits=best.visits;gain=best.mean()-base.mean();
             return best;
         }
     }
@@ -263,6 +272,6 @@ public final class NeuralSearch {
     private static volatile boolean reportedFailure;
     private static Result finish(NeuralLegalActions.Action action,Tree t,boolean changed,boolean fallback){return finish(action,t,changed,fallback,false);}
     private static Result finish(NeuralLegalActions.Action action,Tree t,boolean changed,boolean fallback,boolean error){
-        return new Result(action,t==null?0:t.nodes,t==null?0:t.simulations,t==null?0:t.opponentNodes,t==null?0:t.replyNodes,t==null?0:t.depth,changed,fallback,error);
+        return new Result(action,t==null?0:t.nodes,t==null?0:t.simulations,t==null?0:t.opponentNodes,t==null?0:t.replyNodes,t==null?0:t.depth,changed,fallback,error,t==null?0:t.baselineVisits,t==null?0:t.selectedVisits,t==null?0:t.gain);
     }
 }

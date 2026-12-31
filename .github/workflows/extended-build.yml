@@ -187,6 +187,7 @@ jobs:
         if: always()
         run: |
           "$RUNNER_TEMP/torch-env/bin/python" extended-build/tests/test_human_replay.py --torch
+          "$RUNNER_TEMP/torch-env/bin/python" extended-build/tests/test_search_distill.py
           xvfb-run -a gradle --no-daemon --project-dir extended-build/desktop-build "-PantiyoyRoot=$GITHUB_WORKSPACE" run --args=human-replay
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'

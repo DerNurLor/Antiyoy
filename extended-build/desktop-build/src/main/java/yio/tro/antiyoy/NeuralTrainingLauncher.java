@@ -354,10 +354,12 @@ public final class NeuralTrainingLauncher {
             if(seedOverride==0)seed=evaluating?(stage==2?663100:stage==6?1902300:1302300)+k/2*7919:(stage==0?100300:200700)+k*7919+trainingSeedOffset;
             else seed=(int)((evaluating?(stage==2?500000000L:stage==6?1500000000L:1000000000L):100000000L)+trainingSeedOffset+(long)(evaluating?k/2:k)*7919L);
             if(fixed)seed=stage==10?1700000000+trainingSeedOffset+k/2*7919:1800000000+k/2*7919;
+            if(stage>=11)seed= (stage==11?1400000000:1600000000)+trainingSeedOffset+k/2*7919;
             if(seed<0)seed=Math.floorMod(seed,1000000000)+100000000;
             int configIndex=evaluating?k/2:k;
             int size=fixed?(new int[]{1,2,4})[configIndex%3]:settings.maps[configIndex%settings.maps.length];
-            int n=stage==10?2:fixed?(new int[]{2,4,6})[(configIndex/3+configIndex)%3]:stage==6?2:settings.factions[(configIndex/settings.maps.length+configIndex)%settings.factions.length];
+            if(stage>=11)size=configIndex%2==0?1:2;
+            int n=stage>=10?2:fixed?(new int[]{2,4,6})[(configIndex/3+configIndex)%3]:stage==6?2:settings.factions[(configIndex/settings.maps.length+configIndex)%settings.factions.length];
             // Dedicated opening scenarios only during mixed PPO. Never alter the held-out
             // or historical seed/seat schedule, or override the user-selected map set.
             boolean autonomous=stage==1&&settings.opponents.equals("autonomous");
@@ -391,10 +393,11 @@ public final class NeuralTrainingLauncher {
                     else if(k%4==2)seats[f]=1;
                     else seats[f]=(f+k/4)%3==0?0:1;
                 }
-            }else for(int f=0;f<n;f++)seats[f]=(f+k)%2==0?4:(stage==6||stage==10)?5:0;
+            }else for(int f=0;f<n;f++)seats[f]=(f+k)%2==0?4:(stage==6||stage>=10)?5:0;
             NeuralPolicy actor=workerMode?jobActor:stage==9?archivedPolicies.get(archiveAt):stage==3||stage==6||stage==7?selectedModel:stage==4?initial:stage==5||stage==8?(reference!=null?reference:imitation):model;
             if(workerMode)actor=jobActor;
             NeuralRuntime.session=new NeuralRuntime.Session(actor,workerMode?jobFrozen:stage==6?reference:frozen,seats,seed^0x6A50^(k%2),settings.reward,settings.eventWeights);
+            if(stage==11)NeuralRuntime.session.enableSearchTeacher(NeuralSearch.DEEP);
             if(workerMode&&stage<2){
                 try{spool=new RolloutWriter();NeuralRuntime.session.recorder=spool::append;}
                 catch(IOException e){throw new RuntimeException("Cannot create streaming rollout",e);}
@@ -418,7 +421,7 @@ public final class NeuralTrainingLauncher {
             }
             NeuralRuntime.session.events.start();
             liveSeed=seed;liveSize=size;
-            rounds=turns=loops=0;startTurn=gameController.turn;cap=fixed?benchmarkRounds:roundLimit>0?roundLimit:size==LevelSize.BIG?38:48;match=true;
+            rounds=turns=loops=0;startTurn=gameController.turn;cap=stage==11?24:stage==12?32:fixed?benchmarkRounds:roundLimit>0?roundLimit:size==LevelSize.BIG?38:48;match=true;
         }
         // A lightweight progress signal is independent of browser observation.
         // The coordinator never mistakes an old screenshot for a stalled engine.
@@ -615,7 +618,7 @@ public final class NeuralTrainingLauncher {
                 if(!id.matches("[0-9]+"))throw new IOException("Invalid job id");
                 if(id.equals(jobId))return false;
                 int phase=job.getInt("stage"),k=job.getInt("index");
-                if(phase<0||phase>10||k<0)throw new IOException("Invalid worker task");
+                if(phase<0||phase>12||k<0)throw new IOException("Invalid worker task");
                 String actorId=job.getString("actor_id"),frozenId=job.getString("frozen_id");
                 jobActor=readCachedActor(job.getString("actor"),actorId);
                 jobFrozen=readCachedActor(job.getString("frozen"),frozenId);
@@ -673,7 +676,21 @@ public final class NeuralTrainingLauncher {
         private void workerResult(double[] score,double[] terminal,int winner,boolean realFinish,long choices,String outcome){
             long[] events=new long[TrainingEvents.KINDS.length];int samples=0;String raw="null";
             NeuralRuntime.Session ses=NeuralRuntime.session;
+            String search="null";
             try{
+                if(stage==11){
+                    int teacher=seats[0]==4?0:1,opponent=1-teacher;
+                    double margin=AiNeural.measure(gameController,teacher).share()-AiNeural.measure(gameController,opponent).share();
+                    boolean qualified=winner==teacher&&(realFinish||margin>=.10)&&ses.searchErrors==0&&ses.safetyStops==0;
+                    int[] counts=new int[2];
+                    try(OutputStream family=new BufferedOutputStream(new FileOutputStream(new File(out,jobId+"-search-family.bin")));
+                        OutputStream spatial=new BufferedOutputStream(new FileOutputStream(new File(out,jobId+"-search-spatial.bin")))){
+                        if(qualified)for(HumanExperience.Decision row:ses.searchExamples()){
+                            (row.spatial()?spatial:family).write(row.encode());counts[row.spatial()?1:0]++;
+                        }
+                    }
+                    search=String.format(Locale.ROOT,"{\"qualified\":%b,\"actual_win\":%b,\"margin\":%.8f,\"calls\":%d,\"changed\":%d,\"errors\":%d,\"family\":%d,\"spatial\":%d}",qualified,winner==teacher&&realFinish,margin,ses.searchCalls,ses.searchChanged,ses.searchErrors,counts[0],counts[1]);
+                }
                 if(stage<2){
                     List<NeuralPolicy.Step> steps=ses.finish(score,terminal);
                     samples=steps.size();if(spool==null)throw new IOException("Missing rollout writer");spool.finish(steps);spool=null;
@@ -684,7 +701,7 @@ public final class NeuralTrainingLauncher {
                     ",\"turns\":"+turns+",\"decisions\":"+choices+",\"spatial_decisions\":"+ses.spatialDecisions+
                     ",\"executed_actions\":"+ses.executedActions+",\"invalid_actions\":"+ses.invalidActions+
                     ",\"neural_end_turns\":"+ses.endDecisions+",\"safety_stops\":"+ses.safetyStops+
-                    ",\"events\":"+eventJson(events)+",\"rollout_outcome\":"+outcome+",\"metrics\":"+raw+"}");
+                    ",\"events\":"+eventJson(events)+",\"rollout_outcome\":"+outcome+",\"metrics\":"+raw+",\"search_teacher\":"+search+"}");
             }catch(IOException e){throw new RuntimeException("Cannot export real rollout",e);}
         }
         private void finish(){

@@ -37,7 +37,7 @@ WEIGHTS = {
 }
 def preset(name="balanced"):
     return dict(name=name, rules="classic", diplomacy=False, fog=False, maps=[1,2,4], factions=[2,4,6],
-                opponents="autonomous" if name=="autonomous" else "mixed", auto_experiments=False, teacher_games=0 if name=="autonomous" else 8, games=192, rounds=96, validation=24, test=48,
+                opponents="autonomous" if name=="autonomous" else "mixed", auto_experiments=False, search_distill=name=="autonomous", teacher_games=0 if name=="autonomous" else 8, games=192, rounds=96, validation=24, test=48,
                 reward=dict(zip(REWARDS, WEIGHTS[name])),events=event_preset(name))
 
 def validate(p):
@@ -48,6 +48,7 @@ def validate(p):
     # Old saved profiles keep all their customized values and gain event defaults.
     if "events" not in p:p["events"]=event_preset(p.get("name","balanced"))
     if "auto_experiments" not in p:p["auto_experiments"]=False
+    if "search_distill" not in p:p["search_distill"]=p.get("opponents")=="autonomous"
     require(set(p)==set(preset()),"fields")
     require(p["name"] in (*WEIGHTS,"custom"),"name")
     require(p["rules"] in ("classic","extended","mixed"),"rules")
@@ -55,6 +56,7 @@ def validate(p):
     require(not p["diplomacy"],"Fully learned policy: diplomacy must be disabled")
     require(p["opponents"] in ("mixed","self-play","grandmaster","autonomous"),"opponents")
     require(type(p["auto_experiments"]) is bool,"auto_experiments")
+    require(type(p["search_distill"]) is bool,"search_distill")
     for key, allowed in (("maps",[1,2,4,9,16,36,64]),("factions",list(range(2,7)))):
         v=p[key]
         require(isinstance(v,list) and bool(v) and all(type(x) is int and x in allowed for x in v),key)

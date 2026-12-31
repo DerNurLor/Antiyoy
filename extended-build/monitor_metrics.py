@@ -17,6 +17,8 @@ class CycleMetrics:
     def result(self,stage,samples=0):
         if stage==0:self.counts['warmup_games']+=1
         elif stage==1:self.counts['ppo_games']+=1
+        elif stage==11:self.counts['search_teacher_games']+=1
+        elif stage==12:self.counts['search_duel_games']+=1
         else:self.counts['evaluation_games']+=1
         if stage<2:self.counts['collected_samples']+=samples
 
@@ -35,7 +37,7 @@ class CycleMetrics:
             collected_games_per_hour=rate(games,rollout,3600),recent_rollout_games_per_hour=rate(games-g,delta,3600),
             recent_rollout_samples_per_second=rate(samples-s,delta),rollout_window_seconds=round(delta,1),
             effective_games_per_hour=rate(self.counts['ppo_games'],elapsed,3600),
-            eval_completed=self.counts['evaluation_games'])
+            eval_completed=self.counts['evaluation_games'],search_teacher_games=self.counts['search_teacher_games'],search_duel_games=self.counts['search_duel_games'])
 
 
 def system_memory():

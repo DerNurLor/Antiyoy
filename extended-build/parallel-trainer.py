@@ -22,6 +22,7 @@ import model_format as formats
 import resource_plan as resources
 import native_bootstrap
 import human_replay
+import search_distill
 import checkpoint_commit
 import fixed_evaluation
 from rollout_stats import RolloutStats
@@ -162,7 +163,7 @@ class Worker:
         if self.job:
             # Nothing has accepted this job yet. Replay exactly the original seed,
             # stage, actor/frozen hashes and policy version, with the same index.
-            for head in ("family","spatial"):
+            for head in ("family","spatial","search-family","search-spatial"):
                 (self.path/(self.job["id"]+"-"+head+".bin")).unlink(missing_ok=True)
         for name in ("request.json","result.json","result.json.tmp","worker-progress.json.tmp","live.json.tmp"):
             (self.path/name).unlink(missing_ok=True)
@@ -202,6 +203,7 @@ class Worker:
         result["index"]=job["index"];result["worker"]=self.index;result["policy_version"]=job["policy_version"]
         result["eval_group"]=job.get("eval_group")
         result["paths"]=[(self.path/(job["id"]+"-"+head+".bin"),i) for i,head in enumerate(("family","spatial"))] if job["stage"]<2 else []
+        if job["stage"]==11:result["search_paths"]=[self.path/(job["id"]+"-search-"+head+".bin") for head in ("family","spatial")]
         self.attempt=0;self.progress_info=None
         return result
 
@@ -275,6 +277,7 @@ class Coordinator:
         offset=self.config.get("human_ppo_offset",0)
         self.human_ppo_offset=offset if type(offset) is int and offset>=0 else 0
         self.human_history=[]
+        self.search_learning=dict(status="pending" if self.settings["search_distill"] else "disabled",accepted=False,samples=0)
         self.rollout_target=0;self.rollout_collected=0;self.rollout_bytes=0;self.rollout_packets=[];self.optimized_samples=0
         self.inference=None
         self.architecture=self.config.get("architecture") or formats.details(self.last_model)
@@ -491,7 +494,7 @@ class Coordinator:
              fixed_evaluation_cache=dict(enabled=self.fixed_cache is not None,fresh=self.fixed_fresh,reused=self.fixed_reused),worker_stall_seconds=self.args.worker_stall_seconds,worker_restarts=self.retired_restarts+sum(w.restarts for w in self.workers),
              tf32=self.args.tf32 and self.device=="cuda",gpu=gpu,minibatch=self.args.minibatch,epochs=self.args.epochs,amp=self.args.amp and self.device=="cuda",
              loss=self.last_loss,inference=self.inference.stats() if self.inference else {"mode":"local"},architecture=self.architecture,kl=opt.last_kl if opt else None,clip_fraction=opt.last_clip if opt else None,ppo_epochs=opt.last_epochs if opt else 0,optimizer_restored=self.optimizer_restored,policy_version=self.policy_version,prefetch_pending=len(self.prefetch_indices),
-             prefetch_used=self.prefetch_used,prefetch_replayed=self.prefetch_replayed,human_learning=self.human_learning,
+             prefetch_used=self.prefetch_used,prefetch_replayed=self.prefetch_replayed,human_learning=self.human_learning,search_learning=self.search_learning,
              entropy=opt.last_entropy if opt else None,critic_mae=opt.last_critic_mae if opt else None,
              critic_explained_variance=opt.last_explained_variance if opt else None,worker_states=worker_states,performance=perf))
     def pause_if_needed(self):
@@ -590,7 +593,7 @@ class Coordinator:
 
     def progress(self):
         checkpoint_commit.publish(self.run,self.optimizer,dict(teacher_games=self.warmup,ppo_games=self.games,teacher_samples=0,
-                 ppo_samples=self.total_samples,optimized_samples=self.optimized_samples,rollout_packets=len(self.rollout_packets),seed=self.config["seed"],backend=self.device,policy_version=self.policy_version,human_learning=self.human_learning,human_replay_schedule=self.human_schedule,training_scenarios=dict(self.training_scenarios),training_opponents=dict(self.training_opponents),training_curriculum=dict(self.training_curriculum),training_matchups=self.training_matchups.snapshot()),save)
+                 ppo_samples=self.total_samples,optimized_samples=self.optimized_samples,rollout_packets=len(self.rollout_packets),seed=self.config["seed"],backend=self.device,policy_version=self.policy_version,human_learning=self.human_learning,search_learning=self.search_learning,human_replay_schedule=self.human_schedule,training_scenarios=dict(self.training_scenarios),training_opponents=dict(self.training_opponents),training_curriculum=dict(self.training_curriculum),training_matchups=self.training_matchups.snapshot()),save)
         self.last_model=self.run/"progress-policy.bin"
 
     def matches(self,stage,indices,actor,frozen,frozen_by_index=None,next_indices=(),next_mapping=None):
@@ -636,10 +639,11 @@ class Coordinator:
                 self.rollout_collected=len(results)
                 self.rollout_bytes+=sum(path.stat().st_size for path,_ in result["paths"])
             else:
-                self.completed_evals+=1;self.eval_collected+=1
+                if stage<11:self.completed_evals+=1
+                self.eval_collected+=1
                 # Preserve even an interrupted validation, without treating partial
                 # results as eligible for selection or promotion.
-                save(self.run/"evaluation-current.json",dict(stage=stage,ppo_games=self.games,sha256=model_ids[actor],
+                if stage<11:save(self.run/"evaluation-current.json",dict(stage=stage,ppo_games=self.games,sha256=model_ids[actor],
                      target=len(indices),collected=len(results),complete=len(results)==len(indices),
                      metrics=merge_metrics([r["metrics"] for r in results]),scenarios=scenario_metrics(results)))
         while jobs or previous or any(w.job is not None and w.job["index"] in current for w in self.workers):
@@ -746,6 +750,37 @@ class Coordinator:
         # corresponding PPO packet is published.
         print("HUMAN REPLAY",json.dumps(self.human_learning),flush=True)
 
+    def update_search_distill(self,data,start,actual):
+        # Post-PPO immutable policy versus itself. No search action is a PPO sample.
+        original=self.run/"search-teacher-policy.bin"
+        candidate=self.run/"search-distilled-proposal.bin"
+        self.search_learning=dict(status="collecting",accepted=False,samples=0,after_ppo_games=start+actual)
+        base_sha=self.optimizer.model.export(original)
+        results=[]
+        try:
+            self.telemetry(True)
+            results=self.matches(11,range(search_distill.TEACHER_GAMES),original,original)
+            self.search_learning.update(status="optimizing")
+            self.set_phase("optimization");self.telemetry(True)
+            def approve(info):
+                self.optimizer.model.export(candidate)
+                self.search_learning=dict(info,status="checking_duel",accepted=False,after_ppo_games=start+actual)
+                self.telemetry(True)
+                duels=self.matches(12,range(search_distill.DUEL_GAMES),candidate,original)
+                info["duel"]=search_distill.duel_accept(duels)
+                return info["duel"]["accepted"]
+            self.search_learning=search_distill.improve(self.optimizer,data,results,
+                self.config["seed"]+start,self.pause_if_needed,approve)
+            self.search_learning["after_ppo_games"]=start+actual
+            self.search_learning["base_sha256"]=base_sha
+            self.search_learning["result_sha256"]=self.digest(candidate) if self.search_learning["accepted"] else base_sha
+            print("SEARCH DISTILL",json.dumps(self.search_learning),flush=True)
+        finally:
+            for result in results:
+                for path in result["search_paths"]:path.unlink(missing_ok=True)
+            original.unlink(missing_ok=True);candidate.unlink(missing_ok=True)
+            self.set_phase("optimization")
+
     def update(self,stage,start,count):
         from torch_policy import Rollouts
         tune=stage==1 and bool(self.tune_levels) and count>=self.max_workers
@@ -784,29 +819,35 @@ class Coordinator:
             samples=self.optimizer.train(data,self.pause_if_needed)
             if stage==1 and not self.autonomous and self.settings["rules"]=="classic" and not self.settings["fog"] and not self.settings["diplomacy"]:
                 self.update_human_replay(data,start,actual)
+            if stage==0:self.warmup+=actual
+            else:self.games+=actual
+            self.samples+=samples;self.total_samples+=samples;self.last_loss=self.optimizer.last_loss
+            self.optimized_samples+=self.optimizer.last_optimized if samples else 0
+            self.rollout_packets.append(dict(stage=stage,start=start,planned=count,games=actual,samples=samples,
+                                             optimized=self.optimizer.last_optimized if samples else 0,mib=round(self.rollout_bytes/1048576,2)))
+            self.optimization_samples=self.optimizer.last_optimized;self.optimization_steps=self.optimizer.last_steps;self.optimization_target=0
+            self.last_packet_mib=round(self.rollout_bytes/1048576,1);self.rollout_bytes=0
+            self.policy_version+=1
+            self.progress()
+            save(self.run/"human-learning.json",{"rows":self.human_history})
+            self.learning_metrics.append(dict(ppo_games=self.games,teacher_games=self.warmup,policy_version=self.policy_version,
+                 model_sha256=self.digest(self.last_model),entropy=self.optimizer.last_entropy,critic_mae=self.optimizer.last_critic_mae,
+                 critic_explained_variance=self.optimizer.last_explained_variance,kl=self.optimizer.last_kl,clip_fraction=self.optimizer.last_clip,
+                 samples=samples,lagged_matches=sum(r["policy_version"]<self.policy_version-1 for r in results)))
+            save(self.run/"ppo-metrics.json",{"rows":self.learning_metrics})
+            # Commit completed PPO before starting potentially slow search matches.
+            # If interrupted, the last real PPO packet is already recoverable.
+            if stage==1 and self.games==self.settings["games"] and self.settings["search_distill"]:
+                self.update_search_distill(data,start,actual)
+                if self.search_learning["accepted"]:self.policy_version+=1
+                self.progress()
+            # The self-play opponent remains frozen within the entire packet.
+            # With the historical 4-game configuration, retain the 8-game cadence.
+            if stage==1 and (self.args.rollout_games>=8 or self.games//8!=start//8):shutil.copyfile(self.last_model,self.frozen)
+            self.telemetry(True)
+            print(f"PARALLEL PPO games={self.games} warmup={self.warmup} packet={actual}/{count} samples={self.samples} loss={self.last_loss}",flush=True)
         finally:
             data.close()
-        if stage==0:self.warmup+=actual
-        else:self.games+=actual
-        self.samples+=samples;self.total_samples+=samples;self.last_loss=self.optimizer.last_loss
-        self.optimized_samples+=self.optimizer.last_optimized if samples else 0
-        self.rollout_packets.append(dict(stage=stage,start=start,planned=count,games=actual,samples=samples,
-                                         optimized=self.optimizer.last_optimized if samples else 0,mib=round(self.rollout_bytes/1048576,2)))
-        self.optimization_samples=self.optimizer.last_optimized;self.optimization_steps=self.optimizer.last_steps;self.optimization_target=0
-        self.last_packet_mib=round(self.rollout_bytes/1048576,1);self.rollout_bytes=0
-        self.policy_version+=1
-        self.progress()
-        save(self.run/"human-learning.json",{"rows":self.human_history})
-        self.learning_metrics.append(dict(ppo_games=self.games,teacher_games=self.warmup,policy_version=self.policy_version,
-             model_sha256=self.digest(self.last_model),entropy=self.optimizer.last_entropy,critic_mae=self.optimizer.last_critic_mae,
-             critic_explained_variance=self.optimizer.last_explained_variance,kl=self.optimizer.last_kl,clip_fraction=self.optimizer.last_clip,
-             samples=samples,lagged_matches=sum(r["policy_version"]<self.policy_version-1 for r in results)))
-        save(self.run/"ppo-metrics.json",{"rows":self.learning_metrics})
-        # The self-play opponent remains frozen within the entire packet.
-        # With the historical 4-game configuration, retain the 8-game cadence.
-        if stage==1 and (self.args.rollout_games>=8 or self.games//8!=start//8):shutil.copyfile(self.last_model,self.frozen)
-        self.telemetry(True)
-        print(f"PARALLEL PPO games={self.games} warmup={self.warmup} packet={actual}/{count} samples={self.samples} loss={self.last_loss}",flush=True)
 
     def evaluation_cost(self,stage,index):
         # Same map and seat schedule as NeuralTrainingLauncher.createMatch.
@@ -1040,6 +1081,7 @@ class Coordinator:
                 fixed_cache_enabled=self.fixed_cache is not None,fixed_reused_matches=self.fixed_reused,fixed_fresh_matches=self.fixed_fresh),
             seed_override=self.config["seed"],round_limit=self.settings["rounds"],large_maps=self.config["large_maps"])
         report["human_learning"]=self.human_learning
+        report["search_learning"]=dict(self.search_learning,selected_for_evaluation=bool(self.search_learning.get("accepted") and self.digest(selected)==self.search_learning.get("result_sha256")))
         report["human_replay_schedule"]=self.human_schedule
         report["inference"]=self.inference.stats() if self.inference else {"mode":"local"}
         report.update(resource_control=self.resource_status(),worker_restarts=self.retired_restarts+sum(w.restarts for w in self.workers),training_scenarios=dict(self.training_scenarios),training_opponents=dict(self.training_opponents),training_curriculum=dict(self.training_curriculum),training_matchups=self.training_matchups.snapshot(),ppo_metrics=self.learning_metrics,prefetch_used=self.prefetch_used,prefetch_replayed=self.prefetch_replayed,rollout_packets=self.rollout_packets,optimized_samples=self.optimized_samples,resource_mode=self.args.resource_mode,tf32=self.args.tf32 and self.device=="cuda",performance=self.metrics.snapshot(),minibatch=self.args.minibatch,epochs=self.args.epochs,rollout_games=self.args.rollout_games)

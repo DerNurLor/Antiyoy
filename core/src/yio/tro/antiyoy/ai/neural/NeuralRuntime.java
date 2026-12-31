@@ -75,6 +75,18 @@ public final class NeuralRuntime {
         public final Random rnd;
         public long decisions,spatialDecisions,executedActions,invalidActions,endDecisions,safetyStops;
         private int searchBudget;
+        private boolean searchTeacher;
+        private final List<yio.tro.antiyoy.gameplay.HumanExperience.Decision> searchExamples=new ArrayList<>();
+        public void enableSearchTeacher(int budget){
+            for(int seat:seats)if(seat!=4&&seat!=5)throw new IllegalArgumentException("Search teacher requires immutable duel seats");
+            enableSearch(budget);searchTeacher=true;
+        }
+        public boolean collectingSearch(int f){return searchTeacher&&seats[f]==4&&searchExamples.size()<128;}
+        public void addSearchExamples(int f,List<yio.tro.antiyoy.gameplay.HumanExperience.Decision> rows){
+            if(collectingSearch(f)&&rows.size()+searchExamples.size()<=128)searchExamples.addAll(rows);
+        }
+        public List<yio.tro.antiyoy.gameplay.HumanExperience.Decision> searchExamples(){return Collections.unmodifiableList(searchExamples);}
+
         public long searchCalls,searchNodes,searchSimulations,searchOpponentNodes,searchReplyNodes,searchChanged,searchFallbacks,searchErrors,searchNanos;
         public int searchMaxDepth;
         /** Only immutable evaluation seats may use search. PPO samples must remain on-policy. */
@@ -84,7 +96,7 @@ public final class NeuralRuntime {
             searchBudget=budget;
         }
         public int searchBudget(){return searchBudget;}
-        public boolean searchAllowed(int f){return searchBudget>0&&(seats[f]==4||seats[f]==5);}
+        public boolean searchAllowed(int f){return searchBudget>0&&(seats[f]==4||!searchTeacher&&seats[f]==5);}
         public void searchResult(yio.tro.antiyoy.gameplay.NeuralSearch.Result r,long nanos){
             searchCalls++;searchNodes+=r.nodes;searchSimulations+=r.simulations;searchOpponentNodes+=r.opponentNodes;searchReplyNodes+=r.replyNodes;searchMaxDepth=Math.max(searchMaxDepth,r.depth);
             if(r.changed)searchChanged++;if(r.fallback)searchFallbacks++;if(r.error)searchErrors++;searchNanos+=Math.max(0,nanos);
