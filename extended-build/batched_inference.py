@@ -27,9 +27,10 @@ class ConnectionContext:
     """
     def __init__(self):
         self.key=None;self.x=None;self.encoded=None;self.countries=None;self.country_state=None
+        self.critic=None;self.pointer=None
     def select(self,key):
         if self.key!=key:
-            self.key=key;self.x=self.encoded=self.countries=self.country_state=None
+            self.key=key;self.x=self.encoded=self.countries=self.country_state=self.critic=self.pointer=None
 
 class Request:
     def __init__(self,key,mask,temp,x,candidates,context=None):
@@ -74,12 +75,31 @@ def encode_cached(model,x,items):
         else:fresh=model.encode(fresh_x)
         for j,i in enumerate(misses):
             contexts[i].x=items[i].x.copy();contexts[i].encoded=fresh[j:j+1]
+            contexts[i].critic=contexts[i].pointer=None
         if len(misses)==len(items):return fresh,hits,country_hits,country_rows
     return join_rows([c.encoded for c in contexts]),hits,country_hits,country_rows
 
 
-def infer_batch(model,items,device):
+def cached_projection(encoded,contexts,field,project,stats):
+    missing=[i for i,c in enumerate(contexts) if getattr(c,field) is None]
+    stats[field+"_hits"]+=len(contexts)-len(missing)
+    if missing:
+        fresh=project(select_rows(encoded,missing))
+        for j,i in enumerate(missing):setattr(contexts[i],field,fresh[j:j+1])
+        if len(missing)==len(contexts):return fresh
+    return join_rows([getattr(c,field) for c in contexts])
+
+def cached_heads(model,encoded,masks,candidates,items,stats):
+    if not isinstance(model,DeepPolicy):return model.heads(encoded,masks,candidates)
+    contexts=[r.context for r in items]
+    value=cached_projection(encoded,contexts,"critic",model.value_head,stats)
+    pointer=cached_projection(encoded,contexts,"pointer",model.pointer_context,stats) if candidates is not None else None
+    return model.policy_head(encoded,masks,candidates,pointer),value
+
+def infer_batch(model,items,device,head_stats=None):
     """Compute one actor group, returning predictions and cache/head statistics."""
+    head_stats={} if head_stats is None else head_stats
+    head_stats.update(critic_hits=0,pointer_hits=0)
     with torch.inference_mode():
         host=np.empty((len(items),INPUTS+2),dtype=np.float32)
         for i,r in enumerate(items):
@@ -99,7 +119,7 @@ def infer_batch(model,items,device):
         if not family or not spatial:
             # Most model-specific batches have one head. Avoid
             # device index tensors, index_select and scatter kernels.
-            logits,value=model.heads(encoded,masks,padded_candidates(spatial) if spatial else None)
+            logits,value=cached_heads(model,encoded,masks,padded_candidates(spatial) if spatial else None,items,head_stats)
             p=(logits/temps).softmax(-1)
             raw=torch.cat((value[:,None],p),dim=1).cpu().numpy()
             if spatial:
@@ -111,7 +131,7 @@ def infer_batch(model,items,device):
             for selection in (family,spatial):
                 idx=torch.tensor(selection,device=device,dtype=torch.long)
                 candidates=padded_candidates(selection) if selection is spatial else None
-                logits,v=model.heads(encoded.index_select(0,idx),masks.index_select(0,idx),candidates)
+                logits,v=cached_heads(model,encoded.index_select(0,idx),masks.index_select(0,idx),candidates,[items[i] for i in selection],head_stats)
                 p=(logits/temps.index_select(0,idx)).softmax(-1)
                 combined[idx,0]=v
                 combined[idx,1:1+p.shape[1]]=p
@@ -137,10 +157,11 @@ class InferenceServer:
         self.path=self.directory.name+"/actor.sock";self.sock=socket.socket(socket.AF_UNIX)
         self.sock.bind(self.path);self.sock.listen(32);self.sock.settimeout(.2)
         self.models=collections.OrderedDict();self.lock=threading.Lock()
-        self.pending=queue.Queue();self.closed=threading.Event();self.clients=set();self.handlers=[]
+        self.pending=queue.Queue();self.closed=threading.Event();self.clients=set();self.handlers=[];self.last_client_change=time.monotonic()
         self.requests=0;self.batches=0;self.max_seen=0
         self.queue_wait=0.;self.service_time=0.;self.mixed_batches=0
         self.context_cache_hits=0;self.country_cache_hits=0;self.country_encoded_rows=0;self.homogeneous_batches=0
+        self.critic_cache_hits=0;self.pointer_context_hits=0;self.client_limited_batches=0
         self.acceptor=threading.Thread(target=self.accept,daemon=True);self.acceptor.start()
         self.runner=threading.Thread(target=self.run,daemon=True);self.runner.start()
     def set_batch_limit(self,max_batch):
@@ -164,7 +185,8 @@ class InferenceServer:
             try:conn,_=self.sock.accept()
             except socket.timeout:continue
             except OSError:break
-            with self.lock:self.clients.add(conn)
+            with self.lock:
+                self.clients.add(conn);self.last_client_change=time.monotonic()
             self.handlers=[t for t in self.handlers if t.is_alive()]
             t=threading.Thread(target=self.client,args=(conn,),daemon=True);self.handlers.append(t);t.start()
     def client(self,conn):
@@ -191,24 +213,36 @@ class InferenceServer:
             try:conn.sendall(RESPONSE.pack(1,*([0.]*20)))
             except OSError:pass
         finally:
-            with self.lock:self.clients.discard(conn)
+            with self.lock:
+                self.clients.discard(conn);self.last_client_change=time.monotonic()
             conn.close()
     def run(self):
         while not self.closed.is_set():
             try:first=self.pending.get(timeout=.1)
             except queue.Empty:continue
-            with self.lock:limit=self.max_batch;delay=self.delay
+            with self.lock:
+                # A connection has at most one outstanding request. No reason
+                # to wait for a tenth request when only five workers exist.
+                # During connection churn let the ordinary batch window
+                # collect newly accepted clients before using the stable cap.
+                stable=time.monotonic()-self.last_client_change>=1.
+                limit=min(self.max_batch,max(1,len(self.clients))) if stable else self.max_batch
+                delay=self.delay
+                client_limited=limit<self.max_batch
             batch=[first];deadline=time.monotonic()+delay
             while len(batch)<limit:
                 try:batch.append(self.pending.get(timeout=max(0,deadline-time.monotonic())))
                 except queue.Empty:break
+            if client_limited and len(batch)==limit:self.client_limited_batches+=1
             groups=collections.defaultdict(list)
             for r in batch:groups[r.key].append(r)
             for key,items in groups.items():
                 began=time.monotonic()
                 try:
                     with self.lock:model=self.models[key]
-                    output,hits,country_hits,country_rows,mixed=infer_batch(model,items,self.device)
+                    head_stats={}
+                    output,hits,country_hits,country_rows,mixed=infer_batch(model,items,self.device,head_stats)
+                    self.critic_cache_hits+=head_stats["critic_hits"];self.pointer_context_hits+=head_stats["pointer_hits"]
                     for i,r in enumerate(items):r.result=output[i].tolist()
                     self.context_cache_hits+=hits;self.country_cache_hits+=country_hits;self.country_encoded_rows+=country_rows
                     self.homogeneous_batches+=not mixed
@@ -222,6 +256,7 @@ class InferenceServer:
                     for r in items:r.done.set()
     def stats(self):
         return dict(requests=self.requests,batches=self.batches,peak_batch=self.max_seen,mean_batch=self.requests/max(1,self.batches),
+                    critic_cache_hits=self.critic_cache_hits,pointer_context_hits=self.pointer_context_hits,client_limited_batches=self.client_limited_batches,
                     mixed_batches=self.mixed_batches,homogeneous_batches=self.homogeneous_batches,context_cache_hits=self.context_cache_hits,country_cache_hits=self.country_cache_hits,country_encoded_rows=self.country_encoded_rows,mean_wait_ms=1000*self.queue_wait/max(1,self.requests),
                     mean_compute_ms=1000*self.service_time/max(1,self.batches),batch_limit=self.max_batch,wait_limit_ms=self.delay*1000)
     def close(self):

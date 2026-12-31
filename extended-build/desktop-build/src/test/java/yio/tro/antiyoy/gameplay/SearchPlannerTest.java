@@ -175,5 +175,45 @@ public final class SearchPlannerTest {
         if(!session.finish(new double[5],new double[5]).isEmpty())
             throw new AssertionError("Fake PPO samples from forced choices");
     }
-    public static void main(String[] args){rules();splits();tree();models();distillation();mobilePreference();forcedDecisions();}
+    private static void streamingRecorder(){
+        NeuralPolicy actor=new NeuralPolicy(11);
+        actor.attachInference((x,mask,c,t)->{
+            NeuralPolicy.Output o=new NeuralPolicy.Output();
+            for(int a=0;a<NeuralPolicy.ACTIONS;a++)if((mask&(1<<a))!=0)o.probabilities[a]=1f/Integer.bitCount(mask);
+            o.value=.25f;return o;
+        });
+        NeuralRuntime.Session normal=new NeuralRuntime.Session(actor,actor,new int[]{1,1},77);
+        NeuralRuntime.Session streamed=new NeuralRuntime.Session(actor,actor,new int[]{1,1},77);
+        float[] x=new float[NeuralPolicy.INPUTS];x[5]=.25f;
+        float[][] candidates=new float[3][NeuralPolicy.CANDIDATE_FEATURES];candidates[1][12]=.75f;
+        int[] writes={0};
+        streamed.setStreamingRecorder(step->{
+            if(step.x!=x||step.candidates!=null&&step.candidates!=candidates)throw new AssertionError("Unexpected observation clone");
+            if(step.x[5]!=.25f||step.candidates!=null&&step.candidates[1][12]!=.75f)throw new AssertionError("Streaming input changed");
+            step.releaseObservation(writes[0]++);
+        });
+        for(NeuralRuntime.Session session:new NeuralRuntime.Session[]{normal,streamed}){
+            for(int f=0;f<2;f++)for(int i=0;i<5;i++){
+                session.beginAction(f);session.decide(f,x,7,-1);session.decideSpatial(f,x,candidates);session.actionComplete(f);
+            }
+        }
+        List<NeuralPolicy.Step> a=normal.finish(new double[2],new double[]{1,-1});
+        List<NeuralPolicy.Step> b=streamed.finish(new double[2],new double[]{1,-1});
+        if(a.size()!=20||b.size()!=20||writes[0]!=20)throw new AssertionError("Streaming samples lost");
+        for(int i=0;i<a.size();i++){
+            NeuralPolicy.Step l=a.get(i),r=b.get(i);
+            if(l.x==x||l.candidates!=null&&l.candidates==candidates||r.x!=null||r.candidates!=null)
+                throw new AssertionError("Step ownership broken");
+            if(l.action!=r.action||l.mask!=r.mask||l.oldProbability!=r.oldProbability||l.value!=r.value
+                ||l.advantage!=r.advantage||l.target!=r.target||l.reward!=r.reward||l.turn!=r.turn||l.group!=r.group)
+                throw new AssertionError("Streamed PPO target changed");
+        }
+        if(normal.rnd.nextLong()!=streamed.rnd.nextLong())throw new AssertionError("Streamed RNG changed");
+        NeuralRuntime.Session invalid=new NeuralRuntime.Session(actor,actor,new int[]{1,1},77);
+        invalid.setStreamingRecorder(step->{});
+        try{invalid.decide(0,x,7,-1);throw new AssertionError("Unreleased observation accepted");}
+        catch(IllegalStateException expected){}
+        System.out.println("STREAMED OBSERVATIONS: NO CLONES, EXACT PPO TARGETS, RNG AND FAIL-CLOSED RECORDER PASS");
+    }
+    public static void main(String[] args){rules();splits();tree();models();distillation();mobilePreference();forcedDecisions();streamingRecorder();}
 }

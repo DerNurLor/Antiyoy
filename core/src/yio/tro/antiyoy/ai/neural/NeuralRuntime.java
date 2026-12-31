@@ -139,8 +139,21 @@ public final class NeuralRuntime {
         private final boolean[] started;
         private final int[] boundary,turnNumber,actionGroup;
         public interface Recorder {void record(NeuralPolicy.Step step);}
-        public Recorder recorder;
-        private void record(int f,NeuralPolicy.Step step){if(recorder!=null)recorder.record(step);paths[f].add(step);}
+        private Recorder recorder;
+        /** Callback must synchronously serialize and release the borrowed arrays
+         * before returning. No mutable observation may escape to a PPO path. */
+        public void setStreamingRecorder(Recorder recorder){
+            if(recorder==null||this.recorder!=null)throw new IllegalArgumentException("Invalid streaming recorder");
+            for(ArrayList<NeuralPolicy.Step> path:paths)if(!path.isEmpty())throw new IllegalStateException("Recorder must be installed before decisions");
+            this.recorder=recorder;
+        }
+        private void record(int f,NeuralPolicy.Step step){
+            if(recorder!=null){
+                recorder.record(step);
+                if(step.x!=null||step.candidates!=null||step.rolloutOffset<0)throw new IllegalStateException("Streaming recorder failed to release observation");
+            }
+            paths[f].add(step);
+        }
         public final Random rnd;
         public long decisions,spatialDecisions,forcedDecisions,executedActions,invalidActions,endDecisions,safetyStops;
         private int searchBudget;
@@ -214,7 +227,7 @@ public final class NeuralRuntime {
             NeuralPolicy.Output o=p.forward(x,mask,temperature);
             int action=taught?teacherAction:evaluation?NeuralPolicy.greedy(o,mask):NeuralPolicy.sample(o,mask,rnd);
             if(records(f)&&Integer.bitCount(mask)>1){
-                NeuralPolicy.Step step=new NeuralPolicy.Step(x,mask,action,o);
+                NeuralPolicy.Step step=new NeuralPolicy.Step(x,mask,action,o,null,recorder==null);
                 step.turn=turnNumber[f];step.group=actionGroup[f];step.teacherAction=teacherAction;
                 record(f,step);
             }
@@ -233,7 +246,7 @@ public final class NeuralRuntime {
             NeuralPolicy.Output o=p.forwardSpatial(x,candidates,evaluation?.7:1);
             int action=evaluation?NeuralPolicy.greedy(o,mask):NeuralPolicy.sample(o,mask,rnd);
             if(records(f)&&candidates.length>1){
-                NeuralPolicy.Step step=new NeuralPolicy.Step(x,mask,action,o,candidates);
+                NeuralPolicy.Step step=new NeuralPolicy.Step(x,mask,action,o,candidates,recorder==null);
                 step.turn=turnNumber[f];step.group=actionGroup[f];record(f,step);
             }
             spatialDecisions++;decisions++;return action;

@@ -651,7 +651,10 @@ function renderWorkers(d){
  }
  for(const el of $('workerGrid').querySelectorAll('[data-worker-cpu]')){
   const w=states.find(x=>x.id===Number(el.dataset.workerCpu));
-  el.textContent=d.parallel_fresh&&Number.isFinite(w?.cpu_percent_core)?'CPU '+num(w.cpu_percent_core)+'%':'';el.title='100% = один логический процессор';
+  el.textContent=d.parallel_fresh&&Number.isFinite(w?.cpu_percent_core)?'CPU '+num(w.cpu_percent_core)+'%':'';
+  if(d.parallel_fresh&&w?.progress?.remote_inference===true)el.textContent+=(el.textContent?' · ':'')+'веса на GPU/сервере';
+  else if(d.parallel_fresh&&Number.isFinite(w?.progress?.actor_weight_bytes))el.textContent+=(el.textContent?' · ':'')+'веса '+num(Math.round(w.progress.actor_weight_bytes/1048576))+' МиБ';
+  el.title='100% = один логический процессор; память весов не включает сам игровой движок';
  }
  const job=d.selected_job??states.find(w=>w.id===d.selected_worker)?.job;
  set('workerInfo',n?(select.value==='auto'?'Авто: ':'')+'процесс '+num((d.selected_worker??0)+1)+' · '+(job?(stages[job.stage]||'Партия')+' '+num(job.index+1):'ожидает задачу'):'Игровой движок');
@@ -774,7 +777,7 @@ function renderParallel(d){
  set('parallelPacket',p.rollout_target?'Пакет '+num(p.rollout_collected)+' / '+num(p.rollout_target)+' · проверенных обновлений '+num(p.rollout_packets):'');
  set('parallelDisk',p.rollout_target?'Данные завершённых игр пакета: '+num(p.rollout_mib)+' / '+num(p.rollout_max_mib)+' МиБ'+(p.last_packet_mib!=null?' · предыдущий пакет '+num(p.last_packet_mib)+' МиБ':''):'');
  set('parallelOptimized',p.optimized_samples!=null?'Обработано PPO с повторными эпохами: '+num(p.optimized_samples):'');
- set('parallelBatch',inf.batch_limit?'Пиковый batch '+num(inf.peak_batch)+' / '+num(inf.batch_limit)+' · очередь '+Number(inf.mean_wait_ms||0).toFixed(2)+' мс · вычисление пакета '+Number(inf.mean_compute_ms||0).toFixed(2)+' мс · смешанных '+num(inf.mixed_batches)+(inf.context_cache_hits!=null?' · контекст из кэша '+num(inf.context_cache_hits)+' · повторно использовано признаков стран '+num(inf.country_cache_hits):'')+(p.forced_decisions!=null?' · без inference '+num(p.forced_decisions)+' вынужденных решений':''):'');
+ set('parallelBatch',inf.batch_limit?'Пиковый batch '+num(inf.peak_batch)+' / '+num(inf.batch_limit)+' · очередь '+Number(inf.mean_wait_ms||0).toFixed(2)+' мс · вычисление пакета '+Number(inf.mean_compute_ms||0).toFixed(2)+' мс · смешанных '+num(inf.mixed_batches)+(inf.context_cache_hits!=null?' · контекст из кэша '+num(inf.context_cache_hits)+' · повторно использовано признаков стран '+num(inf.country_cache_hits)+(inf.critic_cache_hits!=null?' · критик из кэша '+num(inf.critic_cache_hits)+' · контекст целей '+num(inf.pointer_context_hits):''):'')+(p.forced_decisions!=null?' · без inference '+num(p.forced_decisions)+' вынужденных решений':''):'');
  let cur=0,total=0,label='—';
  if(p.phase==='rollout'){cur=p.rollout_collected;total=p.rollout_target;label='Сбор пакета: '+num(cur)+' / '+num(total)}
  else if(p.optimization_target>0){cur=p.optimization_samples;total=p.optimization_target;label='PPO: '+num(cur)+' / '+num(total)+' примеров (верхняя граница; возможна остановка по KL) · шагов '+num(p.optimization_steps)+' · '+num(p.optimization_samples_per_second)+' примеров/с'}

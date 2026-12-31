@@ -161,19 +161,25 @@ class DeepPolicy(nn.Module):
         h=torch.tanh(l[4](h)+h);return torch.tanh(l[5](h))
     def encode(self,x):
         return self.encode_local(x[:,:64],self.encode_countries(x[:,64:]))
-    def heads(self,h,mask,candidates=None):
+    def value_head(self,h):
+        return self.layers[9](torch.tanh(self.layers[8](h))).squeeze(-1).float()
+    def pointer_context(self,h):
+        return torch.tanh(self.layers[12](h))
+    def policy_head(self,h,mask,candidates=None,pointer=None):
         l=self.layers
-        value=l[9](torch.tanh(l[8](h))).squeeze(-1).float()
         if candidates is None:
             logits=l[7](torch.tanh(l[6](h))).float()
         else:
             c=torch.tanh(l[10](candidates));c=torch.tanh(l[11](c)+c)
             valid=(mask[:,None] & (1 << torch.arange(c.shape[1],device=h.device)))!=0
             peers=self.attention(c,c,valid)
-            context=torch.tanh(l[12](h))[:,None,:].expand(-1,c.shape[1],-1)
+            context=(self.pointer_context(h) if pointer is None else pointer)[:,None,:].expand(-1,c.shape[1],-1)
             logits=l[14](torch.tanh(l[13](torch.cat((c,peers,context),-1)))).squeeze(-1).float()
         allowed=(mask[:,None] & (1 << torch.arange(logits.shape[1],device=h.device)))!=0
-        return logits.masked_fill(~allowed,-1e9),value
+        return logits.masked_fill(~allowed,-1e9)
+    def heads(self,h,mask,candidates=None):
+        value=self.value_head(h)
+        return self.policy_head(h,mask,candidates),value
     def forward(self,x,mask,candidates=None):return self.heads(self.encode(x),mask,candidates)
 
 def new_policy(width):
@@ -266,12 +272,15 @@ class Rollouts:
                 if not len(selection):
                     continue
                 batch = np.empty((len(selection), SIZES[kind]), dtype=np.float32)
-                group_ids=np.searchsorted(self.ends[kind],selection,side="right")
-                for group_id in np.unique(group_ids):
+                # Cumulative file ranges are monotonic: one sort of the
+                # global indices yields the same per-file ascending offsets.
+                # Scatter back into the ORIGINAL randomized minibatch order.
+                positions=np.argsort(selection)
+                sorted_ids=np.searchsorted(self.ends[kind],selection[positions],side="right")
+                boundaries=np.flatnonzero(sorted_ids[1:]!=sorted_ids[:-1])+1
+                for take in np.split(positions,boundaries):
+                    group_id=np.searchsorted(self.ends[kind],selection[take[0]],side="right")
                     lo,_,data=self.groups[kind][group_id]
-                    take=np.flatnonzero(group_ids==group_id)
-                    # Read in increasing file-offset order for better disk locality.
-                    take=take[np.argsort(selection[take])]
                     batch[take]=data[selection[take]-lo]
                 if not np.isfinite(batch).all():
                     raise ValueError("Nonfinite rollout input")

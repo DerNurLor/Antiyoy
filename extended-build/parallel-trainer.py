@@ -199,6 +199,8 @@ class Worker:
         if result.get("actor_id")!=self.job["actor_id"] or result.get("frozen_id")!=self.job["frozen_id"] or result.get("policy_version")!=self.job["policy_version"]:
             raise ValueError("Worker policy identity mismatch")
         if result.get("invalid_actions")!=0:raise ValueError("Illegal neural action in rollout")
+        if result.get("remote_inference") is True and result.get("actor_weight_bytes")!=0:
+            raise ValueError("External inference worker retained local weights")
         job=self.job;self.job=None
         result["index"]=job["index"];result["worker"]=self.index;result["policy_version"]=job["policy_version"]
         result["eval_group"]=job.get("eval_group")
@@ -487,7 +489,7 @@ class Coordinator:
             worker_states.append(state)
         cpu.pop("cpu_processes",None)
         save(self.run/"parallel.json",dict(telemetry_version=2,timestamp_ms=int(time.time()*1000),backend=self.device,phase=self.phase,workers=len(self.workers),active_workers=min(self.admission_limit(self.phase=="evaluation"),sum(w.ready and w.retiring_since is None and w.index<self.max_workers for w in self.workers)),target_workers=self.max_workers,memory_limit=self.guard.limit,resource_mode=self.args.resource_mode,autotune=self.tune_rates,busy=sum(w.job is not None for w in self.workers),
-             games=self.games,samples=self.samples,forced_decisions=self.totals["forced_decisions"],warmup_games=self.warmup,evaluation_games=self.completed_evals,rollout_results=self.n_results,
+             games=self.games,samples=self.samples,forced_decisions=self.totals["forced_decisions"],weightless_matches=self.totals["weightless_matches"],warmup_games=self.warmup,evaluation_games=self.completed_evals,rollout_results=self.n_results,
              games_per_hour=round(self.games*3600/elapsed,1),samples_per_second=round(self.samples/elapsed,1),
              available_ram_mib=memory.get('ram_available_mib'),ram_reserve_mib=self.guard.reserve,hardware=dict(memory,**cpu,disk_free_mib=round(disk.free/1048576),memory_pressure=self.pressure),resource_control=self.resource_status(),
              rollout_target=self.rollout_target,rollout_collected=self.rollout_collected,rollout_mib=round(self.rollout_bytes/1048576,1),rollout_max_mib=self.args.rollout_max_mib,last_packet_mib=self.last_packet_mib,rollout_packets=len(self.rollout_packets),optimized_samples=self.optimized_samples,
@@ -632,6 +634,7 @@ class Coordinator:
             for k in ("decisions","spatial_decisions","executed_actions","invalid_actions","neural_end_turns","safety_stops"):
                 self.totals[k]+=result[k]
             self.totals["forced_decisions"]+=result.get("forced_decisions",0)
+            if result.get("remote_inference") is True:self.totals["weightless_matches"]+=1
             if stage<2:
                 self.events.update(result["events"])
                 self.training_scenarios[f'{result.get("map_size",0)}:{result.get("factions",0)}']+=1
@@ -942,6 +945,7 @@ class Coordinator:
                     for k in ("decisions","spatial_decisions","executed_actions","invalid_actions","neural_end_turns","safety_stops"):
                         self.totals[k]+=result[k]
                     self.totals["forced_decisions"]+=result.get("forced_decisions",0)
+                    if result.get("remote_inference") is True:self.totals["weightless_matches"]+=1
                     persist(group)
                 if not pending or not self.can_dispatch(w,evaluation=True):continue
                 if self.available_memory<512 and any(x.job is not None for x in self.workers):continue
@@ -1076,7 +1080,7 @@ class Coordinator:
             peak_parallel_workers=self.peak_workers,optimizer_restored=self.optimizer_restored,training_events=dict(self.events),
             profile_name=self.settings["name"],rules=self.settings["rules"],diplomacy=self.settings["diplomacy"],fog=self.settings["fog"],
             seed=81278123,teacher_games=self.warmup,ppo_games=self.games,teacher_turns=self.totals["teacher_turns"],ppo_turns=self.totals["ppo_turns"],
-            teacher_samples=0,ppo_samples=self.total_samples,all_decisions=self.totals["decisions"],
+            teacher_samples=0,ppo_samples=self.total_samples,all_decisions=self.totals["decisions"],weightless_matches=self.totals["weightless_matches"],
             **{k:self.totals[k] for k in ("spatial_decisions","executed_actions","invalid_actions","neural_end_turns","safety_stops")},
             selected_after_ppo_games=selected_at,selected_distance_from_imitation=distance,validation=validations,
             heldout_trained=heldout,heldout_random=random,heldout_imitation=ref,heldout_reference=ref,head_to_head=duel,

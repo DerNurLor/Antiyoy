@@ -26,11 +26,17 @@ public final class NeuralPolicy {
     /** Optional desktop worker-only inference backend. Android keeps local inference. */
     public interface Inference {Output evaluate(float[] x,int mask,float[][] candidates,double temperature);}
     private transient Inference inference;
-    public void attachInference(Inference backend){inference=backend;}
+    public void attachInference(Inference backend){
+        if(weights==null&&backend==null)throw new IllegalStateException("Remote actor cannot fall back to local weights");
+        inference=backend;
+    }
+    /** The worker's GPU actor holds the only copy of the validated weights. */
+    public boolean hasLocalWeights(){return weights!=null;}
+    private void requireLocalWeights(){if(weights==null)throw new IllegalStateException("Remote actor has no local weights");}
     public boolean isDeep(){return deep!=null;}
     public int width(){return deep==null?HIDDEN:deep.width;}
     public String format(){return deep==null?"AYN4":"AYN5";}
-    public int parameterCount(){return weights.length;}
+    public int parameterCount(){return deep==null?N:deep.count;}
     public static NeuralPolicy randomDeep(long seed,int width){
         DeepLayout d=new DeepLayout(width);float[] w=new float[d.count];Random rnd=new Random(seed);
         for(int k=0;k<d.layers.length;k++){
@@ -155,8 +161,9 @@ public final class NeuralPolicy {
     }
     private NeuralPolicy(float[] w){this(w,null);}
     private NeuralPolicy(float[] w,DeepLayout d){weights=w;deep=d;}
-    public NeuralPolicy copy(){return new NeuralPolicy(weights.clone(),deep);}
+    public NeuralPolicy copy(){requireLocalWeights();return new NeuralPolicy(weights.clone(),deep);}
     public double distance(NeuralPolicy other){
+        requireLocalWeights();other.requireLocalWeights();
         if(weights.length!=other.weights.length||width()!=other.width())throw new IllegalArgumentException("Incompatible checkpoint distance");
         double sum=0;for(int i=0;i<weights.length;i++){double d=weights[i]-other.weights[i];sum+=d*d;}return Math.sqrt(sum);
     }
@@ -180,6 +187,7 @@ public final class NeuralPolicy {
     public Output forward(float[] x,int mask,double temperature){
         if(mask==0)throw new IllegalArgumentException("Empty action mask");
         if(inference!=null)return inference.evaluate(x,mask,null,temperature);
+        requireLocalWeights();
         if(deep!=null)return deepForward(x,mask,null,temperature);
         Output out=encode(x);
         double max=-Double.MAX_VALUE, scale=1/Math.max(.15,temperature);
@@ -203,6 +211,7 @@ public final class NeuralPolicy {
     public Output forwardSpatial(float[] x,float[][] candidates,double temperature){
         if(candidates.length<1||candidates.length>POINTER_WIDTH)throw new IllegalArgumentException("Invalid pointer width");
         if(inference!=null)return inference.evaluate(x,pointerMask(candidates.length),candidates,temperature);
+        requireLocalWeights();
         if(deep!=null)return deepForward(x,pointerMask(candidates.length),candidates,temperature);
         Output out=encode(x);out.spatial=new float[candidates.length][SPATIAL_HIDDEN];
         float[] context=new float[SPATIAL_HIDDEN];
@@ -240,13 +249,31 @@ public final class NeuralPolicy {
         return best;
     }
     public void write(OutputStream dest) throws IOException {
+        requireLocalWeights();
         DataOutputStream d=new DataOutputStream(new BufferedOutputStream(dest));
         d.writeInt(deep==null?MAGIC:DEEP_MAGIC);d.writeInt(INPUTS);d.writeInt(width());d.writeInt(ACTIONS);
         java.util.zip.CRC32 crc=new java.util.zip.CRC32();
-        for(float w:weights){int bits=Float.floatToIntBits(w);d.writeInt(bits);crc.update(bits>>>24);crc.update(bits>>>16);crc.update(bits>>>8);crc.update(bits);}
+        byte[] block=new byte[65536];
+        for(int i=0;i<weights.length;){
+            int n=Math.min(block.length/4,weights.length-i);
+            for(int j=0;j<n;j++){
+                int pos=j*4,bits=Float.floatToIntBits(weights[i+j]);
+                block[pos]=(byte)(bits>>>24);block[pos+1]=(byte)(bits>>>16);
+                block[pos+2]=(byte)(bits>>>8);block[pos+3]=(byte)bits;
+            }
+            d.write(block,0,n*4);crc.update(block,0,n*4);i+=n;
+        }
         d.writeLong(crc.getValue());d.flush();
     }
-    public static NeuralPolicy read(InputStream src) throws IOException{
+    public static NeuralPolicy read(InputStream src) throws IOException{return readValidated(src,null);}
+    /** Parse and validate the identical checkpoint bytes without allocating a
+     * second array of weights. The caller must bind the validated SHA to backend.
+     * This is only used by desktop external-inference workers, not mobile. */
+    public static NeuralPolicy readRemote(InputStream src,Inference backend)throws IOException{
+        if(backend==null)throw new IllegalArgumentException("Remote actor requires inference backend");
+        return readValidated(src,backend);
+    }
+    private static NeuralPolicy readValidated(InputStream src,Inference backend)throws IOException{
         DataInputStream d=new DataInputStream(new BufferedInputStream(src));
         int magic=d.readInt(),inputs=d.readInt(),hidden=d.readInt(),actions=d.readInt();
         boolean legacy=magic==LEGACY_MAGIC&&inputs==LEGACY_INPUTS,previous=magic==PREVIOUS_MAGIC&&inputs==INPUTS;
@@ -254,9 +281,25 @@ public final class NeuralPolicy {
         if(actions!=ACTIONS||(!modern&&((!legacy&&!previous&&(magic!=MAGIC||inputs!=INPUTS))||hidden!=HIDDEN)))throw new IOException("Wrong model format");
         DeepLayout layout=null;
         if(modern){try{layout=new DeepLayout(hidden);}catch(IllegalArgumentException ex){throw new IOException("Wrong AYN5 width",ex);}}
-        float[] w=new float[modern?layout.count:legacy?LEGACY_N:previous?BASE_N:N];java.util.zip.CRC32 crc=new java.util.zip.CRC32();
-        for(int i=0;i<w.length;i++){int bits=d.readInt();crc.update(bits>>>24);crc.update(bits>>>16);crc.update(bits>>>8);crc.update(bits);w[i]=Float.intBitsToFloat(bits);if(Float.isNaN(w[i])||Float.isInfinite(w[i]))throw new IOException("Nonfinite weight");}
+        int count=modern?layout.count:legacy?LEGACY_N:previous?BASE_N:N;
+        float[] w=backend==null?new float[count]:null;
+        java.util.zip.CRC32 crc=new java.util.zip.CRC32();
+        // Validate every payload byte, including legacy checkpoints. Block
+        // reads also avoid millions of DataInputStream.readInt() calls.
+        byte[] block=new byte[65536];
+        for(int i=0;i<count;){
+            int n=Math.min(block.length/4,count-i);
+            d.readFully(block,0,n*4);crc.update(block,0,n*4);
+            for(int j=0;j<n;j++){
+                int pos=4*j,bits=((block[pos]&255)<<24)|((block[pos+1]&255)<<16)|((block[pos+2]&255)<<8)|(block[pos+3]&255);
+                float value=Float.intBitsToFloat(bits);
+                if(Float.isNaN(value)||Float.isInfinite(value))throw new IOException("Nonfinite weight");
+                if(w!=null)w[i+j]=value;
+            }
+            i+=n;
+        }
         if(d.readLong()!=crc.getValue()||d.read()!=-1)throw new IOException("Model checksum mismatch");
+        if(backend!=null){NeuralPolicy remote=new NeuralPolicy(null,layout);remote.attachInference(backend);return remote;}
         if(modern)return new NeuralPolicy(w,layout);
         if(!legacy&&!previous)return new NeuralPolicy(w);
         // Warm start: copy the first 64 fields of every hidden neuron and all biases/heads.
@@ -280,10 +323,14 @@ public final class NeuralPolicy {
         public int turn,group,teacherAction=-1;
         public final float oldProbability,value; public float reward,advantage,target;
         public Step(float[] x,int mask,int action,Output p){this(x,mask,action,p,null);}
-        public Step(float[] x,int mask,int action,Output p,float[][] candidates){
+        public Step(float[] x,int mask,int action,Output p,float[][] candidates){this(x,mask,action,p,candidates,true);}
+        // Only Session's synchronous streaming recorder may borrow the
+        // observation arrays. All in-memory training steps remain defensive.
+        Step(float[] x,int mask,int action,Output p,float[][] candidates,boolean copyObservation){
             if((mask&(1<<action))==0)throw new IllegalArgumentException("Illegal action");
-            this.x=x.clone();this.mask=mask;this.action=action;oldProbability=p.probabilities[action];value=p.value;
-            if(candidates==null)this.candidates=null;else{this.candidates=new float[candidates.length][];for(int i=0;i<candidates.length;i++)this.candidates[i]=candidates[i].clone();}
+            this.x=copyObservation?x.clone():x;this.mask=mask;this.action=action;oldProbability=p.probabilities[action];value=p.value;
+            if(candidates==null||!copyObservation)this.candidates=candidates;
+            else{this.candidates=new float[candidates.length][];for(int i=0;i<candidates.length;i++)this.candidates[i]=candidates[i].clone();}
         }
     }
     public static void finishTrajectory(List<Step> path){
@@ -311,7 +358,7 @@ public final class NeuralPolicy {
         private final Random rng;private int updates;
         public long samples,policySteps,teacherSteps;
         public double lastLoss;
-        public Trainer(NeuralPolicy model,long seed){p=model;rng=new Random(seed);}
+        public Trainer(NeuralPolicy model,long seed){model.requireLocalWeights();p=model;rng=new Random(seed);}
         public void train(List<Step> batch,boolean teacher,int epochs){
             if(p.isDeep())throw new IllegalStateException("AYN5 training requires PyTorch");
             if(batch.isEmpty())return;

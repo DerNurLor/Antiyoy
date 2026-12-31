@@ -51,7 +51,7 @@ def numpy_oracle(path,width):
 
 def proof(root,source,torch_test=True):
     javac=[shutil.which("javac")] if shutil.which("javac") else ["java","-m","jdk.compiler/com.sun.tools.javac.Main"]
-    subprocess.run([*javac,"-d",str(root),str(source/"NeuralPolicy.java"),str(source/"TerritoryGraph.java"),str(HERE/"tests/DeepPolicyTest.java")],check=True)
+    subprocess.run([*javac,"-d",str(root),str(source/"NeuralPolicy.java"),str(source/"TerritoryGraph.java"),str(HERE/"tests/DeepPolicyTest.java"),str(HERE/"tests/RemotePolicyTest.java")],check=True)
     for version,size,inputs in ((2,model_format.LEGACY_SIZE,64),(3,model_format.PREVIOUS_SIZE,896)):
         payload=np.linspace(-.2,.2,(size-24)//4,dtype=np.float32).astype(">f4").tobytes()
         data=struct.pack(">4I",0x41594E30+version,inputs,64,19)+payload+struct.pack(">Q",zlib.crc32(payload))
@@ -59,12 +59,14 @@ def proof(root,source,torch_test=True):
         subprocess.run(["java","-cp",str(root),"DeepPolicyTest","convert",str(src),str(dst)],check=True)
         assert model_format.migrate_legacy(data)==dst.read_bytes()
         print("EXACT AYN"+str(version)+" TO AYN4 MIGRATION FOR BATCHED OPPONENTS PASS",flush=True)
+        for checkpoint in (src,dst):subprocess.run(["java","-Xmx16m","-cp",str(root),"RemotePolicyTest",str(checkpoint),"64"],check=True)
     for width in model_format.WIDTHS:
         path=root/f"java-{width}.bin"
         cmd=["java","-cp",str(root),"DeepPolicyTest",str(width)]
         expected=np.fromstring(subprocess.check_output([*cmd,str(path)],text=True),sep=" ")
         actual=numpy_oracle(path,width)
         assert np.allclose(actual,expected,rtol=3e-5,atol=3e-6),(width,expected,actual)
+        subprocess.run(["java","-Xmx16m","-cp",str(root),"RemotePolicyTest",str(path),str(width)],check=True)
         print("AYN5 JAVA / NUMPY PARITY, GRAPH, MASKS AND PERMUTATION PASS",width,flush=True)
         if not torch_test:continue
         import torch
@@ -153,6 +155,7 @@ def integration(root,rival):
     assert report["model_format"]==5 and report["model_width"]==128 and report["parameters"]==model_format.deep_weights(128)
     assert report["invalid_actions"]==0 and report["ppo_samples"]>100 and report["spatial_decisions"]>0
     assert report["inference"]["requests"]>0 and report["inference"]["batches"]>0
+    assert report["weightless_matches"]>=32, "Real desktop workers retained local model weights"
     assert len(report["rollout_packets"])==1 and report["rollout_packets"][0]["games"]==32
     assert report["optimized_samples"]>0
     assert report["performance"]["collected_ppo_games"]==32 and report["performance"]["collected_samples"]==report["ppo_samples"]
